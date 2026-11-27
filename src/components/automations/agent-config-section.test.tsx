@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { render, screen, cleanup, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { NextIntlClientProvider } from "next-intl"
@@ -198,6 +198,30 @@ describe("AgentConfigSection staleness and switches", () => {
 
 const MSGS = enMessages.Folder.chat.messageInput
 
+vi.mock("@/hooks/use-appearance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/use-appearance")>()),
+  useZoomLevel: () => ({ zoomLevel: 100 }),
+}))
+
+vi.mock("virtua", () => ({
+  Virtualizer: ({ children }: { children: ReactNode }) => children,
+}))
+
+vi.mock("@/components/ui/scroll-area", () => ({
+  ScrollArea: ({
+    children,
+    onViewportRef,
+  }: {
+    children: ReactNode
+    onViewportRef?: (element: HTMLElement) => void
+  }) => {
+    useEffect(() => {
+      onViewportRef?.(document.createElement("div"))
+    }, [onViewportRef])
+    return <div>{children}</div>
+  },
+}))
+
 const EFFORT: SessionConfigOptionInfo = {
   id: "effort",
   name: "Effort",
@@ -317,11 +341,11 @@ describe("AgentConfigSection inline chip", () => {
     renderChip()
     expect(chip()).not.toHaveTextContent("The deep one")
     const popover = await openChip(user)
-    const opus = within(popover).getByRole("button", { name: /Opus/ })
-    expect(opus).toHaveAttribute("aria-current", "true")
+    const opus = await within(popover).findByRole("option", { name: /Opus/ })
+    expect(opus).toHaveAttribute("aria-selected", "true")
     expect(opus).toHaveTextContent("The deep one")
     expect(
-      within(popover).getByRole("button", { name: /Haiku/ })
+      within(popover).getByRole("option", { name: /Haiku/ })
     ).toHaveTextContent("The quick one")
   })
 

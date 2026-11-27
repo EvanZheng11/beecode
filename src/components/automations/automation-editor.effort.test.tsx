@@ -1,3 +1,4 @@
+import { useEffect, type ReactNode } from "react"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { NextIntlClientProvider } from "next-intl"
@@ -105,6 +106,30 @@ import { AutomationEditor } from "./automation-editor"
 
 const MSGS = enMessages.Folder.chat.messageInput
 
+vi.mock("@/hooks/use-appearance", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/use-appearance")>()),
+  useZoomLevel: () => ({ zoomLevel: 100 }),
+}))
+
+vi.mock("virtua", () => ({
+  Virtualizer: ({ children }: { children: ReactNode }) => children,
+}))
+
+vi.mock("@/components/ui/scroll-area", () => ({
+  ScrollArea: ({
+    children,
+    onViewportRef,
+  }: {
+    children: ReactNode
+    onViewportRef?: (element: HTMLElement) => void
+  }) => {
+    useEffect(() => {
+      onViewportRef?.(document.createElement("div"))
+    }, [onViewportRef])
+    return <div>{children}</div>
+  },
+}))
+
 function modelOption(current: string) {
   return {
     id: "model",
@@ -209,15 +234,23 @@ async function pickModel(
   user: ReturnType<typeof userEvent.setup>,
   name: string
 ) {
+  const popover = await openSettings(user)
+  await user.click(
+    await within(popover).findByRole("option", { name: new RegExp(name) })
+  )
+}
+
+async function openSettings(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
     screen.getByRole("button", { name: new RegExp(`^${MSGS.agentSettings}`) })
   )
   const popover = await screen.findByRole("dialog", {
     name: MSGS.agentSettings,
   })
-  await user.click(
-    within(popover).getByRole("button", { name: new RegExp(name) })
-  )
+  expect(
+    within(popover).getByRole("combobox", { name: MSGS.searchModelAria })
+  ).toHaveFocus()
+  return popover
 }
 
 async function save(user: ReturnType<typeof userEvent.setup>) {
@@ -305,8 +338,12 @@ describe("AutomationEditor keeps the opened effort level", () => {
     probe.snapshot = snapshot("opus", "default", ["low", "medium"])
     renderEditor(automation({}), onSubmit)
     // GPT-6 reports a concrete level of its own.
-    probe.snapshot = snapshot("gpt-6", "medium", ["low", "medium"])
+    probe.snapshot = snapshot("gpt-6", "medium", ["low", "medium", "high"])
     await pickModel(user, "GPT-6")
+    await user.keyboard("{Escape}")
+    const popover = await openSettings(user)
+    const effort = within(popover).getByRole("group", { name: "Effort" })
+    expect(within(effort).queryByRole("button", { pressed: true })).toBeNull()
     await save(user)
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))

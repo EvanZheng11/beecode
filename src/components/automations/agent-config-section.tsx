@@ -81,10 +81,11 @@ export function initialEffortPin(
   const unset =
     value == null || value.trim() === "" || value.toLowerCase() === "default"
   if (!unset) return { id: option.id, value }
-  const offersHigh =
-    option.kind.type === "select" &&
-    option.kind.options.some((item) => item.value.toLowerCase() === "high")
-  return { id: option.id, value: offersHigh ? "high" : null }
+  const high =
+    option.kind.type === "select"
+      ? option.kind.options.find((item) => item.value.toLowerCase() === "high")
+      : undefined
+  return { id: option.id, value: high?.value ?? null }
 }
 
 interface AgentConfigSectionProps {
@@ -266,6 +267,7 @@ export function AgentConfigSection({
           agentType={agentType ?? null}
           settings={settings}
           loadingLabel={null}
+          autoSelectEffort={!effortPin}
           onChange={(target, value) => {
             if (target.type === "mode") onModeChange(value)
             else onConfigChange(target.configId, value)
@@ -369,35 +371,34 @@ export function effectiveSelections(
   effortPin?: EffortPin
 ): { mode_id: string | null; config_values: Record<string, string> } {
   // No probe landed → nothing concrete was ever shown; persist the raw overrides.
-  if (!snapshot) return { mode_id: modeId, config_values: configValues }
-
-  const config: Record<string, string> = {}
-  for (const option of snapshot.config_options) {
+  const config = { ...configValues }
+  for (const option of snapshot?.config_options ?? []) {
     // A switch shows its current state when untouched, so it pins it too. The
-    // pinned effort level outranks the snapshot's own default; without one, a
-    // selector that opened with no level saves none.
+    // pinned Effort is applied separately, even when the new model has no row.
+    if (option.id === effortPin?.id) continue
     const effective =
       configValues[option.id] ??
-      (effortPin && option.id === effortPin.id
-        ? effortPin.value
-        : option.kind.type === "select"
-          ? option.kind.current_value
-          : booleanValue(option.kind.current_value))
+      (option.kind.type === "select"
+        ? option.kind.current_value
+        : booleanValue(option.kind.current_value))
     if (effective != null && effective !== "") config[option.id] = effective
   }
-  // Defensive: never drop a user override for an option this snapshot doesn't
-  // advertise (e.g. a stale id from an earlier probe of another agent).
-  for (const [id, value] of Object.entries(configValues)) {
-    if (!(id in config)) config[id] = value
+  if (effortPin) {
+    if (effortPin.value === null) delete config[effortPin.id]
+    else config[effortPin.id] = effortPin.value
   }
 
   // Mirror `showMode = hasModes && !hasOptions`: the standalone mode row is only
   // shown — and thus only pinnable — when the agent has modes but no config
   // options; otherwise leave the user's mode choice (incl. null) untouched.
-  const hasModes = !!snapshot.modes && snapshot.modes.available_modes.length > 0
-  const hasOptions = snapshot.config_options.length > 0
+  const hasModes =
+    !!snapshot?.modes && snapshot.modes.available_modes.length > 0
+  const hasOptions = !!snapshot?.config_options.length
   const mode_id =
-    modeId ?? (hasModes && !hasOptions ? snapshot.modes!.current_mode_id : null)
+    modeId ??
+    (hasModes && !hasOptions
+      ? (snapshot?.modes?.current_mode_id ?? null)
+      : null)
 
   return { mode_id, config_values: config }
 }

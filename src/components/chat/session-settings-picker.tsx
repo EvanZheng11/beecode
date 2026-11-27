@@ -48,6 +48,8 @@ interface SessionSettingsPickerProps {
   /** While no setting is known yet and they are on their way: the label of
    *  the placeholder held in their place. `null` when nothing is loading. */
   loadingLabel: string | null
+  /** 由编辑器自己保留 Effort 时，不按重探测后的模型重新补选。 */
+  autoSelectEffort?: boolean
   onChange: OnChange
 }
 
@@ -71,6 +73,7 @@ export function SessionSettingsPicker({
   agentType,
   settings,
   loadingLabel,
+  autoSelectEffort = true,
   onChange,
 }: SessionSettingsPickerProps) {
   const t = useTranslations("Folder.chat.messageInput")
@@ -113,7 +116,11 @@ export function SessionSettingsPicker({
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen)
-        if (!nextOpen || !settings.some((s) => s.kind === "list" && s.isModel))
+        if (
+          !nextOpen ||
+          !autoSelectEffort ||
+          !settings.some((s) => s.kind === "list" && s.isModel)
+        )
           return
         for (const setting of settings) {
           if (setting.kind !== "switch" && setting.defaultOnOpen)
