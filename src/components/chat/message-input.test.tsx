@@ -1635,7 +1635,8 @@ describe("MessageInput settings popover", () => {
     )
 
     const popover = await openSettings(user)
-    await user.click(within(popover).getByRole("button", { name: /Opus/ }))
+    expect(within(popover).getByRole("combobox")).toHaveFocus()
+    await user.click(within(popover).getByRole("option", { name: /Opus/ }))
     expect(onConfigOptionChange).toHaveBeenCalledWith("model", "opus")
     expect(
       screen.getByRole("dialog", { name: MSGS.agentSettings })
@@ -1678,7 +1679,7 @@ describe("MessageInput settings popover", () => {
     expect(within(popover).getByText("openai")).toBeInTheDocument()
     // …and the option label drops the redundant `openai/` prefix, while the
     // committed value stays the full id.
-    await user.click(within(popover).getByRole("button", { name: /gpt-4o/ }))
+    await user.click(within(popover).getByRole("option", { name: /gpt-4o/ }))
     expect(onConfigOptionChange).toHaveBeenCalledWith("model", "openai/gpt-4o")
   })
 

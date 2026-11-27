@@ -36,6 +36,7 @@ interface ModelOptionListProps {
   emptyLabel: string
   /** Focus the search box on mount (the wide popover opens straight into it). */
   autoFocus?: boolean
+  searchInputRef?: React.Ref<HTMLInputElement>
   /** Cap on the list's height, in rem (the search box comes on top). */
   maxHeightRem?: number
 }
@@ -87,6 +88,7 @@ export function ModelOptionList({
   listAriaLabel,
   emptyLabel,
   autoFocus = false,
+  searchInputRef,
   maxHeightRem = MAX_LIST_HEIGHT_REM,
 }: ModelOptionListProps) {
   const ime = useImeGuard()
@@ -237,6 +239,7 @@ export function ModelOptionList({
       <div className="flex shrink-0 items-center gap-2 border-b px-2.5 py-2">
         <Search className="size-4 shrink-0 text-muted-foreground" />
         <input
+          ref={searchInputRef}
           type="text"
           value={query}
           autoFocus={autoFocus}

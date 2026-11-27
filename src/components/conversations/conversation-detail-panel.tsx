@@ -842,12 +842,12 @@ const ConversationTabView = memo(function ConversationTabView({
     []
   )
   const handleConfigOptionChange = useCallback(
-    (configId: string, valueId: string) => {
+    (configId: string, valueId: string, options?: { automatic?: boolean }) => {
       // The first send is being admitted: the prompt runs with what was
       // showing at submit.
       if (connRef.current.selectorsLocked) return
       handleSetConfigOption(configId, valueId, {
-        saveAsDefault: isDraftForDefaults(),
+        saveAsDefault: !options?.automatic && isDraftForDefaults(),
       })
     },
     [handleSetConfigOption, isDraftForDefaults]

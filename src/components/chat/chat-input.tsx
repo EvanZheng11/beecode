@@ -36,7 +36,11 @@ interface ChatInputProps {
   selectorsLoading?: boolean
   selectedModeId?: string | null
   onModeChange?: (modeId: string) => void
-  onConfigOptionChange?: (configId: string, valueId: string) => void
+  onConfigOptionChange?: (
+    configId: string,
+    valueId: string,
+    options?: { automatic?: boolean }
+  ) => void
   agentType?: AgentType | null
   availableCommands?: AvailableCommandInfo[] | null
   /** Pass-through: see `MessageInput.promptSuggestion`. */

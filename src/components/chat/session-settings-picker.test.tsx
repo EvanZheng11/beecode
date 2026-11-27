@@ -240,34 +240,49 @@ describe("SessionSettingsPicker — the chip", () => {
 })
 
 describe("SessionSettingsPicker — the popover", () => {
-  it("opens with focus on the panel itself, not on a control", async () => {
-    // A search box first in line would raise the on-screen keyboard on touch.
-    const user = userEvent.setup()
-    renderPicker({
-      configOptions: [
-        select(
-          "model",
-          "Model",
-          "model",
-          "m0",
-          Array.from({ length: 30 }, (_, i) => `m${i}`)
-        ),
-      ],
-    })
-    const popover = await openPopover(user)
-    expect(popover).toHaveFocus()
-  })
+  it.each([2, 30])(
+    "focuses model search when a %i-model picker opens",
+    async (modelCount) => {
+      const user = userEvent.setup()
+      renderPicker({
+        configOptions: [
+          select(
+            "model",
+            "Model",
+            "model",
+            "m0",
+            Array.from({ length: modelCount }, (_, i) => `m${i}`)
+          ),
+        ],
+      })
+      const popover = await openPopover(user)
+      const search = within(popover).getByRole("combobox", {
+        name: MSGS.searchModelAria,
+      })
+      expect(search).toHaveFocus()
+      await user.keyboard("m1")
+      expect(search).toHaveValue("m1")
+      await user.keyboard("{Escape}")
+      expect(trigger()).toHaveFocus()
+      const reopened = await openPopover(user)
+      expect(within(reopened).getByRole("combobox")).toHaveFocus()
+    }
+  )
 
   it("applies a model pick at once and stays open for the next one", async () => {
     const user = userEvent.setup()
     const { onChange } = renderPicker()
     const popover = await openPopover(user)
 
-    await user.click(within(popover).getByRole("button", { name: /Sonnet/ }))
+    await user.click(within(popover).getByRole("option", { name: /Sonnet/ }))
     expect(onChange).toHaveBeenCalledWith(
       { type: "config", configId: "model" },
       "sonnet"
     )
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(
+      within(popover).getByRole("button", { name: "High" })
+    ).toHaveAttribute("aria-pressed", "true")
     // Still open: the next setting can be changed in the same visit.
     await user.click(within(popover).getByRole("button", { name: "Low" }))
     expect(onChange).toHaveBeenLastCalledWith(
@@ -283,11 +298,11 @@ describe("SessionSettingsPicker — the popover", () => {
     const user = userEvent.setup()
     renderPicker()
     const popover = await openPopover(user)
-    const opus = within(popover).getByRole("button", { name: /Opus 5\.5/ })
-    const sonnet = within(popover).getByRole("button", { name: /Sonnet 5\.5/ })
-    expect(opus).toHaveAttribute("aria-current", "true")
+    const opus = within(popover).getByRole("option", { name: /Opus 5\.5/ })
+    const sonnet = within(popover).getByRole("option", { name: /Sonnet 5\.5/ })
+    expect(opus).toHaveAttribute("aria-selected", "true")
     expect(opus).not.toHaveTextContent(MSGS.recommendedBadge)
-    expect(sonnet).not.toHaveAttribute("aria-current")
+    expect(sonnet).toHaveAttribute("aria-selected", "false")
     expect(sonnet).toHaveTextContent(MSGS.recommendedBadge)
   })
 
@@ -313,17 +328,17 @@ describe("SessionSettingsPicker — the popover", () => {
     ]
     renderPicker({ configOptions: shortList })
     let popover = await openPopover(user)
-    const opus = within(popover).getByRole("button", { name: /Opus 5\.5/ })
+    const opus = within(popover).getByRole("option", { name: /Opus 5\.5/ })
     expect(within(opus).getByText("Low–High")).toHaveAttribute(
       "title",
       MSGS.effortRange.replace("{range}", "Low–High")
     )
     expect(
-      within(popover).getByRole("button", { name: /Sonnet 5\.5/ })
+      within(popover).getByRole("option", { name: /Sonnet 5\.5/ })
     ).toHaveTextContent("Low–Medium")
     cleanup()
 
-    // The searchable list (past eight models) sets it the same way.
+    // A larger catalog displays the same range information.
     const many = Array.from({ length: 9 }, (_, i) =>
       model(`m${i}`, `Model ${i}`, i === 0 ? ["low", "ultra"] : ["low", "high"])
     )
@@ -362,10 +377,9 @@ describe("SessionSettingsPicker — the popover", () => {
     const user = userEvent.setup()
     renderPicker()
     const popover = await openPopover(user)
-    // The plain model list scrolls in a ScrollArea of its own, inside the
-    // panel's.
+    // 模型列表与整个面板各有自己的 ScrollArea。
     const list = within(popover)
-      .getByRole("group", { name: "Model" })
+      .getByRole("listbox", { name: "Model" })
       .closest('[data-slot="scroll-area"]')
     expect(list).not.toBeNull()
     expect(
@@ -383,7 +397,7 @@ describe("SessionSettingsPicker — the popover", () => {
     const user = userEvent.setup()
     const { onChange } = renderPicker()
     const popover = await openPopover(user)
-    await user.click(within(popover).getByRole("button", { name: /Opus 5\.5/ }))
+    await user.click(within(popover).getByRole("option", { name: /Opus 5\.5/ }))
     await user.click(within(popover).getByRole("button", { name: "High" }))
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -457,7 +471,7 @@ describe("SessionSettingsPicker — the popover", () => {
     const popover = await openPopover(user)
     expect(within(popover).getByText("anthropic")).toBeInTheDocument()
     expect(within(popover).getByText("openai")).toBeInTheDocument()
-    await user.click(within(popover).getByRole("button", { name: /gpt-4o/ }))
+    await user.click(within(popover).getByRole("option", { name: /gpt-4o/ }))
     expect(onChange).toHaveBeenCalledWith(
       { type: "config", configId: "model" },
       "openai/gpt-4o"
@@ -492,6 +506,7 @@ describe("SessionSettingsPicker — the popover", () => {
       configOptions: [select("mode", "Agent", "mode", agents[0], agents)],
     })
     const popover = await openPopover(user)
+    expect(popover).toHaveFocus()
     expect(
       within(popover).getByRole("combobox", { name: MSGS.searchOptionsAria })
     ).toHaveAttribute("placeholder", MSGS.searchOptions)
@@ -541,10 +556,11 @@ describe("SessionSettingsPicker — the popover", () => {
   it("picks a short-list option with Enter", async () => {
     const user = userEvent.setup()
     const { onChange } = renderPicker()
-    const popover = await openPopover(user)
-    within(popover)
-      .getByRole("button", { name: /Sonnet 5\.5/ })
-      .focus()
+    await openPopover(user)
+    // The keyboard cursor starts on the current model, not the recommendation.
+    await user.keyboard("{Enter}")
+    expect(onChange).not.toHaveBeenCalled()
+    await user.keyboard("{ArrowDown}")
     await user.keyboard("{Enter}")
     expect(onChange).toHaveBeenCalledWith(
       { type: "config", configId: "model" },
@@ -592,15 +608,57 @@ describe("SessionSettingsPicker — the popover", () => {
     // The provider is implied by the group, so the chip names the model only.
     expect(summary()).toBe("Big Pickle")
     const popover = await openPopover(user)
-    const list = within(popover).getByRole("group", { name: "Model" })
+    const list = within(popover).getByRole("listbox", { name: "Model" })
     // The human name heads the group; the value prefix never shows.
     expect(within(list).getByText("OpenCode Zen")).toBeInTheDocument()
     expect(within(list).queryByText("opencode")).toBeNull()
     expect(
-      within(list).getByRole("button", { name: /^Space Bunny/ })
+      within(list).getByRole("option", { name: /^Space Bunny/ })
     ).toBeInTheDocument()
     // The unprefixed model leads, under no header.
     expect(list.firstElementChild).toHaveAccessibleName(/^Solo Model/)
+  })
+
+  it.each(["", "default"])(
+    "only defaults unset Effort %j to High",
+    async (value) => {
+      const user = userEvent.setup()
+      const model = CLAUDE[1]!
+      const effort = (current: string) =>
+        select("effort", "Effort", "thought_level", current, [
+          "default",
+          "medium",
+          "high",
+        ])
+      const { onChange, update } = renderPicker({
+        configOptions: [model, effort(value)],
+      })
+      const popover = await openPopover(user)
+      expect(onChange.mock.calls).toEqual([
+        [{ type: "config", configId: "effort" }, "high", { automatic: true }],
+      ])
+      update([model, effort("high")])
+      expect(
+        within(popover).getByRole("button", { name: "high" })
+      ).toHaveAttribute("aria-pressed", "true")
+    }
+  )
+
+  it("leaves unset Effort unselected when High is not offered", async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderPicker({
+      configOptions: [
+        CLAUDE[1]!,
+        select("effort", "Effort", "thought_level", "default", [
+          "default",
+          "medium",
+        ]),
+      ],
+    })
+    const popover = await openPopover(user)
+    const effort = within(popover).getByRole("group", { name: "Effort" })
+    expect(within(effort).queryByRole("button", { pressed: true })).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it("keeps the tab stop on the focused option when the options reorder", async () => {

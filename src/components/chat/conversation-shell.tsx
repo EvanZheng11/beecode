@@ -87,7 +87,11 @@ interface ConversationShellProps {
   selectorsLoading?: boolean
   selectedModeId?: string | null
   onModeChange?: (modeId: string) => void
-  onConfigOptionChange?: (configId: string, valueId: string) => void
+  onConfigOptionChange?: (
+    configId: string,
+    valueId: string,
+    options?: { automatic?: boolean }
+  ) => void
   agentType?: AgentType | null
   availableCommands?: AvailableCommandInfo[] | null
   /** The prompt the agent predicts the user will send next; the empty

@@ -1,6 +1,5 @@
 import {
   isModelConfigOption,
-  MODEL_CONFIG_OPTION_ID,
   modelListGroups,
   type ModelOptionGroup,
 } from "@/lib/model-config-groups"
@@ -55,8 +54,10 @@ export interface SessionChoiceSetting extends SessionSettingBase {
   /** The agent's recommendation. It may name no option, in which case nothing
    *  is marked (renderers match it against the options). */
   recommendedValue: string | null
-  /** `list` only: past {@link SESSION_SETTING_SEARCH_THRESHOLD} options. */
+  /** Always for models; other lists are searchable past the threshold. */
   searchable: boolean
+  /** For unset Effort only: select this advertised value on opening the picker. */
+  defaultOnOpen?: string
   /** The model selector only: each model's reasoning-effort range, by value,
    *  shown beside its row — `null` when there is nothing to tell the models
    *  apart by (see {@link modelEffortRanges}). */
@@ -154,7 +155,10 @@ function configOptionSetting(
       summary: checked ? option.name : null,
     }
   }
-  const currentValue = option.kind.current_value
+  const rawValue = option.kind.current_value
+  const effort = option.category === "thought_level"
+  const unsetEffort = effort && (!rawValue || isDefaultValue(rawValue))
+  const currentValue = unsetEffort ? "" : rawValue
   // Derived `provider/` groups for the model, else the agent's own groups, else
   // one flat group — the rendered names are what every surface shows.
   const groups = modelListGroups(option)
@@ -163,7 +167,7 @@ function configOptionSetting(
     .find((item) => item.value === currentValue)
   const currentLabel = current?.name ?? currentValue
   const optionCount = option.kind.options.length
-  const isModel = option.id === MODEL_CONFIG_OPTION_ID
+  const isModel = isModelConfigOption(option)
   const isList = isModel || optionCount > SESSION_SETTING_SEGMENTED_MAX
   return {
     ...base,
@@ -174,14 +178,15 @@ function configOptionSetting(
     currentDescription: current?.description ?? null,
     groups,
     recommendedValue: option.recommended_value ?? null,
-    searchable: isList && optionCount > SESSION_SETTING_SEARCH_THRESHOLD,
-    effortRanges: isModelConfigOption(option)
-      ? modelEffortRanges(option, effortOption)
-      : null,
-    summary:
-      isModelConfigOption(option) || !isDefaultValue(currentValue)
-        ? currentLabel
-        : null,
+    searchable:
+      isModel || (isList && optionCount > SESSION_SETTING_SEARCH_THRESHOLD),
+    defaultOnOpen: unsetEffort
+      ? groups
+          .flatMap((group) => group.options)
+          .find((item) => item.value.toLowerCase() === "high")?.value
+      : undefined,
+    effortRanges: isModel ? modelEffortRanges(option, effortOption) : null,
+    summary: isModel || !isDefaultValue(rawValue) ? currentLabel : null,
   }
 }
 

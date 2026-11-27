@@ -3,9 +3,11 @@
 import {
   Fragment,
   useId,
+  useRef,
   useState,
   type FocusEvent,
   type KeyboardEvent,
+  type Ref,
 } from "react"
 import { Check, ChevronDown, Cog } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -33,7 +35,11 @@ import type {
 import type { AgentType } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-type OnChange = (target: SessionSettingTarget, value: string) => void
+type OnChange = (
+  target: SessionSettingTarget,
+  value: string,
+  options?: { automatic?: boolean }
+) => void
 
 interface SessionSettingsPickerProps {
   agentType: AgentType | null
@@ -69,6 +75,7 @@ export function SessionSettingsPicker({
 }: SessionSettingsPickerProps) {
   const t = useTranslations("Folder.chat.messageInput")
   const [open, setOpen] = useState(false)
+  const modelSearchRef = useRef<HTMLInputElement>(null)
   // Keep the popover open while one of its scrollbars is dragged — see
   // `useScrollbarSafeDismiss`.
   const { contentRef, onPointerDownOutside, onFocusOutside } =
@@ -102,7 +109,18 @@ export function SessionSettingsPicker({
   const parts = settings.filter((setting) => setting.summary)
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen)
+        if (!nextOpen || !settings.some((s) => s.kind === "list" && s.isModel))
+          return
+        for (const setting of settings) {
+          if (setting.kind !== "switch" && setting.defaultOnOpen)
+            onChange(setting.target, setting.defaultOnOpen, { automatic: true })
+        }
+      }}
+    >
       {/* Suppressed while the popover is open — it is non-modal, so the chip
           keeps taking hover underneath it (see SelectorTooltip). */}
       <SelectorTooltip label={t("agentSettings")} suppressed={open}>
@@ -161,15 +179,12 @@ export function SessionSettingsPicker({
         align="start"
         aria-label={t("agentSettings")}
         tabIndex={-1}
-        // Focus the panel itself rather than its first control: when that is
-        // a search box, focusing it raises the on-screen keyboard on a touch
-        // device for a panel opened to flip a switch. Tab moves into it. (The
-        // event is dispatched on the content element, Radix's focus scope.)
+        // 有模型搜索就直接输入；仅有模式/开关等设置时保留面板焦点。
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          if (event.currentTarget instanceof HTMLElement) {
-            event.currentTarget.focus({ preventScroll: true })
-          }
+          const target = modelSearchRef.current ?? event.currentTarget
+          if (target instanceof HTMLElement)
+            target.focus({ preventScroll: true })
         }}
         onPointerDownOutside={onPointerDownOutside}
         onFocusOutside={onFocusOutside}
@@ -204,7 +219,13 @@ export function SessionSettingsPicker({
                   ) : setting.kind === "segmented" ? (
                     <SegmentedSetting setting={setting} onChange={onChange} />
                   ) : (
-                    <ListSetting setting={setting} onChange={onChange} />
+                    <ListSetting
+                      setting={setting}
+                      onChange={onChange}
+                      searchInputRef={
+                        setting.isModel ? modelSearchRef : undefined
+                      }
+                    />
                   )}
                 </Fragment>
               )
@@ -424,9 +445,11 @@ function SegmentedSetting({
 function ListSetting({
   setting,
   onChange,
+  searchInputRef,
 }: {
   setting: SessionChoiceSetting
   onChange: OnChange
+  searchInputRef?: Ref<HTMLInputElement>
 }) {
   const t = useTranslations("Folder.chat.messageInput")
   const headerId = useId()
@@ -442,6 +465,7 @@ function ListSetting({
           description={setting.description}
         />
         <ModelOptionList
+          searchInputRef={searchInputRef}
           groups={setting.groups}
           currentValue={setting.currentValue}
           recommendedValue={setting.recommendedValue}

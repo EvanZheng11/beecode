@@ -214,7 +214,11 @@ interface MessageInputProps {
   configOptionsLoading?: boolean
   selectedModeId?: string | null
   onModeChange?: (modeId: string) => void
-  onConfigOptionChange?: (configId: string, valueId: string) => void
+  onConfigOptionChange?: (
+    configId: string,
+    valueId: string,
+    options?: { automatic?: boolean }
+  ) => void
   agentType?: AgentType | null
   availableCommands?: AvailableCommandInfo[] | null
   /**
@@ -2006,8 +2010,13 @@ export function MessageInput({
     ]
   )
   const handleSessionSettingChange = useCallback(
-    (target: SessionSettingTarget, value: string) => {
+    (
+      target: SessionSettingTarget,
+      value: string,
+      options?: { automatic?: boolean }
+    ) => {
       if (target.type === "mode") handleModeSelect(value)
+      else if (options) onConfigOptionChange?.(target.configId, value, options)
       else onConfigOptionChange?.(target.configId, value)
     },
     [handleModeSelect, onConfigOptionChange]

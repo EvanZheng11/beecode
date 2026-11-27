@@ -589,10 +589,10 @@ export function CanvasConversationSurface({
     []
   )
   const handleConfigOptionChange = useCallback(
-    (configId: string, valueId: string) => {
+    (configId: string, valueId: string, options?: { automatic?: boolean }) => {
       if (connRef.current.selectorsLocked) return
       handleSetConfigOption(configId, valueId, {
-        saveAsDefault: isDraftForDefaults(),
+        saveAsDefault: !options?.automatic && isDraftForDefaults(),
       })
     },
     [handleSetConfigOption, isDraftForDefaults]

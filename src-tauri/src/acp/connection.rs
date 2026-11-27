@@ -12172,16 +12172,23 @@ async fn set_session_config_option(
         .remove(&config_id);
     // The whole selector transport carries values as opaque strings; only here,
     // at the wire, does the option's advertised kind decide how to encode it.
-    let is_boolean = state
-        .read()
-        .await
-        .config_options
-        .as_ref()
-        .and_then(|opts| opts.iter().find(|o| o.id == config_id))
-        .is_some_and(|o| matches!(o.kind, SessionConfigKindInfo::Boolean(_)));
+    let (is_boolean, previous_effort) = {
+        let state = state.read().await;
+        let options = state.config_options.as_deref().unwrap_or_default();
+        let option = options.iter().find(|o| o.id == config_id);
+        let is_boolean = option.is_some_and(|o| matches!(o.kind, SessionConfigKindInfo::Boolean(_)));
+        let is_model = config_id == MODEL_CONFIG_OPTION_ID
+            || option.is_some_and(|o| o.category.as_deref() == Some("model"));
+        let previous_effort = if is_model {
+            selected_model_effort(options).map(|(id, value)| (id.to_owned(), value.to_owned()))
+        } else {
+            None
+        };
+        (is_boolean, previous_effort)
+    };
     let value = encode_config_option_value(is_boolean, &value_id);
     let agent_type = state.read().await.agent_type;
-    let updated =
+    let mut updated =
         set_session_config_option_inner(cx, session_id, agent_type, config_id.clone(), value).await?;
     // Compare BEFORE emitting: the agent's answer is the only place a request and
     // its outcome are correlated. Once the option list is broadcast it is
@@ -12191,8 +12198,53 @@ async fn set_session_config_option(
         emit_with_state(state, emitter, rejection).await;
     }
     let outcome = config_option_outcome(&mapped, &config_id);
+    // 切换模型可能会重置 Effort。只在新模型仍支持原档且模型切换成功时恢复它，
+    // 不把模型推荐档或其他档当作用户的选择，也不让恢复失败掩盖模型切换的结果。
+    if let Some((effort_id, effort)) = previous_effort {
+        if matches!(&outcome, SetterOutcome::Confirmed { current } if current == &value_id)
+            && should_restore_model_effort(&mapped, &effort_id, &effort)
+        {
+            match set_session_config_option_inner(
+                cx,
+                session_id,
+                agent_type,
+                effort_id,
+                encode_config_option_value(false, &effort),
+            )
+            .await
+            {
+                Ok(restored) => updated = restored,
+                Err(error) => tracing::warn!(%error, "Could not keep Effort after changing model"),
+            }
+        }
+    }
     emit_session_config_options_update(state, emitter, updated).await;
     Ok(outcome)
+}
+
+fn selected_model_effort(options: &[SessionConfigOptionInfo]) -> Option<(&str, &str)> {
+    options.iter().find_map(|option| {
+        let SessionConfigKindInfo::Select(select) = &option.kind else {
+            return None;
+        };
+        let value = select.current_value.as_str();
+        (option.category.as_deref() == Some("thought_level")
+            && !value.is_empty()
+            && !value.eq_ignore_ascii_case("default"))
+        .then_some((option.id.as_str(), value))
+    })
+}
+
+fn should_restore_model_effort(
+    options: &[SessionConfigOptionInfo],
+    id: &str,
+    value: &str,
+) -> bool {
+    options.iter().any(|option| {
+        option.id == id
+            && matches!(&option.kind, SessionConfigKindInfo::Select(select)
+                if select.current_value != value && select.options.iter().any(|item| item.value == value))
+    })
 }
 
 /// Build a [`AcpEvent::ConfigOptionRejected`] when the agent's answer settled the
@@ -24887,6 +24939,35 @@ mod hermes_selector_tests {
             extra_models,
         ))
         .expect("Hermes 0.22.6 options")
+    }
+
+    #[test]
+    fn model_switch_keeps_existing_effort_only_when_still_supported() {
+        let options = |effort, levels: &[&str]| {
+            let raw: Vec<SessionConfigOption> = serde_json::from_value(serde_json::json!([
+                {"type": "select", "id": "effort", "name": "Effort", "category": "thought_level",
+                 "currentValue": effort, "options": levels.iter().map(|id| serde_json::json!({"value": id, "name": id})).collect::<Vec<_>>()}
+            ])).unwrap();
+            map_session_config_options(&raw)
+        };
+
+        let initial = options("high", &["medium", "high"]);
+        let (id, value) = selected_model_effort(&initial).unwrap();
+        assert_eq!((id, value), ("effort", "high"));
+        assert!(should_restore_model_effort(
+            &options("default", &["default", "high"]),
+            id,
+            value,
+        ));
+        assert!(!should_restore_model_effort(&initial, id, value));
+        assert!(!should_restore_model_effort(
+            &options("default", &["default", "medium"]),
+            id,
+            value,
+        ));
+        for unset in ["", "default"] {
+            assert_eq!(selected_model_effort(&options(unset, &["medium"])), None);
+        }
     }
 
     /// A fake Hermes on the agent end of `agent_end` that logs what it is

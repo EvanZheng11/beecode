@@ -228,10 +228,10 @@ describe("buildSessionSettings — summary", () => {
 })
 
 describe("buildSessionSettings — controls", () => {
-  it("makes the model a list and a short select a segmented control", () => {
+  it("makes even a short model list searchable, but keeps other short selects segmented", () => {
     const [model, effort, mode] = build(CLAUDE)
     expect(choice(model).kind).toBe("list")
-    expect(choice(model).searchable).toBe(false)
+    expect(choice(model).searchable).toBe(true)
     expect(choice(effort).kind).toBe("segmented")
     expect(choice(mode).kind).toBe("segmented")
   })
