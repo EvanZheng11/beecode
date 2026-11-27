@@ -8,6 +8,7 @@ import enMessages from "@/i18n/messages/en.json"
 import {
   AgentConfigSection,
   effectiveSelections,
+  initialEffortPin,
   snapshotLabels,
 } from "./agent-config-section"
 import type { AgentOptionsSnapshot, SessionConfigOptionInfo } from "@/lib/types"
@@ -452,6 +453,121 @@ describe("AgentConfigSection inline chip", () => {
         name: new RegExp(`^${MSGS.agentSettings}`),
       })
     ).toBeNull()
+  })
+})
+
+describe("pinned effort across re-probes", () => {
+  // A re-probe after a model switch answers with the NEW model's levels and
+  // default — what must not leak into the chip or the save.
+  const REPROBED: AgentOptionsSnapshot = {
+    ...CHIP,
+    config_options: [
+      SWITCHED.config_options[0],
+      {
+        id: "effort",
+        name: "Effort",
+        description: null,
+        category: "thought_level",
+        kind: {
+          type: "select",
+          current_value: "medium",
+          options: [
+            { value: "low", name: "Low", description: null },
+            { value: "medium", name: "Medium", description: null },
+          ],
+          groups: [],
+        },
+      },
+      SWITCHED.config_options[1],
+    ],
+  }
+
+  it("keeps the opened level instead of the re-probed default", () => {
+    renderChip({
+      snapshot: REPROBED,
+      configValues: { model: "gpt-6" },
+      effortPin: { id: "effort", value: "high" },
+    })
+    expect(chipSummary()).toBe("gpt-6/high/Fast")
+  })
+
+  it("still saves the kept level, even one the new model does not list", () => {
+    expect(
+      effectiveSelections(
+        REPROBED,
+        null,
+        { model: "gpt-6" },
+        { id: "effort", value: "high" }
+      ).config_values
+    ).toEqual({ model: "gpt-6", effort: "high", fast: "true" })
+  })
+
+  it("shows no level and saves none when the editor opened without one", () => {
+    renderChip({
+      snapshot: REPROBED,
+      configValues: { model: "gpt-6" },
+      effortPin: { id: "effort", value: null },
+    })
+    // The selector is still there to pick from; nothing claims a level.
+    expect(chipSummary()).toBe("gpt-6/Fast")
+    expect(
+      effectiveSelections(
+        REPROBED,
+        null,
+        { model: "gpt-6" },
+        {
+          id: "effort",
+          value: null,
+        }
+      ).config_values
+    ).toEqual({ model: "gpt-6", fast: "true" })
+  })
+
+  it("leaves the chip to the snapshot when no pin is given", () => {
+    renderChip({ snapshot: REPROBED })
+    expect(chipSummary()).toBe("Opus/Medium/Fast")
+    expect(effectiveSelections(REPROBED, null, {}).config_values).toEqual({
+      model: "opus",
+      effort: "medium",
+      fast: "true",
+    })
+  })
+
+  it("pins the opened level from the snapshot, defaulting to High when unset", () => {
+    const reporting = (current: string, levels: string[]) =>
+      ({
+        ...EFFORT,
+        kind: {
+          type: "select" as const,
+          current_value: current,
+          options: levels.map((value) => ({
+            value,
+            name: value,
+            description: null,
+          })),
+          groups: [],
+        },
+      }) as SessionConfigOptionInfo
+
+    expect(
+      initialEffortPin(reporting("low", ["low", "high"]), undefined)
+    ).toEqual({ id: "effort", value: "low" })
+    // A saved override wins over the agent's reported value.
+    expect(initialEffortPin(reporting("low", ["low", "high"]), "high")).toEqual(
+      { id: "effort", value: "high" }
+    )
+    // Adapter `default` counts as unpicked → High when offered…
+    expect(
+      initialEffortPin(reporting("default", ["low", "high"]), undefined)
+    ).toEqual({ id: "effort", value: "high" })
+    // …and nothing at all when it is not.
+    expect(
+      initialEffortPin(reporting("default", ["low", "medium"]), undefined)
+    ).toEqual({ id: "effort", value: null })
+    expect(initialEffortPin(reporting("", ["low", "medium"]), "")).toEqual({
+      id: "effort",
+      value: null,
+    })
   })
 })
 

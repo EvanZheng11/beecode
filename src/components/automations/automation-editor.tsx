@@ -17,8 +17,11 @@ import { useComposerChromeFocus } from "@/components/chat/composer/use-composer-
 import {
   AgentConfigSection,
   effectiveSelections,
+  effortOptionOf,
+  initialEffortPin,
   snapshotLabels,
   useBooleanOptionLabels,
+  type EffortPin,
 } from "./agent-config-section"
 import { BranchPicker } from "@/components/shared/branch-picker"
 import {
@@ -177,6 +180,33 @@ export function AutomationEditor({
     true,
     configValues
   )
+  // Keep the effort level the editor opened with across model switches: a
+  // re-probe returns the NEW model's default level, and showing/saving that
+  // would look like the automation's effort changed on its own.
+  const [effortPin, setEffortPin] = useState<EffortPin | null>(null)
+  // The first landed probe pins the level; later probes (another model) must
+  // not move it. Keyed per agent + folder, the two switches that do change what
+  // the level means — a model switch re-probes under the same key.
+  const effortProbedFor = useRef<string | null>(null)
+  const { snapshot: probedSnapshot, current: probeCurrent } = agentOptions
+  useEffect(() => {
+    // A snapshot still probed for a previous agent/folder/model says nothing
+    // about this selection.
+    if (!probedSnapshot || !probeCurrent) return
+    const probeKey = `${agentType}\u0000${folderPath ?? ""}`
+    if (effortProbedFor.current === probeKey) return
+    effortProbedFor.current = probeKey
+    const option = effortOptionOf(probedSnapshot.config_options)
+    // The level the editor OPENED with: its saved override, else the agent's.
+    setEffortPin(
+      option
+        ? initialEffortPin(
+            option,
+            automation?.config?.config_values?.[option.id]
+          )
+        : null
+    )
+  }, [probedSnapshot, probeCurrent, agentType, folderPath, automation])
   const booleanLabels = useBooleanOptionLabels()
   const invocations = useComposerInvocations({
     editorRef,
@@ -250,12 +280,15 @@ export function AutomationEditor({
       // wedged probe can't block saving) and pin exactly what the inline config
       // bar shows: an untouched selector displays the agent's current value (no
       // "inherit" here), so persist that, not an empty override that would
-      // inherit a future default.
+      // inherit a future default. The effort level is the exception: it is the
+      // one the editor opened with (or none), not the level a re-probe returned
+      // for another model.
       const snapshot = await agentOptions.ensure()
       const { mode_id, config_values } = effectiveSelections(
         snapshot,
         modeId,
-        configValues
+        configValues,
+        effortPin ?? undefined
       )
       // Capture friendly labels for the chosen agent/folder/mode/options so the
       // detail page renders names, not raw value ids — and keeps doing so if the
@@ -414,14 +447,20 @@ export function AutomationEditor({
             configValues={configValues}
             layout="inline"
             onModeChange={setModeId}
-            onConfigChange={(optionId, valueId) =>
+            onConfigChange={(optionId, valueId) => {
+              // An explicit effort pick becomes the level kept across later
+              // re-probes of another model.
+              if (optionId === effortPin?.id && valueId !== null) {
+                setEffortPin({ id: optionId, value: valueId })
+              }
               setConfigValues((prev) => {
                 const next = { ...prev }
                 if (valueId === null) delete next[optionId]
                 else next[optionId] = valueId
                 return next
               })
-            }
+            }}
+            effortPin={effortPin ?? undefined}
           />
         </div>
       </div>
