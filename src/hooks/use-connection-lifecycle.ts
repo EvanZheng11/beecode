@@ -16,6 +16,7 @@ import { TurnBusyError } from "@/lib/turn-busy"
 import { ConversationMovedError } from "@/lib/conversation-moved"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
 import { type AgentType, type PromptDraft } from "@/lib/types"
+import type { PromptRewindTarget } from "@/lib/api"
 import { getAgentLabel } from "@/lib/custom-agents"
 
 interface UseConnectionLifecycleOptions {
@@ -73,6 +74,14 @@ export interface UseConnectionLifecycleReturn {
       conversationId?: number | null
       clientMessageId?: string | null
       explicitUserResume?: boolean
+      /** An edited message's rewind target, riding on this prompt. */
+      rewind?: PromptRewindTarget | null
+      /** Called when the backend refused the rewind (the agent's transcript
+       *  changed since the message was read). */
+      onRewindRefused?: (reason: string) => void
+      /** Called when the prompt never left this client (its sender withdrew
+       *  it): the caller rolls back the optimistic turn. */
+      onNotSent?: () => void
       /**
        * Called when the backend rejected the send because a turn was already
        * in flight (a second, concurrent prompt). The caller re-queues the
@@ -532,6 +541,9 @@ export function useConnectionLifecycle({
         conversationId?: number | null
         clientMessageId?: string | null
         explicitUserResume?: boolean
+        rewind?: PromptRewindTarget | null
+        onRewindRefused?: (reason: string) => void
+        onNotSent?: () => void
         onTurnInProgress?: () => void
         onSendFailed?: (error: unknown) => void
       }

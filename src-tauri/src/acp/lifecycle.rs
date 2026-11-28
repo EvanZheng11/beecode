@@ -305,7 +305,9 @@ async fn write_dropped_turn_status(
     let row = conversation::Entity::find_by_id(conversation_id)
         .one(db_conn)
         .await?;
-    if row.is_none_or(|row| row.parent_id.is_some()) {
+    // A delegation child's status is the delegation flow's; an ask
+    // conversation (which also has a parent) is the user's, like a root.
+    if row.is_none_or(|row| row.kind == conversation::ConversationKind::Delegate) {
         return Ok(());
     }
     let changed = conversation_service::update_status_if(
@@ -824,6 +826,7 @@ fn find_delegation_args(
     // `assistant_id` counts whether a host sent it as a number or a string.
     if obj.get("task").and_then(|v| v.as_str()).is_some()
         || obj.get("agent_type").and_then(|v| v.as_str()).is_some()
+        || obj.get("bot").and_then(|v| v.as_str()).is_some()
         || obj.get("working_dir").and_then(|v| v.as_str()).is_some()
         || obj
             .get("assistant_id")
@@ -1500,12 +1503,19 @@ fn extract_code_mode_match_key(raw_input: Option<&str>) -> Option<DelegationMatc
     if !code_mode_args_transparent(code, region) {
         return None;
     }
-    // Mixed-shape guard: a present `assistant_id` resolves to Assistant(id)
-    // on the MCP side and wins over `agent_type`; guessing Agent(…) from the
-    // code text would mint a keyed entry no round-trip can ever claim.
-    // Quoted spellings (`"assistant_id": 3`) are keys too — see
+    // `bot` — one of the owner's assistants — wins over `assistant_id` and
+    // `agent_type`, as on the MCP side (`delegation_target_from_args`):
+    // keyed by it when its value can be read, never guessed.
+    let bot = match code_mode_find_key(code, region, b"bot") {
+        Some(at) => Some(object_string_value(code, at)?),
+        None => None,
+    };
+    // Mixed-shape guard: with no `bot`, a present `assistant_id` resolves to
+    // Assistant(id) on the MCP side and wins over `agent_type`; guessing
+    // Agent(…) from the code text would mint a keyed entry no round-trip can
+    // ever claim. Quoted spellings (`"assistant_id": 3`) are keys too — see
     // [`code_mode_find_key`].
-    if code_mode_find_key(code, region, b"assistant_id").is_some() {
+    if bot.is_none() && code_mode_find_key(code, region, b"assistant_id").is_some() {
         return None;
     }
     let mut args = serde_json::Map::new();
@@ -2450,6 +2460,28 @@ mod delegation_title_tests {
         let raw = serde_json::json!({ "code": code_ls }).to_string();
         let acp_key = extract_delegation_match_key(Some(&raw)).expect("ls acp key parses");
         assert_eq!(acp_key, request_key);
+    }
+
+    /// A call naming one of the owner's assistants is keyed by it — with an
+    /// `assistant_id` beside it too, as the MCP side runs it on the `bot`.
+    #[test]
+    fn code_mode_key_is_the_bot_with_or_without_an_assistant_id() {
+        use crate::acp::delegation::types::DelegationTarget;
+        let uid = "0123456789abcdef0123456789abcdef";
+        for args in [
+            format!(r#"{{ bot: "{uid}", task: "t" }}"#),
+            format!(r#"{{ assistant_id: 3, bot: "{uid}", agent_type: "codex", task: "t" }}"#),
+        ] {
+            let code = format!(r#"await tools["codeg-mcp"].delegate_to_agent({args})"#);
+            let raw = serde_json::json!({ "code": code }).to_string();
+            let key = extract_delegation_match_key(Some(&raw)).expect("keyed");
+            assert_eq!(key.target, DelegationTarget::Bot(uid.into()), "{args}");
+            assert_eq!(key.task, "t");
+        }
+        // An `assistant_id` alone still bails: never guessed as the agent.
+        let code = r#"await tools["codeg-mcp"].delegate_to_agent({ assistant_id: 3, agent_type: "codex", task: "t" })"#;
+        let raw = serde_json::json!({ "code": code }).to_string();
+        assert!(extract_delegation_match_key(Some(&raw)).is_none());
     }
 
     #[test]

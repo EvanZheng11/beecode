@@ -162,6 +162,7 @@ import {
 } from "./sidebar-conversation-grouping"
 import { useRemoteWorkspaceConnections } from "@/hooks/use-remote-workspace-connections"
 import { useSubsessionSync } from "@/hooks/use-subsession-sync"
+import { useConversationAttentionIndex } from "@/hooks/use-conversation-attention"
 import { SidebarSectionHeader } from "./sidebar-section-header"
 import { SidebarFolderGroupHeader } from "./sidebar-folder-group-header"
 import { ConversationManageDialog } from "./conversation-manage-dialog"
@@ -1236,12 +1237,16 @@ export function SidebarConversationList({
   // Tombstones for soft-deleted child ids (FIFO-bounded in the sync hook) so a
   // stale fetch snapshot or out-of-order upsert can't resurrect a deleted child —
   // the child-cache analog of the context's root deletion guard.
+  const attention = useConversationAttentionIndex()
   const deletedChildIdsRef = useRef<Set<number>>(new Set())
+  /** Ids an upsert has shown as ROOTS: a root never nests again (see
+   *  `useSubsessionSync`). */
+  const rootIdsRef = useRef<Set<number>>(new Set())
 
   // Keep the lazily-loaded sub-session cache live in real time: route child
   // upsert/status/deleted events into `childrenByParent` (roots stay with the
   // AppWorkspace context). child_count converges via backend parent re-emits.
-  useSubsessionSync({ setChildrenByParent, deletedChildIdsRef })
+  useSubsessionSync({ setChildrenByParent, deletedChildIdsRef, rootIdsRef })
   const [removeConfirm, setRemoveConfirm] = useState<{
     folderId: number
     folderName: string
@@ -1762,6 +1767,20 @@ export function SidebarConversationList({
     }
     return map
   }, [conversations, displayChildToParent])
+
+  // Blocked sessions per display group — same shape as the running badge, so a
+  // pin or the completed filter cannot hide a folder waiting on the user.
+  // Derived from the live attention index, where the fact lives.
+  const folderAwaitingCounts = useMemo(() => {
+    const map = new Map<number, number>()
+    if (!attention || attention.size === 0) return map
+    for (const conv of conversations) {
+      if (!attention.has(conv.id)) continue
+      const groupId = displayChildToParent.get(conv.folder_id) ?? conv.folder_id
+      map.set(groupId, (map.get(groupId) ?? 0) + 1)
+    }
+    return map
+  }, [conversations, displayChildToParent, attention])
 
   // The REORDERABLE folders: worktree child folders are excluded (they follow
   // their parent, never reorder on their own). Hidden chat folders never reach
@@ -3195,6 +3214,16 @@ export function SidebarConversationList({
     return total
   }
 
+  // The same number for blocked sessions: a container's badge counts its family.
+  const containerAwaitingCount = (repoId: number): number => {
+    let total = folderAwaitingCounts.get(repoId) ?? 0
+    const kids = containerChildren.get(repoId)
+    if (kids) {
+      for (const kid of kids) total += folderAwaitingCounts.get(kid) ?? 0
+    }
+    return total
+  }
+
   // The same number one level up: a GROUP's badge is the running sessions across
   // every folder in it. Members are always reorderable top-level folders, so
   // `containerRunningCount` is the right per-member term in both worktree modes
@@ -3208,6 +3237,14 @@ export function SidebarConversationList({
     let total = 0
     for (const memberId of layout.membersByGroup.get(groupId) ?? []) {
       total += containerRunningCount(memberId)
+    }
+    return total
+  }
+
+  const groupAwaitingCount = (groupId: number): number => {
+    let total = 0
+    for (const memberId of layout.membersByGroup.get(groupId) ?? []) {
+      total += containerAwaitingCount(memberId)
     }
     return total
   }
@@ -3410,6 +3447,7 @@ export function SidebarConversationList({
           groupId={row.groupId}
           name={group.name}
           runningCount={groupRunningCount(row.groupId)}
+          awaitingCount={groupAwaitingCount(row.groupId)}
           expanded={row.expanded}
           onToggle={toggleFolderGroup}
           onRename={handleRenameGroup}
@@ -3847,6 +3885,7 @@ export function SidebarConversationList({
                               groupId={groupId}
                               name={group.name}
                               runningCount={groupRunningCount(groupId)}
+                              awaitingCount={groupAwaitingCount(groupId)}
                               expanded={false}
                               themeColor={normalizeFolderThemeColor(
                                 group.color

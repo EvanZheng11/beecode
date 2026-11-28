@@ -3,7 +3,10 @@
 import { UserRound } from "lucide-react"
 
 import { monogramFor } from "@/lib/assistant-avatar"
-import type { AssistantAvatar as AssistantAvatarValue } from "@/lib/types"
+import type {
+  AssistantAvatar as AssistantAvatarValue,
+  DiscAvatar,
+} from "@/lib/types"
 import type { AssistantAvatarColor } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -43,7 +46,7 @@ export const SWATCH_CLASSES: Record<AssistantAvatarColor, string> = {
 
 export interface AssistantAvatarProps {
   /** `null` draws the generic assistant glyph (an id nothing here knows). */
-  avatar: AssistantAvatarValue | null | undefined
+  avatar: AssistantAvatarValue | DiscAvatar | null | undefined
   /** The name a monogram is drawn from. */
   name: string
   /** Pixel size of the (round) avatar. */
@@ -97,7 +100,7 @@ export function AssistantAvatar({
         data-slot="assistant-avatar"
         className={cn(
           "inline-flex shrink-0 items-center justify-center rounded-full",
-          DISC_CLASSES[avatar.color] ?? DISC_CLASSES.slate,
+          DISC_CLASSES[avatar.color as AssistantAvatarColor] ?? DISC_CLASSES.slate,
           className
         )}
         style={style}
@@ -112,7 +115,7 @@ export function AssistantAvatar({
       data-slot="assistant-avatar"
       className={cn(
         "inline-flex shrink-0 select-none items-center justify-center rounded-full font-medium leading-none",
-        DISC_CLASSES[avatar.color] ?? DISC_CLASSES.slate,
+        DISC_CLASSES[avatar.color as AssistantAvatarColor] ?? DISC_CLASSES.slate,
         className
       )}
       style={

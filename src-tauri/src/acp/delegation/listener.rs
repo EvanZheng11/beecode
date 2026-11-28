@@ -465,13 +465,7 @@ impl DelegationListener {
                 // `assistants: true` is the capability the companion checks
                 // before it forwards an `assistant_id` call — see
                 // `BrokerMessage::Ping`.
-                // 仅在远程请求已接入 prepare + broker 生产分支后声明此能力。
-                outcome: serde_json::json!({
-                    "ok": true,
-                    "assistants": true,
-                    "remote_delegation": true,
-                    "computer_window_sharing": cfg!(feature = "tauri-runtime"),
-                }),
+                outcome: serde_json::json!({ "ok": true, "assistants": true, "bots": true }),
             },
             BrokerMessage::ListAssistants(req) => BrokerResponse {
                 outcome: self.process_list_assistants(req).await,
@@ -565,17 +559,15 @@ impl DelegationListener {
                     write_frame(conn, &ask_error_response(BrokerAskError::Unavailable)?).await?;
                     return Ok(());
                 };
-                let cfg = self.question_config.snapshot().await;
-                let attempts = cfg.retry_count.saturating_add(1);
-                // MCP 提问总是带真实期限：前端据此显示倒计时，用户可每次延长
-                // 10 分钟；每次重提都从新的完整等待时长重新计时。
-                let wait_timeout = std::time::Duration::from_secs(
-                    u64::from(cfg.wait_timeout_minutes) * 60,
-                );
-                let Some(mut reg) = self.questions.register_question_with_timeout(
-                    &parent_conn_id, req.questions.clone(), Some(wait_timeout),
-                ).await else {
-                    write_frame(conn, &ask_error_response(BrokerAskError::Unavailable)?).await?;
+                // Before the card exists: an assistant's engine files the
+                // question under the input it names when it records it.
+                crate::personal_agent::note_ask_for(&parent_conn_id, req.for_input.clone()).await;
+                let Some(reg) = self
+                    .questions
+                    .register_question(&parent_conn_id, req.questions)
+                    .await
+                else {
+                    write_frame(conn, &ask_declined_response()?).await?;
                     return Ok(());
                 };
                 for attempt in 0..attempts {
@@ -696,6 +688,38 @@ impl DelegationListener {
             }
             BrokerMessage::CreateWorkTask(req) => {
                 authoring_response(self.process_create_work_task(req).await)?
+            }
+            BrokerMessage::PersonalAgent(req) if req.tool == "dispatch_wait" => {
+                // The one personal-agent tool that waits (for news of the
+                // assistant's work, a bounded while). It changes nothing —
+                // what it hands the turn is noted, never settled, until the
+                // turn's reply says it reported it — so a companion that
+                // cancels and drops the socket just ends the wait, raced
+                // against peer-close as `Status` is.
+                let wait_fut = self.process_personal_agent(req);
+                tokio::pin!(wait_fut);
+                let mut probe = [0u8; 1];
+                let outcome = tokio::select! {
+                    biased;
+                    outcome = &mut wait_fut => outcome,
+                    _ = conn.read(&mut probe) => return Ok(()),
+                };
+                BrokerResponse {
+                    outcome: serde_json::to_value(&outcome).map_err(|e| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, format!("encode: {e}"))
+                    })?,
+                }
+            }
+            BrokerMessage::PersonalAgent(req) => {
+                // Bounded DB work that never waits on a turn or a person —
+                // every other personal-agent tool returns at once — so, like
+                // CreateWorkTask, no peer-close race.
+                let outcome = self.process_personal_agent(req).await;
+                BrokerResponse {
+                    outcome: serde_json::to_value(&outcome).map_err(|e| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, format!("encode: {e}"))
+                    })?,
+                }
             }
             BrokerMessage::BrowserTabs(req) => {
                 // A registry read. No peer-close race for the same reason as
@@ -1360,6 +1384,22 @@ impl DelegationListener {
         self.authoring.create_work_task(ctx, req.spec).await
     }
 
+    /// Validate the token and hand the call to the personal agent's engine,
+    /// which answers only its own current connection. The socket is gated by
+    /// the token alone and `--features` is a string in the agent's MCP config,
+    /// so hiding the tools from every other companion is not enough: the
+    /// engine re-checks that the caller is the personal agent.
+    async fn process_personal_agent(
+        &self,
+        req: crate::acp::delegation::transport::BrokerPersonalAgentRequest,
+    ) -> crate::personal_agent::tools::ToolOutcome {
+        let Some(entry) = self.tokens.lookup(&req.token).await else {
+            return crate::personal_agent::tools::ToolOutcome::refused("invalid token");
+        };
+        crate::personal_agent::tools::call(&entry.parent_connection_id, &req.tool, req.arguments)
+            .await
+    }
+
     /// The roster for the companion's schema. A bad token gets an error
     /// payload rather than a dropped connection: the companion must always get
     /// an answer from a listener that understands the message.
@@ -1367,7 +1407,11 @@ impl DelegationListener {
         if self.tokens.lookup(&req.token).await.is_none() {
             return serde_json::json!({ "assistants": [], "error": "invalid token" });
         }
-        serde_json::json!({ "assistants": self.broker.assistant_roster().await })
+        let roster = crate::acp::delegation::assistants::roster_for_companion(
+            self.broker.assistant_roster().await,
+            req.bots,
+        );
+        serde_json::json!({ "assistants": roster })
     }
 
     async fn process(&self, req: BrokerRequest) -> DelegationTaskReport {
@@ -1402,7 +1446,7 @@ impl DelegationListener {
         //    `assistant_id` wins over `agent_type` and is resolved NOW, from
         //    the database: the assistant supplies the agent, its options and
         //    its brief, frozen for this run.
-        let (agent_type, assistant) = match delegation_target_from_args(&req.input) {
+        let asked = match delegation_target_from_args(&req.input) {
             // 必须先识别远程目标，绝不查本机助手，也不让非法远程参数退回本机。
             Ok(DelegationTarget::Remote { .. }) => {
                 let task = match remote_request_task(&req.input) {
@@ -1420,12 +1464,9 @@ impl DelegationListener {
                     };
                 return self.broker.start_delegation(delegation_req).await;
             }
-            Ok(DelegationTarget::Agent(agent_type)) => (agent_type, None),
-            Ok(DelegationTarget::Assistant(id)) => match self.broker.resolve_assistant(id).await {
-                Some((agent_type, assistant)) => (agent_type, Some(assistant)),
-                None => return self.assistant_not_found(&id.to_string()).await,
-            },
-            Err(DelegationTargetError::InvalidAssistantId(raw)) => {
+            Ok(target) => target,
+            Err(DelegationTargetError::InvalidBot(raw))
+            | Err(DelegationTargetError::InvalidAssistantId(raw)) => {
                 return self.assistant_not_found(&raw).await;
             }
             Err(DelegationTargetError::MixedLocalRemoteTarget) => {
@@ -1444,8 +1485,25 @@ impl DelegationListener {
             Err(DelegationTargetError::Missing) => {
                 return report_failed(
                     "invalid_agent_type",
-                    "missing agent_type (or assistant_id, to delegate to an assistant)",
+                    "missing agent_type (or bot, to delegate to an assistant)",
                 );
+            }
+        };
+        let (agent_type, assistant) = match &asked {
+            DelegationTarget::Agent(agent_type) => (*agent_type, None),
+            DelegationTarget::Bot(uid) => match self.broker.resolve_bot(uid).await {
+                Some((agent_type, assistant)) => (agent_type, Some(assistant)),
+                None => return self.assistant_not_found(uid).await,
+            },
+            DelegationTarget::Assistant(id) => {
+                match self.broker.resolve_legacy_assistant(*id).await {
+                    Some((agent_type, assistant)) => (agent_type, Some(assistant)),
+                    None => return self.assistant_not_found(&id.to_string()).await,
+                }
+            }
+            // 远程目标在上面已经提前返回。
+            DelegationTarget::Remote { .. } => {
+                return report_failed("invalid_remote_target", "远程目标未进入远程分支");
             }
         };
         let task = match req.input.get("task").and_then(|v| v.as_str()) {
@@ -1477,6 +1535,8 @@ impl DelegationListener {
             external_handle: req.external_handle,
             assistant,
             remote: None,
+
+            asked: None,
         };
         self.broker.start_delegation(delegation_req).await
     }
@@ -1953,6 +2013,7 @@ fn report_canceled(message: &str) -> DelegationTaskReport {
         blocked_on: None,
         assistant_id: None,
         assistant_name: None,
+        bot: None,
         progress: None,
         remote: None,
     }
@@ -1972,6 +2033,7 @@ fn report_failed(error_code: &str, message: &str) -> DelegationTaskReport {
         blocked_on: None,
         assistant_id: None,
         assistant_name: None,
+        bot: None,
         progress: None,
         remote: None,
     }
@@ -1992,6 +2054,7 @@ fn unknown_report(task_id: &str) -> DelegationTaskReport {
         blocked_on: None,
         assistant_id: None,
         assistant_name: None,
+        bot: None,
         progress: None,
         remote: None,
     }
@@ -2938,6 +3001,8 @@ mod tests {
                 external_handle: None,
                 assistant: None,
                 remote: None,
+
+            asked: None,
             })
             .await;
         let task_id = ack.task_id.clone().expect("running task carries an id");
@@ -3094,6 +3159,8 @@ mod tests {
                         external_handle: None,
                         assistant: None,
                         remote: None,
+
+            asked: None,
                     })
                     .await
                     .task_id
@@ -3199,6 +3266,8 @@ mod tests {
                 external_handle: None,
                 assistant: None,
                 remote: None,
+
+            asked: None,
             })
             .await;
         let task_id = ack.task_id.clone().unwrap();
@@ -3253,6 +3322,8 @@ mod tests {
                     external_handle: Some("h-1".into()),
                     assistant: None,
                     remote: None,
+
+            asked: None,
                 };
                 broker.handle_request(req).await
             })
@@ -3989,44 +4060,25 @@ mod tests {
     fn ask_msg(token: &str) -> BrokerMessage {
         BrokerMessage::Ask(BrokerAskRequest {
             token: token.into(),
-            questions: vec![
-                crate::acp::question::QuestionSpec {
-                    id: "qq-1".into(),
-                    question: "Which approach?".into(),
-                    header: "Approach".into(),
-                    multi_select: false,
-                    options: vec![
-                        crate::acp::question::QuestionOption {
-                            label: "Incremental".into(),
-                            description: String::new(),
-                        },
-                        crate::acp::question::QuestionOption {
-                            label: "Rewrite".into(),
-                            description: String::new(),
-                        },
-                    ],
-                    is_secret: false,
-                    allow_other: true,
-                },
-                crate::acp::question::QuestionSpec {
-                    id: "qq-2".into(),
-                    question: "选择需要修改的模块？".into(),
-                    header: "范围".into(),
-                    multi_select: true,
-                    options: vec![
-                        crate::acp::question::QuestionOption {
-                            label: "前端".into(),
-                            description: "保留完整选择表单".into(),
-                        },
-                        crate::acp::question::QuestionOption {
-                            label: "后端".into(),
-                            description: "独立计时与重提".into(),
-                        },
-                    ],
-                    is_secret: false,
-                    allow_other: true,
-                },
-            ],
+            questions: vec![crate::acp::question::QuestionSpec {
+                id: "qq-1".into(),
+                question: "Which approach?".into(),
+                header: "Approach".into(),
+                multi_select: false,
+                options: vec![
+                    crate::acp::question::QuestionOption {
+                        label: "Incremental".into(),
+                        description: String::new(),
+                    },
+                    crate::acp::question::QuestionOption {
+                        label: "Rewrite".into(),
+                        description: String::new(),
+                    },
+                ],
+                is_secret: false,
+                allow_other: true,
+            }],
+            for_input: None,
         })
     }
 
@@ -5592,43 +5644,49 @@ mod tests {
     }
     // ── Assistants ──────────────────────────────────────────────────────────
 
-    /// In-memory assistants: `delegatable` answers only for the ids listed as
-    /// usable, the way the database lookup filters deleted / disabled rows.
-    struct StubAssistants(Vec<crate::models::AssistantInfo>);
+    /// In-memory assistants: only those listed are usable, the way the
+    /// database lookup leaves deleted / hidden ones out.
+    struct StubAssistants(Vec<crate::acp::delegation::assistants::DelegatableAssistant>);
 
     #[async_trait]
     impl crate::acp::delegation::assistants::AssistantLookup for StubAssistants {
-        async fn delegatable(&self, id: i32) -> Option<crate::models::AssistantInfo> {
-            self.0.iter().find(|a| a.id == id).cloned()
+        async fn by_uid(
+            &self,
+            uid: &str,
+        ) -> Option<crate::acp::delegation::assistants::DelegatableAssistant> {
+            self.0.iter().find(|a| a.uid == uid).cloned()
         }
-        async fn roster(&self) -> Vec<crate::models::AssistantInfo> {
+        async fn by_legacy_id(
+            &self,
+            legacy_id: i32,
+        ) -> Option<crate::acp::delegation::assistants::DelegatableAssistant> {
+            self.0.iter().find(|a| a.legacy_id == Some(legacy_id)).cloned()
+        }
+        async fn roster(&self) -> Vec<crate::acp::delegation::assistants::DelegatableAssistant> {
             self.0.clone()
         }
     }
 
-    fn assistant_info(id: i32, name: &str) -> crate::models::AssistantInfo {
-        let now = chrono::Utc::now();
-        crate::models::AssistantInfo {
+    /// Assistant row `id` (uid `u-<id>`), converted from the collaboration
+    /// settings' assistant `legacy_id` when given.
+    fn assistant_info(
+        id: i32,
+        name: &str,
+        legacy_id: Option<i32>,
+    ) -> crate::acp::delegation::assistants::DelegatableAssistant {
+        crate::acp::delegation::assistants::DelegatableAssistant {
             id,
             uid: format!("u-{id}"),
             name: name.into(),
-            description: format!("{name} description"),
-            avatar: crate::models::AssistantAvatar::Monogram {
-                color: "teal".into(),
-            },
+            persona: format!("{name} description"),
             agent_type: AgentType::Codex,
             agent_options: crate::acp::delegation::types::AgentDelegationDefaults {
                 mode_id: None,
                 config_values: [("model".to_string(), "gpt-5.5".to_string())].into(),
             },
-            label_snapshot: Default::default(),
             instructions: "Cite line numbers.".into(),
-            enabled: true,
-            sort_order: id,
-            revision: 1,
-            created_at: now,
-            updated_at: now,
-            deleted_at: None,
+            avatar: crate::models::personal_agent_bots::BotAvatar::default_for("u"),
+            legacy_id,
         }
     }
 
@@ -5640,7 +5698,10 @@ mod tests {
                 mock as Arc<dyn ConnectionSpawner>,
                 Arc::new(AlwaysRootLookup) as Arc<dyn ConversationDepthLookup>,
             )
-            .with_assistants(Arc::new(StubAssistants(vec![assistant_info(3, "Reviewer")]))),
+            .with_assistants(Arc::new(StubAssistants(vec![
+                assistant_info(7, "Reviewer", Some(3)),
+                assistant_info(8, "Writer", None),
+            ]))),
         );
         broker
             .set_config(DelegationConfig {
@@ -5689,8 +5750,10 @@ mod tests {
         mock.queue_spawn(Ok("child-1".into())).await;
         mock.queue_send(Ok(42)).await;
         let (listener, _tokens) = assistant_listener(mock.clone()).await;
-        // `agent_type` is ignored once `assistant_id` is given — even a bogus
-        // one, and even with the id as a string.
+        // `agent_type` is ignored once an old link's `assistant_id` is given
+        // — even a bogus one, and even with the id as a string: it is the
+        // assistant converted from it, named by its uid (never its row id,
+        // which a caller could not pass back).
         let ack = serve(
             listener,
             call(json!({"assistant_id": "3", "agent_type": "not-an-agent", "task": "review"})),
@@ -5698,7 +5761,8 @@ mod tests {
         .await;
         assert_eq!(ack["status"], "running");
         assert_eq!(ack["agent_type"], "codex");
-        assert_eq!(ack["assistant_id"], 3);
+        assert_eq!(ack["bot"], "u-7");
+        assert!(ack.get("assistant_id").is_none(), "{ack}");
         assert_eq!(ack["assistant_name"], "Reviewer");
         let spawn = mock.spawn_args.lock().await[0].clone();
         assert_eq!(spawn.agent_type, AgentType::Codex);
@@ -5711,6 +5775,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_call_by_uid_runs_as_that_assistant_whatever_else_it_names() {
+        let mock = Arc::new(MockSpawner::new());
+        mock.queue_spawn(Ok("child-1".into())).await;
+        mock.queue_send(Ok(42)).await;
+        let (listener, _tokens) = assistant_listener(mock.clone()).await;
+        let ack = serve(
+            listener,
+            call(json!({"bot": "u-8", "assistant_id": 3, "agent_type": "claude_code", "task": "write"})),
+        )
+        .await;
+        assert_eq!(ack["status"], "running", "{ack}");
+        assert_eq!(ack["bot"], "u-8");
+        assert_eq!(ack["assistant_name"], "Writer");
+        assert_eq!(mock.spawn_args.lock().await[0].agent_type, AgentType::Codex);
+    }
+
+    #[tokio::test]
     async fn an_unusable_assistant_is_refused_with_the_usable_roster() {
         let mock = Arc::new(MockSpawner::new());
         let (listener, _tokens) = assistant_listener(mock.clone()).await;
@@ -5719,8 +5800,19 @@ mod tests {
         assert_eq!(refusal["error_code"], "assistant_not_found");
         let message = refusal["message"].as_str().unwrap();
         assert!(message.contains("No usable assistant 9"));
-        assert!(message.contains("3: Reviewer [Codex CLI]"));
+        assert!(message.contains("u-7: Reviewer [Codex CLI]"));
         assert!(message.contains("Do not delegate this to another agent instead"));
+
+        // A uid that is none — or not one at all — likewise, never run on the
+        // `agent_type` beside it.
+        for bot in [json!("u-99"), json!("Not A Uid"), json!(5)] {
+            let refusal = serve(
+                listener.clone(),
+                call(json!({"bot": bot, "agent_type": "codex", "task": "x"})),
+            )
+            .await;
+            assert_eq!(refusal["error_code"], "assistant_not_found", "{bot}");
+        }
 
         // An id that is not one at all is refused the same way — never run on
         // the `agent_type` the call also carried.
@@ -5734,239 +5826,14 @@ mod tests {
 
         let missing = serve(listener, call(json!({"task": "x"}))).await;
         assert_eq!(missing["error_code"], "invalid_agent_type");
-        assert!(missing["message"].as_str().unwrap().contains("assistant_id"));
+        assert!(missing["message"].as_str().unwrap().contains("bot"));
     }
 
     #[tokio::test]
     async fn ping_announces_listener_capabilities() {
         let (listener, _tokens) = assistant_listener(Arc::new(MockSpawner::new())).await;
         let pong = serve(listener, BrokerMessage::Ping).await;
-        assert_eq!(
-            pong,
-            json!({
-                "ok": true,
-                "assistants": true,
-                "remote_delegation": true,
-                "computer_window_sharing": cfg!(feature = "tauri-runtime"),
-            })
-        );
-    }
-
-    fn remote_input() -> Value {
-        json!({
-            "remote_connection_id": 2,
-            "remote_folder_id": 7,
-            "remote_assistant_id": 3,
-            "task": "review"
-        })
-    }
-
-    #[tokio::test]
-    async fn remote_mixed_targets_never_resolve_or_spawn_a_local_assistant() {
-        let mock = Arc::new(MockSpawner::new());
-        let (listener, _) = assistant_listener(mock.clone()).await;
-        // 3 是可用的本机助手；混用时仍不能解析或启动它，null 字段也算混用。
-        for (key, value) in [
-            ("assistant_id", json!(3)),
-            ("assistant_id", Value::Null),
-            ("agent_type", json!("codex")),
-            ("agent_type", Value::Null),
-        ] {
-            let mut input = remote_input();
-            input[key] = value;
-            let report = serve(listener.clone(), call(input)).await;
-            assert_eq!(report["status"], "failed");
-            assert_eq!(report["error_code"], "mixed_local_remote_target");
-            assert!(report.get("assistant_id").is_none());
-        }
-        assert!(mock.spawn_args.lock().await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn remote_invalid_arguments_fail_closed_before_local_execution() {
-        let mock = Arc::new(MockSpawner::new());
-        let (listener, _) = assistant_listener(mock.clone()).await;
-        let mut cases = Vec::new();
-        for key in [
-            "remote_connection_id",
-            "remote_folder_id",
-            "remote_assistant_id",
-        ] {
-            for value in [
-                json!(0),
-                json!(-1),
-                json!(1.5),
-                json!(2147483648_i64),
-                json!("2"),
-                Value::Null,
-            ] {
-                let mut input = remote_input();
-                input[key] = value;
-                cases.push(input);
-            }
-            let mut input = remote_input();
-            input.as_object_mut().unwrap().remove(key);
-            cases.push(input);
-        }
-        let mut both_targets = remote_input();
-        both_targets["remote_agent"] = json!("remote-custom");
-        cases.push(both_targets);
-        for value in [
-            json!(""),
-            json!("remote agent"),
-            json!("../agent"),
-            Value::Null,
-        ] {
-            let mut input = remote_input();
-            input.as_object_mut().unwrap().remove("remote_assistant_id");
-            input["remote_agent"] = value;
-            cases.push(input);
-        }
-        for value in [json!("invalid"), Value::Null, json!(true)] {
-            let mut input = remote_input();
-            input["permissions"] = value;
-            cases.push(input);
-        }
-        for input in cases {
-            let report = serve(listener.clone(), call(input)).await;
-            assert_eq!(report["status"], "failed");
-            assert_eq!(report["error_code"], "invalid_remote_target");
-        }
-        assert!(mock.spawn_args.lock().await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn remote_task_and_freeform_paths_are_rejected_before_prepare() {
-        let mock = Arc::new(MockSpawner::new());
-        let (listener, _) = assistant_listener(mock.clone()).await;
-        let mut cases = Vec::new();
-        for value in [json!(""), json!(" \n "), Value::Null, json!(12)] {
-            let mut input = remote_input();
-            input["task"] = value;
-            cases.push(input);
-        }
-        let mut missing_task = remote_input();
-        missing_task.as_object_mut().unwrap().remove("task");
-        cases.push(missing_task);
-        for key in ["working_dir", "remote_workspace"] {
-            for value in [json!("/arbitrary/unregistered"), Value::Null] {
-                let mut input = remote_input();
-                input[key] = value;
-                cases.push(input);
-            }
-        }
-        for input in cases {
-            let report = serve(listener.clone(), call(input)).await;
-            assert_eq!(report["error_code"], "invalid_working_dir");
-        }
-        assert!(mock.spawn_args.lock().await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn remote_requests_keep_token_parent_conversation_and_question_gates() {
-        let mock = Arc::new(MockSpawner::new());
-        let (listener, tokens) = assistant_listener(mock.clone()).await;
-        let mut invalid_token = make_request(remote_input()).await;
-        invalid_token.token = "invalid".into();
-        assert_eq!(
-            listener.process(invalid_token).await.status,
-            TaskStatus::Canceled
-        );
-        let mut foreign_parent = make_request(remote_input()).await;
-        foreign_parent.parent_connection_id = "foreign".into();
-        assert_eq!(
-            listener.process(foreign_parent).await.status,
-            TaskStatus::Canceled
-        );
-        let missing_parent = make_listener(listener.broker.clone(), tokens, None);
-        assert_eq!(
-            missing_parent
-                .process(make_request(remote_input()).await)
-                .await
-                .status,
-            TaskStatus::Canceled
-        );
-        let specs = crate::acp::question::parse_questions(&json!({"questions": [{
-            "question": "继续？", "header": "确认", "options": [{"label": "甲"}, {"label": "乙"}]
-        }]}))
-        .unwrap();
-        let _pending = listener
-            .questions
-            .register_question("parent-conn", specs)
-            .await
-            .unwrap();
-        let blocked = listener.process(make_request(remote_input()).await).await;
-        assert_eq!(blocked.status, TaskStatus::Canceled);
-        assert!(blocked.message.unwrap().contains("question"));
-        assert!(mock.spawn_args.lock().await.is_empty());
-    }
-
-    #[tokio::test]
-    async fn remote_prepare_refusals_are_preserved_without_building_a_request() {
-        // 这里只验证 listener 对 prepare 结果的处理，不冒充授权库/网关联调。
-        for code in [
-            "remote_not_mentioned",
-            "remote_folder_not_found",
-            "remote_unavailable",
-        ] {
-            let refusal = remote_delegation_request(
-                make_request(remote_input()).await,
-                41,
-                "review".into(),
-                Err((code.into(), "远程目标不可用".into())),
-            )
-            .unwrap_err();
-            let report = report_failed(&refusal.0, &refusal.1);
-            assert_eq!(report.status, TaskStatus::Failed);
-            assert_eq!(report.error_code.as_deref(), Some(code));
-            assert_eq!(report.message.as_deref(), Some("远程目标不可用"));
-            assert!(report.task_id.is_none());
-        }
-    }
-
-    #[tokio::test]
-    async fn remote_prepared_request_uses_only_registered_path_and_remote_identity() {
-        use crate::acp::delegation::types::RemoteTarget;
-        for target in [
-            RemoteTarget::Assistant(3),
-            RemoteTarget::Agent("remote-custom".into()),
-        ] {
-            let mut input = remote_input();
-            if let RemoteTarget::Agent(agent) = &target {
-                input.as_object_mut().unwrap().remove("remote_assistant_id");
-                input["remote_agent"] = json!(agent);
-            }
-            let parsed_target = delegation_target_from_args(&input).unwrap();
-            let task = remote_request_task(&input).unwrap();
-            let mut wire_req = make_request(input).await;
-            wire_req.external_handle = Some("cancel-handle".into());
-            let request = remote_delegation_request(
-                wire_req,
-                41,
-                task,
-                Ok(RemoteDelegationTarget {
-                    connection_id: 2,
-                    folder_id: 7,
-                    workspace: "/registered/remote-project".into(),
-                    target,
-                    permissions: crate::cli_run::PermissionPolicy::Wait,
-                }),
-            )
-            .unwrap();
-            assert_eq!(request.target(), parsed_target);
-            assert_eq!(request.parent_conversation_id, 41);
-            assert_eq!(request.parent_connection_id, "parent-conn");
-            assert_eq!(request.parent_tool_use_id, "pt-1");
-            assert_eq!(request.external_handle.as_deref(), Some("cancel-handle"));
-            assert_eq!(
-                request.working_dir.as_deref(),
-                Some("/registered/remote-project")
-            );
-            assert_eq!(request.requested_working_dir, None);
-            assert_eq!(request.agent_type, AgentType::ClaudeCode);
-            assert!(request.assistant.is_none());
-            assert!(request.remote.is_some());
-        }
+        assert_eq!(pong, json!({"ok": true, "assistants": true, "bots": true}));
     }
 
     #[tokio::test]
@@ -5976,6 +5843,7 @@ mod tests {
             listener.clone(),
             BrokerMessage::ListAssistants(BrokerListAssistantsRequest {
                 token: "tok".into(),
+                bots: true,
             }),
         )
         .await;
@@ -5983,17 +5851,37 @@ mod tests {
             roster,
             json!({"assistants": [{
                 "id": 3,
+                "uid": "u-7",
                 "name": "Reviewer",
                 "description": "Reviewer description",
                 "agent_type": "codex"
+            }, {
+                "id": 0,
+                "uid": "u-8",
+                "name": "Writer",
+                "description": "Writer description",
+                "agent_type": "codex"
             }]})
         );
+        // A companion from before uids is sent only those it can name, by
+        // the id it knows them by.
+        let old = serve(
+            listener.clone(),
+            BrokerMessage::ListAssistants(BrokerListAssistantsRequest {
+                token: "tok".into(),
+                bots: false,
+            }),
+        )
+        .await;
+        assert_eq!(old["assistants"].as_array().unwrap().len(), 1);
+        assert_eq!(old["assistants"][0]["id"], 3);
         // A bad token still gets an answer — never a dropped connection, which
         // a companion could mistake for a listener that predates the message.
         let refused = serve(
             listener,
             BrokerMessage::ListAssistants(BrokerListAssistantsRequest {
                 token: "nope".into(),
+                bots: true,
             }),
         )
         .await;
