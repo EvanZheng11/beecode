@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import { transpileModule, ScriptTarget } from "typescript"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -124,12 +131,15 @@ function useQueuePanelHarness({
   const appendingQueuedIdRef = useRef<string | null>(null)
   const editInFlightRef = useRef(false)
   const connectionReadyRef = useRef(connectionReady)
-  connectionReadyRef.current = connectionReady
   const queueBlockedRef = useRef(waitingForAnswer || questionTimedOut)
-  queueBlockedRef.current = waitingForAnswer || questionTimedOut
+  useLayoutEffect(() => {
+    connectionReadyRef.current = connectionReady
+    queueBlockedRef.current = waitingForAnswer || questionTimedOut
+  }, [connectionReady, waitingForAnswer, questionTimedOut])
   const lastFlushBounceAtRef = useRef(0)
   const autoSendQueueRef = useRef(queue.dequeue)
-  const handleSendRef = useRef(vi.fn())
+  const [flushSend] = useState(() => vi.fn())
+  const handleSendRef = useRef(flushSend)
   const selectedModeIdRef = useRef("当前模式")
   const append = usePanelQueueActions({
     useCallback,
@@ -172,7 +182,7 @@ function useQueuePanelHarness({
     appendingQueuedId,
     appendingQueuedIdRef,
     append,
-    flushSend: handleSendRef.current,
+    flushSend,
   }
 }
 
