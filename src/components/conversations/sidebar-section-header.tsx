@@ -1,6 +1,6 @@
 "use client"
 
-import { memo } from "react"
+import { memo, type ReactNode } from "react"
 import {
   CalendarDays,
   ChevronRight,
@@ -57,6 +57,8 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   recentGroupingMode,
   onRecentGroupingModeChange,
   topGap = false,
+  trailing,
+  labelBadge,
   suppressed = false,
 }: {
   section: SidebarSectionKey
@@ -116,6 +118,12 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
    * accounted for instead of overlapping the previous row.
    */
   topGap?: boolean
+  /** The assistants section's own right-edge actions (its filter, [+]),
+   *  drawn by the assistants' own code in the head's button look. */
+  trailing?: (buttonClassName: string) => ReactNode
+  /** Beside the title: the assistants' "Beta" mark, and their "waiting on
+   *  you" badge while the section is folded. */
+  labelBadge?: ReactNode
   /**
    * 段落浮层正在替当前段落显示时置为 true：浮层是正式的可访问控件，
    * 而 virtua 缓冲区里可能还挂着同一段落的真实行，用 `inert` + `aria-hidden`
@@ -132,11 +140,13 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   const label =
     section === "pinned"
       ? t("sectionPinned")
-      : section === "chats"
-        ? t("sectionChats")
-        : section === "recent"
-          ? t("sectionRecent")
-          : t("sectionFolders")
+      : section === "assistants"
+        ? t("sectionAssistants")
+        : section === "chats"
+          ? t("sectionChats")
+          : section === "recent"
+            ? t("sectionRecent")
+            : t("sectionFolders")
   // "Recent" gets the same right-edge affordance as "Chats": it is a section
   // people scan to resume work, so "start a new one" belongs at its head too.
   // The label differs — Chats starts a folderless chat, Recent starts a
@@ -225,6 +235,7 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
           )}
         >
           <span className="text-ui font-normal">{label}</span>
+          {labelBadge}
           <ChevronRight
             aria-hidden
             className={cn(
@@ -334,6 +345,11 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
                 <SquarePen className="h-[0.875rem] w-[0.875rem]" />
               </button>
             )}
+          </div>
+        )}
+        {trailing != null && (
+          <div className="absolute top-1/2 right-[0.375rem] flex -translate-y-1/2 items-center gap-px">
+            {trailing(actionButtonClassName)}
           </div>
         )}
         {showFolderActions && (

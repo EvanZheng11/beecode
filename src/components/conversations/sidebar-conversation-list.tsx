@@ -164,6 +164,15 @@ import { useRemoteWorkspaceConnections } from "@/hooks/use-remote-workspace-conn
 import { useSubsessionSync } from "@/hooks/use-subsession-sync"
 import { useConversationAttentionIndex } from "@/hooks/use-conversation-attention"
 import { SidebarSectionHeader } from "./sidebar-section-header"
+import {
+  AssistantsSectionActions,
+  AssistantsSectionBadge,
+  SidebarAssistants,
+  useSidebarAssistantsCount,
+  useSidebarRosterDialogs,
+  SHOW_SIDEBAR_ASSISTANTS_EVENT,
+} from "@/components/personal-agent/sidebar-assistants"
+import { BetaBadge } from "@/components/ui/beta-badge"
 import { SidebarFolderGroupHeader } from "./sidebar-folder-group-header"
 import { ConversationManageDialog } from "./conversation-manage-dialog"
 import { openConversationTagsManager } from "./conversation-tags-manager"
@@ -966,6 +975,12 @@ export interface SidebarConversationListHandle {
 
 export interface SidebarConversationListProps {
   showCompleted?: boolean
+  /** When off, the conversations the personal agent's assistants started
+   *  (`source === "personal_agent"`) are left out of every section, Pinned
+   *  included.
+   *  Defaults to on here; the Sidebar passes the user's preference, whose
+   *  product default is OFF. */
+  showAssistant?: boolean
   showArchived?: boolean
   sortMode?: SidebarSortMode
   sectionOrder?: SidebarSectionOrder
@@ -988,6 +1003,7 @@ export interface SidebarConversationListProps {
 export function SidebarConversationList({
   ref,
   showCompleted = true,
+  showAssistant = true,
   showArchived = false,
   sortMode = "created",
   sectionOrder = DEFAULT_SECTION_ORDER,
@@ -1141,6 +1157,11 @@ export function SidebarConversationList({
   const [sectionCollapsed, setSectionCollapsed] =
     useState<SidebarSectionCollapsed>({})
   const pinnedExpanded = !sectionCollapsed.pinned
+  const assistantsExpanded = !sectionCollapsed.assistants
+  // The personal assistants' section (its count beside its title), and the
+  // dialogs its head's [+] and its rows' menus share.
+  const assistantsCount = useSidebarAssistantsCount()
+  const rosterDialogs = useSidebarRosterDialogs()
   const foldersExpanded = !sectionCollapsed.folders
   const chatsExpanded = !sectionCollapsed.chats
   const recentExpanded = !sectionCollapsed.recent
@@ -1336,6 +1357,17 @@ export function SidebarConversationList({
     setRecentFilter(loadRecentFilter())
     setRecentGroupingMode(loadRecentGroupingMode())
     setConversationExpanded(new Set(loadConversationExpanded()))
+  }, [])
+
+  // "Manage assistants" from elsewhere: the assistants' section opened.
+  useEffect(() => {
+    // (Kept already by the one who asked.)
+    const open = () =>
+      setSectionCollapsed((prev) =>
+        prev.assistants ? { ...prev, assistants: false } : prev
+      )
+    window.addEventListener(SHOW_SIDEBAR_ASSISTANTS_EVENT, open)
+    return () => window.removeEventListener(SHOW_SIDEBAR_ASSISTANTS_EVENT, open)
   }, [])
 
   const toggleSection = useCallback((section: SidebarSectionKey) => {
@@ -1617,13 +1649,23 @@ export function SidebarConversationList({
   // Folder grouping source: pinned conversations are surfaced in the dedicated
   // Pinned section, and folderless chat conversations in the dedicated Chat
   // section, so exclude both here; then apply the completed filter as before.
+  // What every section lists: without the assistants' conversations unless
+  // they are asked for — pinned ones included.
+  const listedConversations = useMemo(
+    () =>
+      showAssistant
+        ? shownConversations
+        : shownConversations.filter((c) => c.source !== "personal_agent"),
+    [shownConversations, showAssistant]
+  )
+
   const folderConversations = useMemo(() => {
-    const base = shownConversations.filter(
+    const base = listedConversations.filter(
       (c) => c.pinned_at == null && c.kind !== "chat"
     )
     if (showCompleted) return base
     return base.filter((c) => c.status !== "completed")
-  }, [shownConversations, showCompleted])
+  }, [listedConversations, showCompleted])
 
   // Flat "Chat" bucket: folderless chat-mode conversations, most-recently-updated
   // first, with reference reuse (so an unrelated status event doesn't rebuild it
@@ -1632,13 +1674,13 @@ export function SidebarConversationList({
   /* eslint-disable react-hooks/refs -- render-time identity cache: reuses the previous value when equal so memoised children skip work */
   const chatConversations = useMemo(() => {
     const next = selectChatConversationsWithReuse(
-      shownConversations,
+      listedConversations,
       showCompleted,
       chatConvsRef.current
     )
     chatConvsRef.current = next
     return next
-  }, [shownConversations, showCompleted])
+  }, [listedConversations, showCompleted])
   /* eslint-enable react-hooks/refs */
 
   // Pinned bucket: the FULL conversation list (ignores "Show completed" — a
@@ -1647,10 +1689,10 @@ export function SidebarConversationList({
   const pinnedRef = useRef<DbConversationSummary[]>([])
   /* eslint-disable react-hooks/refs -- render-time identity cache: reuses the previous value when equal so memoised children skip work */
   const pinned = useMemo(() => {
-    const next = selectPinnedWithReuse(shownConversations, pinnedRef.current)
+    const next = selectPinnedWithReuse(listedConversations, pinnedRef.current)
     pinnedRef.current = next
     return next
-  }, [shownConversations])
+  }, [listedConversations])
   /* eslint-enable react-hooks/refs */
 
   // Every folder currently open in the workspace (repos and their worktree
@@ -1672,7 +1714,7 @@ export function SidebarConversationList({
   /* eslint-disable react-hooks/refs -- render-time identity cache: reuses the previous value when equal so memoised children skip work */
   const recentConversations = useMemo(() => {
     const next = selectRecentConversationsWithReuse(
-      shownConversations,
+      listedConversations,
       showCompleted,
       openFolderIds,
       recentConvsRef.current,
@@ -1680,7 +1722,7 @@ export function SidebarConversationList({
     )
     recentConvsRef.current = next
     return next
-  }, [shownConversations, showCompleted, openFolderIds, recentFilter])
+  }, [listedConversations, showCompleted, openFolderIds, recentFilter])
   /* eslint-enable react-hooks/refs */
 
   // Maps each open worktree child folder → its (open) root folder. A child is
@@ -1745,11 +1787,13 @@ export function SidebarConversationList({
     const map = new Map<number, number>()
     for (const conv of conversations) {
       if (conv.pinned_at != null) continue
+      // 隐藏助手会话时，只装着它们文件夹算空——否则会把“没东西”说成“都完成了”。
+      if (!showAssistant && conv.source === "personal_agent") continue
       const groupId = displayChildToParent.get(conv.folder_id) ?? conv.folder_id
       map.set(groupId, (map.get(groupId) ?? 0) + 1)
     }
     return map
-  }, [conversations, displayChildToParent])
+  }, [conversations, displayChildToParent, showAssistant])
 
   // Running (`in_progress`) sessions per display group — what the folder header
   // badge shows. Counted off the FULL conversation list rather than `byFolder`
@@ -1888,6 +1932,7 @@ export function SidebarConversationList({
         groupExpanded: folderGroupExpanded,
         hideEmptyFolders: filterNarrowed,
         retainedFolderIds,
+        assistants: { expanded: assistantsExpanded, count: assistantsCount },
         recentGroupingMode,
         currentTime: recentDayStart,
       }).filter(
@@ -1895,6 +1940,8 @@ export function SidebarConversationList({
         (row) => row.kind !== "empty" && row.kind !== "group-empty"
       ),
     [
+      assistantsExpanded,
+      assistantsCount,
       pinned,
       pinnedExpanded,
       reorderableFolderIds,
@@ -3422,12 +3469,35 @@ export function SidebarConversationList({
       onRecentGroupingModeChange={
         row.section === "recent" ? changeRecentGroupingMode : undefined
       }
+      // 助手段落自己的标题装饰：Beta 标 + 折叠时的"在等你"计数，右侧是它的
+      // 筛选与 [+ 新建]。都由助手自己的代码画，memo 不失效。
+      labelBadge={
+        row.section === "assistants" ? (
+          <>
+            <BetaBadge />
+            {row.expanded ? null : <AssistantsSectionBadge />}
+          </>
+        ) : undefined
+      }
+      trailing={
+        row.section === "assistants"
+          ? (className) => (
+              <AssistantsSectionActions
+                dialogs={rosterDialogs.api}
+                className={className}
+              />
+            )
+          : undefined
+      }
       topGap={topGap}
       suppressed={suppressed}
     />
   )
 
   const renderRow = (row: SidebarRow) => {
+    if (row.kind === "assistants") {
+      return <SidebarAssistants dialogs={rosterDialogs.api} />
+    }
     if (row.kind === "section") {
       // Section headers are not folder-scoped, so they skip themeWrap.
       // Every section header carries a top gap: it separates "Folders" from
@@ -3734,6 +3804,7 @@ export function SidebarConversationList({
   // prefix to stay distinct from its canonical twin.
   const rowKey = (row: SidebarRow): string => {
     if (row.kind === "section") return `section-${row.section}`
+    if (row.kind === "assistants") return "assistants"
     if (row.kind === "folder-group") return `foldergroup-${row.groupId}`
     if (row.kind === "group-empty") return `groupempty-${row.groupId}`
     if (row.kind === "folder") return `folder-${row.folderId}`
@@ -3762,6 +3833,7 @@ export function SidebarConversationList({
 
   return (
     <div className="relative flex flex-col flex-1 min-h-0">
+      {rosterDialogs.node}
       {(loading || refreshing) && (
         // z-20 keeps the refresh spinner above the sticky header overlay (z-10),
         // which lives in a later sibling and would otherwise paint over it.
@@ -3783,43 +3855,55 @@ export function SidebarConversationList({
           </p>
         </div>
       ) : showEmptyWorkspaceActions ? (
-        <div className="flex-1 flex flex-col items-center justify-center px-3 gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full max-w-[14rem] justify-start"
-            onClick={handleOpenFolderAction}
-          >
-            <FolderOpenDot className="h-3.5 w-3.5 mr-1.5" />
-            {tFolderDropdown("openFolder")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full max-w-[14rem] justify-start"
-            onClick={handleOpenCloneDialog}
-          >
-            <FolderGit2 className="h-3.5 w-3.5 mr-1.5" />
-            {tFolderDropdown("cloneRepository")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full max-w-[14rem] justify-start"
-            onClick={handleProjectBoot}
-          >
-            <Rocket className="h-3.5 w-3.5 mr-1.5" />
-            {tFolderDropdown("projectBoot")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full max-w-[14rem] justify-start"
-            onClick={handleOpenImportWindow}
-          >
-            <Download className="h-3.5 w-3.5 mr-1.5" />
-            {t("importLocalSessions")}
-          </Button>
+        <div className="flex-1 flex flex-col px-1.5 pb-1.5">
+          {/* 空工作区也要有助手段落：主助手的设置入口在这里，从第一次启动起就在。 */}
+          {rows
+            .filter(
+              (r) =>
+                r.kind === "assistants" ||
+                (r.kind === "section" && r.section === "assistants")
+            )
+            .map((r) => (
+              <div key={rowKey(r)}>{renderRow(r)}</div>
+            ))}
+          <div className="flex flex-1 flex-col items-center justify-center px-3 gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full max-w-[14rem] justify-start"
+              onClick={handleOpenFolderAction}
+            >
+              <FolderOpenDot className="h-3.5 w-3.5 mr-1.5" />
+              {tFolderDropdown("openFolder")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full max-w-[14rem] justify-start"
+              onClick={handleOpenCloneDialog}
+            >
+              <FolderGit2 className="h-3.5 w-3.5 mr-1.5" />
+              {tFolderDropdown("cloneRepository")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full max-w-[14rem] justify-start"
+              onClick={handleProjectBoot}
+            >
+              <Rocket className="h-3.5 w-3.5 mr-1.5" />
+              {tFolderDropdown("projectBoot")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full max-w-[14rem] justify-start"
+              onClick={handleOpenImportWindow}
+            >
+              <Download className="h-3.5 w-3.5 mr-1.5" />
+              {t("importLocalSessions")}
+            </Button>
+          </div>
         </div>
       ) : (
         <ContextMenu>

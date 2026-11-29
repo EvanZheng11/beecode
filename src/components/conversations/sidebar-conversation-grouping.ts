@@ -1185,8 +1185,20 @@ export interface SubsessionLoadingRow {
   recent?: true
 }
 
+/**
+ * The owner's personal assistants, under the "assistants" section header:
+ * one row holding all of them (the roster, drawn whole — a few dozen at
+ * most), so its own groups, its dragging between them and its hover cards
+ * work as one piece; `virtua` measures it like any other row, so it scrolls
+ * with the rest of the list.
+ */
+export interface AssistantsRow {
+  kind: "assistants"
+}
+
 export type SidebarRow =
   | SectionHeaderRow
+  | AssistantsRow
   | FolderGroupHeaderRow
   | GroupEmptyRow
   | FolderHeaderRow
@@ -1437,6 +1449,10 @@ export function buildRows(args: {
   hideEmptyFolders?: boolean
   /** Folder-label matches remain visible without conversations. */
   retainedFolderIds?: ReadonlySet<number>
+  /** The assistants' section: its header's count and whether it is open.
+   *  Optional — omitted (e.g. in tests) emits no assistants rows, matching
+   *  the row model from before them. */
+  assistants?: { expanded: boolean; count: number }
   /**
    * How the "Recent" section lays out its page: under time-group headings
    * (`"time"`, the default) or as one flat `updated_at`-ordered run
@@ -1472,6 +1488,7 @@ export function buildRows(args: {
     groupExpanded = EMPTY_GROUP_EXPANDED,
     hideEmptyFolders = false,
     retainedFolderIds = EMPTY_EXPANDED,
+    assistants,
     recentGroupingMode = "time",
     currentTime = Date.now(),
   } = args
@@ -1759,7 +1776,16 @@ export function buildRows(args: {
   // Normalized (not consumed raw) so a truncated / repeated / unknown-entry
   // order can never drop a section off the sidebar or emit one twice.
   for (const section of normalizeSectionOrder(sectionOrder)) {
-    if (section === "folders") pushFolders()
+    if (section === "assistants") {
+      if (!assistants) continue
+      rows.push({
+        kind: "section",
+        section: "assistants",
+        expanded: assistants.expanded,
+        count: assistants.count,
+      })
+      if (assistants.expanded) rows.push({ kind: "assistants" })
+    } else if (section === "folders") pushFolders()
     else if (section === "chats") pushChats()
     else if (showRecent) pushRecent()
   }
