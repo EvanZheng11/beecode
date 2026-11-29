@@ -128,6 +128,7 @@ impl DelegationTargetError {
         match self {
             Self::MixedLocalRemoteTarget => "mixed_local_remote_target",
             Self::InvalidRemoteTarget(_) => "invalid_remote_target",
+            Self::InvalidBot(_) => "invalid_bot",
             Self::InvalidAssistantId(_) => "invalid_assistant_id",
             Self::InvalidAgentType(_) | Self::Missing => "invalid_agent_type",
         }

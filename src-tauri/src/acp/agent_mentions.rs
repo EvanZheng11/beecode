@@ -58,7 +58,6 @@ const MAX_ASSISTANT_BRIEF_FRAME_BYTES: usize = 256 * 1024;
 /// of it can later prove the message arrived (`personal_agent::ledger`). It
 /// carries nothing but the id.
 const OPERATION_FRAME_KIND: &str = "codeg_internal_operation";
-const OPERATION_FRAME_BODY_PREFIX: &str = "{\"kind\":\"codeg_internal_operation\"";
 const OPERATION_FRAME_VERSION: u8 = 1;
 const OPERATION_LINE_PREFIX: &str = "Codeg operation reference (internal): ";
 const MAX_OPERATION_ID_CHARS: usize = 64;

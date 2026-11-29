@@ -179,6 +179,8 @@ mod tests {
             },
             // A question or plan approval changes who waits (18 #2).
             AcpEvent::QuestionRequest {
+                survives_turn: false,
+                expires_at: None,
                 question_id: "q1".into(),
                 questions: vec![],
             },

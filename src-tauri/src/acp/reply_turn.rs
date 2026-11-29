@@ -855,6 +855,7 @@ impl ReplyTurns {
             AcpEvent::QuestionRequest {
                 question_id,
                 questions,
+                ..
             } => {
                 let title = questions
                     .first()

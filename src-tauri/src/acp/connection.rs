@@ -14541,7 +14541,15 @@ async fn wait_replace_ready(
                             disconnect: true,
                         };
                     }
-                    Some(ConnectionCommand::Steer { blocks, reply }) => {
+                    Some(ConnectionCommand::Steer {
+                        blocks,
+                        expect_turns_completed,
+                        reply,
+                    }) => {
+                        if expect_turns_completed.is_some() {
+                            let _ = reply.send(Err(AcpError::NoActiveTurn));
+                            continue;
+                        }
                         if crate::acp::turn_replace::blocks_are_completion_notice(&blocks) {
                             let _ = reply.send(Err(AcpError::FeedbackDeferred));
                         } else {
@@ -17439,6 +17447,72 @@ async fn run_conversation_loop(
                                             let _ = reply.send(Err(AcpError::NoActiveTurn));
                                             continue;
                                         }
+                                    }
+                                    let completion_notice =
+                                        crate::acp::turn_replace::blocks_are_completion_notice(&blocks);
+                                    let use_native = {
+                                        let s = state.read().await;
+                                        if completion_notice
+                                            && (s.notice_hold > 0 || s.prompt_barrier || s.replacing_turn)
+                                        {
+                                            let _ = reply.send(Err(AcpError::FeedbackDeferred));
+                                            continue;
+                                        }
+                                        s.native_steering_available
+                                            && !(s.pending_permission.is_some()
+                                                && registry::steering_waits_out_open_permission(agent_type))
+                                            && replace.is_none()
+                                    };
+                                    let native_outcome = if use_native {
+                                        if let Some(inj) = delegation_injection {
+                                            inj.questions.cancel_questions_by_parent(conn_id).await;
+                                        }
+                                        Some(send_steer_request(&cx, &sid, &blocks).await)
+                                    } else {
+                                        None
+                                    };
+                                    if matches!(native_outcome, None | Some(Ok(SteerOutcome::PromptRequired))) {
+                                        if completion_notice {
+                                            let outcome = if native_outcome.is_some() {
+                                                Ok(SteerOutcome::PromptRequired)
+                                            } else {
+                                                Err(AcpError::FeedbackDeferred)
+                                            };
+                                            let _ = reply.send(outcome);
+                                            continue;
+                                        }
+                                        if let Some(pending) = replace.as_mut() {
+                                            pending.blocks.extend(blocks);
+                                            pending.replies.push(reply);
+                                        } else {
+                                            state.write().await.replacing_turn = true;
+                                            drain_replaced_turn_leftovers(
+                                                perms, state, emitter, delegation_injection, conn_id,
+                                            ).await;
+                                            let (interrupted, teardown) =
+                                                if let Some(inj) = delegation_injection {
+                                                    let cancel = inj.broker.cancel_by_parent_turn(conn_id).await;
+                                                    (cancel.interrupted, cancel.done)
+                                                } else {
+                                                    (Vec::new(), ready_teardown())
+                                                };
+                                            let _ = cx.send_notification_to(
+                                                Agent,
+                                                CancelNotification::new(sid.clone()),
+                                            );
+                                            terminal_runtime.release_all_for_session(sid.0.as_ref()).await;
+                                            tracked_terminal_tool_calls.clear();
+                                            replace = Some(ReplacePending {
+                                                blocks,
+                                                replies: vec![reply],
+                                                interrupted,
+                                                teardown,
+                                                deadline: tokio::time::Instant::now()
+                                                    + crate::acp::turn_replace::replace_prompt_end(),
+                                                resume_ok: true,
+                                            });
+                                        }
+                                        continue;
                                     }
                                     // Protocol round-trip only — the manager's
                                     // cancellation-shielded task records the
@@ -31018,7 +31092,7 @@ mod tests {
             let mut resolved = false;
             while let Ok(event) = events.try_recv() {
                 resolved |= matches!(&event.payload,
-                    AcpEvent::QuestionResolved { question_id: id } if *id == question_id);
+                    AcpEvent::QuestionResolved { question_id: id, .. } if *id == question_id);
             }
             assert!(resolved, "必须广播本题的清卡事件");
         } else {
@@ -40603,6 +40677,7 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED please continue".into(),
                 }],
@@ -40660,6 +40735,7 @@ mod tests {
                 let (reply, result) = oneshot::channel();
                 run.cmd_tx
                     .send(ConnectionCommand::Steer {
+                        expect_turns_completed: None,
                         blocks: vec![PromptInputBlock::Text { text: text.into() }],
                         reply,
                     })
@@ -40671,6 +40747,7 @@ mod tests {
             let (reply, result) = oneshot::channel();
             run.cmd_tx
                 .send(ConnectionCommand::Steer {
+                    expect_turns_completed: None,
                     blocks: vec![PromptInputBlock::Text {
                         text: "[system] Sub-agent task t1 finished".into(),
                     }],
@@ -40739,6 +40816,7 @@ mod tests {
             let (reply, result) = oneshot::channel();
             run.cmd_tx
                 .send(ConnectionCommand::Steer {
+                    expect_turns_completed: None,
                     blocks: vec![PromptInputBlock::Text {
                         text: "INSERTED first".into(),
                     }],
@@ -40759,6 +40837,7 @@ mod tests {
                 let (reply, result) = oneshot::channel();
                 run.cmd_tx
                     .send(ConnectionCommand::Steer {
+                        expect_turns_completed: None,
                         blocks: vec![PromptInputBlock::Text {
                             text: "INSERTED second".into(),
                         }],
@@ -40809,6 +40888,7 @@ mod tests {
         let (reply, result) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "[system] Sub-agent task t1 finished with status: Completed.".into(),
                 }],
@@ -40874,6 +40954,7 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED".into(),
                 }],
@@ -40945,6 +41026,7 @@ mod tests {
         let (first_tx, first_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "HOLD-FIRST".into(),
                 }],
@@ -40964,6 +41046,7 @@ mod tests {
         let (second_tx, second_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "SECOND".into(),
                 }],
@@ -41008,6 +41091,7 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED".into(),
                 }],
@@ -41052,6 +41136,7 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED".into(),
                 }],
@@ -53896,7 +53981,7 @@ mod tests {
             .await
             .unwrap();
         claude.cmd_tx.send(ConnectionCommand::Cancel).await.unwrap();
-        claude.until("idle Stop resolves next question", |e| matches!(e, AcpEvent::QuestionResolved { question_id } if *question_id == next.question_id)).await;
+        claude.until("idle Stop resolves next question", |e| matches!(e, AcpEvent::QuestionResolved { question_id, .. } if *question_id == next.question_id)).await;
         assert!(next.answer_rx.await.is_err());
         assert!(claude.state.read().await.pending_question.is_none());
         assert!(manager

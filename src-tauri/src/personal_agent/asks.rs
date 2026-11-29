@@ -424,6 +424,7 @@ impl PersonalAgentEngine {
             AcpEvent::QuestionRequest {
                 question_id,
                 questions,
+                ..
             } => {
                 self.open_ask(
                     d,
@@ -1285,6 +1286,7 @@ impl PersonalAgentEngine {
                 self.manager
                     .answer_question_from(&card.conn, &card.request_id, a, origin)
                     .await
+                    .map_err(|e| e.to_string())?
             }
             ("plan", AskAnswer::Plan { decision, feedback }) => {
                 let answer = PlanApprovalAnswer { decision, feedback };

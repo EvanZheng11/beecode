@@ -644,6 +644,8 @@ mod tests {
         s.apply(&env(
             "c1",
             AcpEvent::QuestionRequest {
+                survives_turn: false,
+                expires_at: None,
                 question_id: "q1".into(),
                 questions: vec![],
             },
@@ -682,6 +684,8 @@ mod tests {
         s.apply(&env(
             "child",
             AcpEvent::QuestionRequest {
+                survives_turn: false,
+                expires_at: None,
                 question_id: "q2".into(),
                 questions: vec![],
             },

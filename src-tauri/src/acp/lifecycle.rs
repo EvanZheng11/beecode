@@ -5545,6 +5545,7 @@ mod tests {
             external_handle: None,
             assistant: None,
             remote: None,
+            asked: None,
         }
     }
 

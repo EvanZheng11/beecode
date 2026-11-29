@@ -1131,6 +1131,9 @@ async fn build_tools_call_spawn(
                 input: arguments,
             };
             let round_trip = Box::pin(async move {
+                if let Some(refusal) = remote_delegation_preflight(&socket, &req.input).await {
+                    return Ok(refusal);
+                }
                 if let Some(bot) = needs {
                     let answer = if bot {
                         support.resolve_bots(&socket).await

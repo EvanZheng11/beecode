@@ -562,12 +562,20 @@ impl DelegationListener {
                 // Before the card exists: an assistant's engine files the
                 // question under the input it names when it records it.
                 crate::personal_agent::note_ask_for(&parent_conn_id, req.for_input.clone()).await;
-                let Some(reg) = self
+                let cfg = self.question_config.snapshot().await;
+                let attempts = cfg.retry_count.saturating_add(1);
+                let wait_timeout =
+                    std::time::Duration::from_secs(u64::from(cfg.wait_timeout_minutes) * 60);
+                let Some(mut reg) = self
                     .questions
-                    .register_question(&parent_conn_id, req.questions)
+                    .register_question_with_timeout(
+                        &parent_conn_id,
+                        req.questions.clone(),
+                        Some(wait_timeout),
+                    )
                     .await
                 else {
-                    write_frame(conn, &ask_declined_response()?).await?;
+                    write_frame(conn, &ask_error_response(BrokerAskError::Unavailable)?).await?;
                     return Ok(());
                 };
                 for attempt in 0..attempts {
@@ -1584,6 +1592,7 @@ fn remote_delegation_request(
         external_handle: req.external_handle,
         assistant: None,
         remote: Some(remote),
+        asked: None,
     })
 }
 

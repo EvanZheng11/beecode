@@ -5602,7 +5602,7 @@ async fn a_question_asked_for_another_assistants_request_shows_where_it_began() 
     let ev: Vec<i32> = pending_message_events(&worker, w).await.iter().map(|e| e.id).collect();
     turn_with(&worker, seg_w, "w-1", &[], &ev).await;
     worker
-        .feed_for_test("w-1", 1, AcpEvent::QuestionRequest { question_id: "q1".into(), questions: vec![question("a")] })
+        .feed_for_test("w-1", 1, AcpEvent::QuestionRequest { survives_turn: false, expires_at: None, question_id: "q1".into(), questions: vec![question("a")] })
         .await;
     let own = svc::row_by_ref(&worker.db.conn, w, TimelineKind::Question, "q1").await.unwrap().unwrap();
     assert_eq!(data_of(&own)["for"], format!("m{id}"));
@@ -5640,7 +5640,7 @@ async fn a_question_of_a_turn_with_several_sources_lists_them_and_mirrors_nothin
     turn_with(&review, seg, "rv-1", &[], &ev).await;
     review.note_ask_for("rv-1", None).await;
     review
-        .feed_for_test("rv-1", 1, AcpEvent::QuestionRequest { question_id: "q2".into(), questions: vec![question("a")] })
+        .feed_for_test("rv-1", 1, AcpEvent::QuestionRequest { survives_turn: false, expires_at: None, question_id: "q2".into(), questions: vec![question("a")] })
         .await;
     let own = svc::row_by_ref(&review.db.conn, w2, TimelineKind::Question, "q2").await.unwrap().unwrap();
     assert_eq!(data_of(&own)["inputs"].as_array().unwrap().len(), 2);
@@ -5651,7 +5651,7 @@ async fn a_question_of_a_turn_with_several_sources_lists_them_and_mirrors_nothin
     // Named: it shows where that one began.
     review.note_ask_for("rv-1", Some(format!("m{}", 1))).await;
     review
-        .feed_for_test("rv-1", 2, AcpEvent::QuestionRequest { question_id: "q3".into(), questions: vec![question("b")] })
+        .feed_for_test("rv-1", 2, AcpEvent::QuestionRequest { survives_turn: false, expires_at: None, question_id: "q3".into(), questions: vec![question("b")] })
         .await;
     assert!(svc::row_by_ref(&review.db.conn, primary.bot().await, TimelineKind::Question, "q3")
         .await
@@ -7803,6 +7803,8 @@ async fn the_overview_says_how_every_assistant_is_and_what_waits_on_the_owner() 
         s.conversation_id = Some(owned);
         s.folder_id = Some(project);
         s.pending_question = Some(crate::acp::question::PendingQuestionState {
+            survives_turn: false,
+            expires_at: None,
             question_id: "q1".into(),
             questions: vec![crate::acp::question::QuestionSpec {
                 id: "a".into(),
@@ -7827,6 +7829,8 @@ async fn the_overview_says_how_every_assistant_is_and_what_waits_on_the_owner() 
         s.conversation_id = Some(brain_conv);
         s.personal_agent = true;
         s.pending_question = Some(crate::acp::question::PendingQuestionState {
+            survives_turn: false,
+            expires_at: None,
             question_id: "q2".into(),
             questions: vec![],
             created_at: chrono::Utc::now(),
@@ -8243,6 +8247,8 @@ async fn exec_asks(
             AcpEvent::QuestionRequest {
                 question_id: reg.question_id.clone(),
                 questions: specs,
+                survives_turn: false,
+                expires_at: None,
             },
         )
         .await;
@@ -8431,7 +8437,7 @@ async fn one_wait_is_one_card_and_a_dropped_one_is_found() {
     let specs = vec![ask_spec("o1", "Only", &["A", "B"])];
     let reg = exec_asks(&engine, "c-1", specs.clone()).await;
     engine
-        .feed_for_test("c-1", 5, AcpEvent::QuestionRequest { question_id: reg.question_id.clone(), questions: specs })
+        .feed_for_test("c-1", 5, AcpEvent::QuestionRequest { survives_turn: false, expires_at: None, question_id: reg.question_id.clone(), questions: specs })
         .await;
     engine.ask_tick().await;
     assert_eq!(ask_cards(&engine).await.len(), 1);
@@ -8739,6 +8745,8 @@ async fn a_dispatched_tasks_question_reaches_its_assistant() {
         seq: 1,
         connection_id: "c-task".into(),
         payload: AcpEvent::QuestionRequest {
+            survives_turn: false,
+            expires_at: None,
             question_id: reg.question_id.clone(),
             questions: vec![ask_spec("t1", "Scope", &["A", "B"])],
         },
@@ -8866,16 +8874,16 @@ async fn the_settle_point_records_whose_answer_took_effect() {
     let reg = m.register_question("c-sp", vec![ask_spec("x", "X", &["A", "B"])]).await.unwrap();
     let first = m
         .answer_question_from("c-sp", &reg.question_id, pick("x", "A"), AnswerOrigin::Assistant { bot_id: 7 })
-        .await;
+        .await.unwrap();
     let AnswerOutcome::Answered(r) = first else { panic!("{first:?}") };
     assert_eq!(r.origin, Some(AnswerOrigin::Assistant { bot_id: 7 }));
-    let late = m.answer_question_from("c-sp", &reg.question_id, pick("x", "B"), AnswerOrigin::User).await;
+    let late = m.answer_question_from("c-sp", &reg.question_id, pick("x", "B"), AnswerOrigin::User).await.unwrap();
     let AnswerOutcome::AlreadyAnswered(r) = late else { panic!("{late:?}") };
     assert_eq!(r.answer.unwrap()["answers"][0]["selected"][0], "A");
     let gone = m.register_question("c-sp", vec![ask_spec("y", "Y", &["A", "B"])]).await.unwrap();
     m.cancel_question("c-sp", &gone.question_id).await;
     assert_eq!(
-        m.answer_question_from("c-sp", &gone.question_id, pick("y", "A"), AnswerOrigin::User).await,
+        m.answer_question_from("c-sp", &gone.question_id, pick("y", "A"), AnswerOrigin::User).await.unwrap(),
         AnswerOutcome::Withdrawn
     );
     assert!(m.resolution_of(&gone.question_id).is_some_and(|r| !r.is_answer()));
@@ -9148,7 +9156,7 @@ async fn a_held_back_question_is_told_when_the_setting_hands_it_to_the_owner() {
     let reg = engine.manager.register_question("c-hb", specs.clone()).await.unwrap();
     engine.apply_settings(&[change("prefs.exec_questions", json!("owner"))]).await.unwrap();
     engine
-        .feed_for_test("c-hb", 9, AcpEvent::QuestionRequest { question_id: reg.question_id.clone(), questions: specs })
+        .feed_for_test("c-hb", 9, AcpEvent::QuestionRequest { survives_turn: false, expires_at: None, question_id: reg.question_id.clone(), questions: specs })
         .await;
     let card = ask_cards(&engine).await.remove(0);
     assert_eq!(card.forward_reason.as_deref(), Some("settings"));
@@ -16365,6 +16373,8 @@ async fn a_session_waiting_on_the_owner_gets_a_card_unless_they_are_in_it() {
         .insert_test_connection_live("c-wait", AgentType::Codex, None, EventEmitter::Noop)
         .await;
     let ask = |minutes: i64| crate::acp::question::PendingQuestionState {
+        survives_turn: false,
+        expires_at: None,
         question_id: "q1".into(),
         questions: vec![crate::acp::question::QuestionSpec {
             id: "a".into(),
@@ -17107,6 +17117,8 @@ async fn the_morning_brief_leaves_out_what_came_up_just_now() {
             "w-1",
             1,
             AcpEvent::QuestionRequest {
+                survives_turn: false,
+                expires_at: None,
                 question_id: "q1".into(),
                 questions: vec![question("a")],
             },

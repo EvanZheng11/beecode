@@ -2613,7 +2613,7 @@ impl DelegationBroker {
     /// it runs on — read now, never frozen at session launch.
     pub async fn resolve_assistant(&self, id: i32) -> Option<(AgentType, DelegationAssistant)> {
         self.assistants
-            .delegatable(id)
+            .by_legacy_id(id)
             .await
             .map(|a| (a.agent_type, a.into()))
     }
@@ -3582,6 +3582,21 @@ impl DelegationBroker {
                     crate::acp::delegation::types::DelegationTarget::Agent(_) => {
                         if let Ok(at) = serde_json::to_value(req.agent_type) {
                             raw_input.insert("agent_type".into(), at);
+                        }
+                    }
+                    crate::acp::delegation::types::DelegationTarget::Remote {
+                        connection_id, folder_id, target,
+                    } => {
+                        use crate::acp::delegation::types::RemoteTarget;
+                        raw_input.insert("remote_connection_id".into(), serde_json::Value::from(connection_id));
+                        raw_input.insert("remote_folder_id".into(), serde_json::Value::from(folder_id));
+                        match target {
+                            RemoteTarget::Assistant(id) => {
+                                raw_input.insert("remote_assistant_id".into(), serde_json::Value::from(id));
+                            }
+                            RemoteTarget::Agent(agent) => {
+                                raw_input.insert("remote_agent".into(), serde_json::Value::String(agent));
+                            }
                         }
                     }
                 }
@@ -4667,6 +4682,25 @@ impl DelegationBroker {
         let drained = self
             .drain_for_parent_cancel(parent_connection_id, true)
             .await;
+        let broker = self.clone();
+        tokio::spawn(async move {
+            broker.finalize_parent_cancel(drained).await;
+        });
+    }
+
+    pub async fn cancel_by_parent_turn(&self, parent_connection_id: &str) -> ParentTurnCancel {
+        let drained = self.drain_for_parent_cancel(parent_connection_id, true).await;
+        let interrupted = drained
+            .iter()
+            .filter_map(|(task, _)| {
+                Some(InterruptedDelegation {
+                    task_id: task.task_id.clone(),
+                    child_conversation_id: task.child.local_conversation()?,
+                    task_preview: task.task_preview.clone(),
+                })
+            })
+            .collect();
+        let (tx, done) = tokio::sync::oneshot::channel();
         let broker = self.clone();
         tokio::spawn(async move {
             broker.finalize_parent_cancel(drained).await;
@@ -6502,6 +6536,7 @@ mod tests {
             requested_working_dir: None,
             external_handle: None,
             assistant: None,
+            remote: None,
             asked: None,
         }
     }

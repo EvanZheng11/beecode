@@ -1737,10 +1737,11 @@ impl ConnectionManager {
             delegation,
             client_message_id,
             Vec::new(),
-            None,
-            None,
-            None,
             false,
+            false,
+            None,
+            None,
+            None,
         )
         .await
     }
@@ -2056,6 +2057,32 @@ impl ConnectionManager {
             &crate::paths::codeg_uploads_root(),
         )
         .await?;
+
+        let remote_snapshot_grants = if remote_snapshot {
+            use crate::acp::remote_snapshot::{self, RemoteTarget};
+            let references = remote_snapshot::collect_remote_references(&blocks);
+            if references.is_empty() {
+                Vec::new()
+            } else {
+                let count = references
+                    .iter()
+                    .filter(|r| matches!(r.target, RemoteTarget::File { .. } | RemoteTarget::Session { .. }))
+                    .count();
+                if count > 0 {
+                    emit_with_state(&state_arc, &emitter, AcpEvent::RemoteSnapshotPreparing { count }).await;
+                }
+                let embedded = state_arc.read().await.prompt_capabilities.as_ref()
+                    .is_some_and(|caps| caps.embedded_context);
+                let prepared = remote_snapshot::prepare(db, &references, embedded).await;
+                internal_suffix.extend(prepared.suffix);
+                if count > 0 {
+                    emit_with_state(&state_arc, &emitter, AcpEvent::RemoteSnapshotDone { degraded: prepared.degraded }).await;
+                }
+                prepared.grants
+            }
+        } else {
+            Vec::new()
+        };
 
         // An edited message: cut the session back to just before the message
         // it replaces, still before any side effect and under the prompt lock,
@@ -2844,6 +2871,8 @@ impl ConnectionManager {
             None,
             client_message_id,
             Vec::new(),
+            false,
+            false,
             None,
             None,
             Some(rewind),
@@ -3669,7 +3698,10 @@ impl ConnectionManager {
                 emit_with_state(
                     &conn.state,
                     &conn.emitter,
-                    AcpEvent::QuestionResolved { question_id },
+                    AcpEvent::QuestionResolved {
+                        resolution: Some(self.settled(&question_id)),
+                        question_id,
+                    },
                 )
                 .await;
             }
@@ -4617,8 +4649,9 @@ impl ConnectionManager {
 
         // 用户插入统一持有通知门禁；连接层保留可靠原生通道，降级后替换轮次。
         if replaces && !completion_notice {
-            return Self::submit_feedback_replace(conn_id, state, cmd_tx, emitter, text, blocks)
-                .await;
+            return Self::submit_feedback_replace(
+                conn_id, state, cmd_tx, emitter, text, blocks, expect_turns_completed,
+            ).await;
         }
         if native {
             return Self::submit_feedback_native(
@@ -4663,6 +4696,7 @@ impl ConnectionManager {
 
     /// 用户插入在原生投递或取消后替换期间持有通知门禁，避免子任务通知抢占。
     /// 连接层仅在旧 prompt 真正结束后才发送替换 prompt。
+    #[allow(clippy::too_many_arguments)]
     async fn submit_feedback_replace(
         conn_id: &str,
         state: Arc<tokio::sync::RwLock<crate::acp::session_state::SessionState>>,
@@ -4670,6 +4704,7 @@ impl ConnectionManager {
         emitter: EventEmitter,
         text: String,
         blocks: Option<Vec<PromptInputBlock>>,
+        expect_turns_completed: Option<u64>,
     ) -> Result<FeedbackItem, AcpError> {
         {
             let mut s = state.write().await;
@@ -4679,7 +4714,9 @@ impl ConnectionManager {
         let state_for_clear = Arc::clone(&state);
         let handle = tokio::spawn(async move {
             let result =
-                Self::submit_feedback_native(&conn_id, state, cmd_tx, emitter, text, blocks).await;
+                Self::submit_feedback_native(
+                    &conn_id, state, cmd_tx, emitter, text, blocks, expect_turns_completed,
+                ).await;
             {
                 let mut s = state_for_clear.write().await;
                 s.notice_hold = s.notice_hold.saturating_sub(1);
@@ -5089,7 +5126,7 @@ impl ConnectionManager {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let upstream_closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let deadline = timeout.map(QuestionDeadline::from_now);
-        let (drained, withdrawn_ids) = {
+        let drained = {
             let mut reg = self.pending_questions.lock().await;
             let connections = self.connections.lock().await;
             // state/emitter 可能在 idle claim 前取得；必须在插入的同一临界区核实。
@@ -5123,11 +5160,9 @@ impl ConnectionManager {
             if held.iter().any(|(_, yields)| !yields) {
                 return None;
             }
-            let mut withdrawn_ids = Vec::new();
             for (id, _) in &held {
                 reg.remove(id);
                 drained.push(id.clone());
-                withdrawn_ids.push(id.clone());
             }
             reg.insert(
                 question_id.clone(),
@@ -5144,23 +5179,10 @@ impl ConnectionManager {
                     yields_to_newer,
                 },
             );
-            withdrawn_ids
+            drained
         };
         #[cfg(test)]
         question_registration_test_gate::pause(conn_id).await;
-        // Clear the withdrawn cards before the new one goes up.
-        for id in withdrawn_ids {
-            let resolution = self.settled(&id);
-            emit_with_state(
-                &state,
-                &emitter,
-                AcpEvent::QuestionResolved {
-                    question_id: id,
-                    resolution: Some(resolution),
-                },
-            )
-            .await;
-        }
         // Ungated emit: the agent is blocked in the tool call, so the card must
         // show regardless of any turn-flag timing. 期限在应用事件时从共享句柄
         // 现读，防止「注册广播」与「并发延长」交错时带上旧期限。
@@ -5401,7 +5423,7 @@ impl ConnectionManager {
     /// card clears on every client. Routing uses the entry's stored parent
     /// connection (the `question_id` is the authoritative key), so a stale
     /// `conn_id` from the caller can't misroute.
-    pub async fn answer_question(
+    pub async fn mark_question_host_abandoned(
         &self,
         conn_id: &str,
         question_id: &str,
@@ -5421,6 +5443,7 @@ impl ConnectionManager {
             drop(reg);
             emit_with_state(&state, &emitter, AcpEvent::QuestionResolved {
                 question_id: question_id.to_string(),
+                resolution: Some(self.settled(question_id)),
             }).await;
             return false;
         }
@@ -5454,7 +5477,9 @@ impl ConnectionManager {
         drop(reg);
         if kept {
             if let Some(answer) = submitted {
-                if let Err(error) = self.answer_question(conn_id, question_id, answer).await {
+                let origin = self.resolution_of(question_id).and_then(|r| r.origin)
+                    .unwrap_or(crate::acp::types::AnswerOrigin::User);
+                if let Err(error) = self.answer_question_from(conn_id, question_id, answer, origin).await {
                     tracing::warn!(parent_connection_id = conn_id, question_id, %error,
                         "撤回与作答并发：恢复卡片供用户重试");
                 }
@@ -5480,18 +5505,17 @@ impl ConnectionManager {
     /// 接纳失败保持题目与选择不变，接口返回错误供前端重试，绝不后台静默丢答案。
     pub async fn answer_question(
         &self,
-        _conn_id: &str,
+        conn_id: &str,
         question_id: &str,
         answer: QuestionAnswer,
     ) -> Result<(), AcpError> {
-        // Already answered / canceled / gone elsewhere — idempotent success.
         self.answer_question_from(
             conn_id,
             question_id,
             answer,
             crate::acp::types::AnswerOrigin::User,
         )
-        .await;
+        .await?;
         Ok(())
     }
 
@@ -5507,47 +5531,117 @@ impl ConnectionManager {
         question_id: &str,
         answer: QuestionAnswer,
         origin: crate::acp::types::AnswerOrigin,
-    ) -> crate::acp::types::AnswerOutcome {
-        use crate::acp::types::{AnswerOutcome, AnswerResolution};
+    ) -> Result<crate::acp::types::AnswerOutcome, AcpError> {
         let _ = conn_id;
-        let (entry, outcome, resolution) = {
-            let mut reg = self.pending_questions.lock().await;
-            let Some(entry) = reg.remove(question_id) else {
-                let earlier = self.resolution_of(question_id);
-                return match earlier {
-                    Some(r) if r.is_answer() => AnswerOutcome::AlreadyAnswered(r),
-                    _ => AnswerOutcome::Withdrawn,
-                };
-            };
-            let outcome = build_outcome(&entry.questions, &answer);
-            // The record is read back to people and assistants: a secret
-            // the owner typed is the executor's alone.
-            let recorded = crate::acp::question::redacted_outcome(&entry.questions, &answer);
-            let resolution = AnswerResolution {
-                answer: serde_json::to_value(&recorded).ok(),
-                origin: Some(origin),
-                at: chrono::Utc::now(),
-            };
-            self.record_settled(question_id, resolution.clone());
-            (entry, outcome, resolution)
+        use crate::acp::types::{AnswerOutcome, AnswerResolution};
+        use std::sync::atomic::Ordering;
+        let mut reg = self.pending_questions.lock().await;
+        let already_settled = || match self.resolution_of(question_id) {
+            Some(r) if r.is_answer() => AnswerOutcome::AlreadyAnswered(r),
+            _ => AnswerOutcome::Withdrawn,
         };
-        // Ignore a dropped receiver: the listener may have abandoned the wait
-        // (peer-close) at the same instant; the resolved-event below still clears
-        // the card.
-        let _ = entry.sender.send(outcome);
-        if let Some((state, emitter)) = self.get_state_and_emitter(&entry.parent_connection_id).await
-        {
-            emit_with_state(
-                &state,
-                &emitter,
-                AcpEvent::QuestionResolved {
-                    question_id: question_id.to_string(),
-                    resolution: Some(resolution.clone()),
-                },
-            )
-            .await;
+        let Some(entry) = reg.get_mut(question_id) else {
+            return Ok(already_settled());
+        };
+        if entry.submitted.is_some() && !entry.host_abandoned {
+            return Ok(already_settled());
         }
-        AnswerOutcome::Answered(resolution)
+        let outcome = build_outcome(&entry.questions, &answer);
+        let recorded = crate::acp::question::redacted_outcome(&entry.questions, &answer);
+        let resolution = AnswerResolution {
+            answer: serde_json::to_value(&recorded).ok(),
+            origin: Some(origin),
+            at: chrono::Utc::now(),
+        };
+        let parent = entry.parent_connection_id.clone();
+        let resolved = || AcpEvent::QuestionResolved {
+            question_id: question_id.to_string(),
+            resolution: Some(resolution.clone()),
+        };
+        if !entry.host_abandoned && !entry.upstream_closed.load(Ordering::Acquire)
+            && entry.sender.take().is_some_and(|sender| sender.send(outcome.clone()).is_ok())
+        {
+            entry.submitted = Some(answer);
+            self.record_settled(question_id, resolution.clone());
+            if let Some((state, emitter)) = self.get_state_and_emitter(&parent).await {
+                emit_with_state(&state, &emitter, resolved()).await;
+            }
+            return Ok(AnswerOutcome::Answered(resolution));
+        }
+        if entry.questions.iter().any(|question| question.is_secret) {
+            reg.remove(question_id);
+            let withdrawal = self.settled(question_id);
+            drop(reg);
+            if let Some((state, emitter)) = self.get_state_and_emitter(&parent).await {
+                emit_with_state(&state, &emitter, AcpEvent::QuestionResolved {
+                    question_id: question_id.to_string(),
+                    resolution: Some(withdrawal),
+                }).await;
+            }
+            return Err(AcpError::protocol("secret question cannot be delivered as a chat message"));
+        }
+        entry.host_abandoned = true;
+        entry.survives_turn = true;
+        if let Some(deadline) = &entry.deadline {
+            deadline.clear();
+        }
+        if !outcome.declined && outcome.answers.is_empty() {
+            return Err(AcpError::protocol("question answer contains no usable selection"));
+        }
+        let specs = entry.questions.clone();
+        let (cmd_tx, state, emitter, prompt_lock) = {
+            let connections = self.connections.lock().await;
+            let connection = connections.get(&parent)
+                .ok_or_else(|| AcpError::ConnectionNotFound(parent.clone()))?;
+            (connection.cmd_tx.clone(), connection.state.clone(),
+                connection.emitter.clone(), connection.prompt_lock.clone())
+        };
+        let blocked = |s: &crate::acp::SessionState| {
+            s.replacing_turn || s.question_timed_out
+                || matches!(s.status, ConnectionStatus::Disconnected | ConnectionStatus::Error)
+                || s.pending_question.as_ref().is_some_and(|q| q.question_id != question_id)
+        };
+        emit_with_state_built(&state, &emitter, |s| {
+            if blocked(s) || s.pending_question.as_ref().is_some_and(|q| q.survives_turn && q.expires_at.is_none()) {
+                return None;
+            }
+            Some(AcpEvent::QuestionRequest {
+                question_id: question_id.to_string(), questions: specs,
+                survives_turn: true, expires_at: None,
+            })
+        }).await;
+        let _prompt_guard = prompt_lock.try_lock_owned().map_err(|_| AcpError::TurnInProgress)?;
+        let permit = cmd_tx.try_reserve().map_err(|error| match error {
+            tokio::sync::mpsc::error::TrySendError::Closed(_) => AcpError::ProcessExited,
+            tokio::sync::mpsc::error::TrySendError::Full(_) => AcpError::TurnInProgress,
+        })?;
+        let text = crate::acp::question::format_abandoned_answer_prompt(&outcome);
+        let blocks = vec![PromptInputBlock::Text { text: text.clone() }];
+        let preview = user_prompt_text_preview(&blocks);
+        let queued = emit_with_state_built(&state, &emitter, |s| {
+            if blocked(s) || s.turn_in_flight || s.prompt_barrier {
+                return None;
+            }
+            s.turn_in_flight = true;
+            permit.send(ConnectionCommand::Prompt {
+                blocks,
+                user_message: Some((format!("question-answer:{question_id}"), vec![crate::acp::UserMessageBlock::Text { text }])),
+                internal_suffix: Vec::new(),
+                reply_token: None,
+                receipt: None,
+            });
+            reg.remove(question_id);
+            self.record_settled(question_id, resolution.clone());
+            Some(resolved())
+        }).await;
+        if !queued {
+            return Err(AcpError::TurnInProgress);
+        }
+        drop(reg);
+        if let Some(text_preview) = preview {
+            emit_with_state(&state, &emitter, AcpEvent::UserPromptSent { text_preview }).await;
+        }
+        Ok(AnswerOutcome::Answered(resolution))
     }
 
     /// Cancel a pending `ask_user_question` — the companion's tool call was
@@ -5555,13 +5649,17 @@ impl ConnectionManager {
     /// one-shot (dropping the sender unblocks the listener with a declined
     /// outcome) and broadcasts `QuestionResolved` so the card clears. No-op if
     /// the question was already answered / gone.
-    pub async fn cancel_question(&self, conn_id: &str, question_id: &str) {
-        let _ = conn_id;
+    pub async fn cancel_question(&self, conn_id: &str, question_id: &str) -> bool {
         let (entry, resolution) = {
             let mut reg = self.pending_questions.lock().await;
-            let Some(entry) = reg.remove(question_id) else {
-                return;
-            };
+            if !reg.get(question_id).is_some_and(|entry| {
+                entry.parent_connection_id == conn_id && entry.submitted.is_none()
+                    && !entry.host_abandoned
+                    && !entry.upstream_closed.load(std::sync::atomic::Ordering::Acquire)
+            }) {
+                return false;
+            }
+            let entry = reg.remove(question_id).expect("pending question checked under lock");
             (entry, self.settled(question_id))
         };
         if let Some((state, emitter)) = self.get_state_and_emitter(&entry.parent_connection_id).await
@@ -5588,23 +5686,55 @@ impl ConnectionManager {
     /// listener with a declined outcome; the `QuestionResolved` broadcast clears
     /// the card on every client. No-op when nothing is pending for this parent.
     pub async fn cancel_questions_by_parent(&self, conn_id: &str) {
-        // Remove every entry for this parent under the lock (dropping their
-        // senders unblocks the parked listeners), then emit outside the lock —
-        // the registry mutex is never held across an await.
-        let drained: Vec<(String, crate::acp::types::AnswerResolution)> = {
+        self.cancel_parent_questions(conn_id, |_| true).await;
+    }
+
+    pub async fn cancel_turn_questions_by_parent(&self, conn_id: &str) {
+        use std::sync::atomic::Ordering;
+        let abandoned = {
+            let pending = self.pending_questions.lock().await;
+            pending.iter().filter_map(|(id, entry)| {
+                if entry.parent_connection_id == conn_id && entry.native_request
+                    && entry.submitted.is_none() && !entry.host_abandoned
+                {
+                    entry.upstream_closed.store(true, Ordering::Release);
+                    Some(id.clone())
+                } else {
+                    None
+                }
+            }).collect::<Vec<_>>()
+        };
+        for id in abandoned {
+            self.mark_question_host_abandoned(conn_id, &id).await;
+        }
+        self.cancel_parent_questions(conn_id, |entry| {
+            !entry.survives_turn && !entry.upstream_closed.load(Ordering::Acquire)
+        }).await;
+    }
+
+    fn drain_parent_questions(
+        reg: &mut HashMap<String, PendingQuestionEntry>,
+        conn_id: &str,
+        should_cancel: impl Fn(&PendingQuestionEntry) -> bool,
+    ) -> Vec<String> {
+        let ids: Vec<String> = reg.iter()
+            .filter(|(_, entry)| entry.parent_connection_id == conn_id && should_cancel(entry))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            reg.remove(id);
+        }
+        ids
+    }
+
+    async fn cancel_parent_questions(
+        &self,
+        conn_id: &str,
+        should_cancel: impl Fn(&PendingQuestionEntry) -> bool,
+    ) {
+        let drained = {
             let mut reg = self.pending_questions.lock().await;
-            let ids: Vec<String> = reg
-                .iter()
-                .filter(|(_, e)| e.parent_connection_id == conn_id)
-                .map(|(id, _)| id.clone())
-                .collect();
-            ids.into_iter()
-                .map(|id| {
-                    reg.remove(&id);
-                    let r = self.settled(&id);
-                    (id, r)
-                })
-                .collect()
+            Self::drain_parent_questions(&mut reg, conn_id, should_cancel)
         };
         self.resolve_drained_questions(conn_id, drained).await;
     }
@@ -5618,7 +5748,8 @@ impl ConnectionManager {
         // run_connection cleanup guard fires this sweep), so tolerate `None` — the
         // core removal above already ran and the frontend clears on disconnect.
         if let Some((state, emitter)) = self.get_state_and_emitter(conn_id).await {
-            for (question_id, resolution) in drained {
+            for question_id in drained {
+                let resolution = self.settled(&question_id);
                 emit_with_state(
                     &state,
                     &emitter,
@@ -6667,6 +6798,7 @@ impl SessionQuestionAccess for ConnectionManagerQuestionLookup {
         }
         emit_with_state(&state, &emitter, AcpEvent::QuestionResolved {
             question_id: question_id.to_owned(),
+            resolution: Some(self.manager.settled(question_id)),
         }).await;
         true
     }
@@ -8061,7 +8193,7 @@ mod tests {
             let mut commands = insert_live_connection(&manager, id, AgentType::Codex, None).await;
             let suffix = vec![PromptInputBlock::Text { text: "原有内部后缀".into() }];
             with_test_gateway(|_,_,_| async { panic!("非UI或无链接不得读取远程"); #[allow(unreachable_code)] Ok(serde_json::Value::Null) },
-                manager.send_prompt_linked_full(&db, id, vec![PromptInputBlock::Text { text: text.into() }], Some(folder), None, None, None, suffix.clone(), false, enabled)
+                manager.send_prompt_linked_full(&db, id, vec![PromptInputBlock::Text { text: text.into() }], Some(folder), None, None, None, suffix.clone(), false, enabled, None, None, None)
             ).await.unwrap();
             match commands.recv().await.unwrap() {
                 ConnectionCommand::Prompt { internal_suffix, .. } => assert_eq!(internal_suffix, suffix),
@@ -9391,6 +9523,7 @@ mod tests {
             None,
             None,
             None,
+            false,
         );
         let res = tokio::time::timeout(std::time::Duration::from_millis(50), fut).await;
         assert!(
@@ -9429,18 +9562,18 @@ mod tests {
 
         let (blocks, user) = prompt(Some("optimistic-other"));
         let other = mgr
-            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None)
+            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false)
             .await;
         assert!(matches!(other, Err(AcpError::TurnInProgress)));
         let (blocks, user) = prompt(None);
         let anonymous = mgr
-            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None)
+            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false)
             .await;
         assert!(matches!(anonymous, Err(AcpError::TurnInProgress)));
         assert!(!state.read().await.turn_in_flight);
 
         let (blocks, user) = prompt(Some("optimistic-edit"));
-        mgr.send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None)
+        mgr.send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false)
             .await
             .expect("the edited message is admitted");
         let s = state.read().await;
@@ -12481,7 +12614,7 @@ mod tests {
             .await
             .expect("steer enqueued")
             .expect("connection alive");
-        let ConnectionCommand::Steer { blocks, reply } = cmd else {
+        let ConnectionCommand::Steer { blocks, reply, .. } = cmd else {
             panic!("OpenCode insert must use the steer entry, not a pull note");
         };
         assert!(matches!(
@@ -14103,6 +14236,7 @@ mod tests {
                 .await
                 .apply_event(&AcpEvent::QuestionResolved {
                     question_id: reg.question_id,
+                    resolution: None,
                 });
             assert_eq!(
                 state
@@ -14155,11 +14289,12 @@ mod tests {
             .iter()
             .any(|e| matches!(
                 &e.payload,
-                AcpEvent::QuestionResolved { question_id } if *question_id == first.question_id
+                AcpEvent::QuestionResolved { question_id, .. } if *question_id == first.question_id
             )));
         // 晚到的旧题清理不能擦掉新题，答案仍送到新接收端。
         state.write().await.apply_event(&AcpEvent::QuestionResolved {
             question_id: first.question_id,
+            resolution: None,
         });
         assert_eq!(
             state.read().await.to_snapshot().pending_question.unwrap().question_id,
@@ -14197,7 +14332,7 @@ mod tests {
             .iter()
             .any(|e| matches!(
                 &e.payload,
-                AcpEvent::QuestionResolved { question_id } if *question_id == first.question_id
+                AcpEvent::QuestionResolved { question_id, .. } if *question_id == first.question_id
             )));
     }
 

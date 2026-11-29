@@ -1499,6 +1499,7 @@ impl PersonalAgentEngine {
             AcpEvent::QuestionRequest {
                 question_id,
                 questions,
+                ..
             } => {
                 self.record_question_request(&env.connection_id, question_id, questions)
                     .await;
@@ -1856,7 +1857,8 @@ impl PersonalAgentEngine {
                 answer,
                 crate::acp::types::AnswerOrigin::User,
             )
-            .await;
+            .await
+            .map_err(|e| e.to_string())?;
         self.settle_question_row(question_id, Settled::by(&outcome)).await;
         Ok(outcome)
     }
