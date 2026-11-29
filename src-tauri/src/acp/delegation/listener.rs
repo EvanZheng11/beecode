@@ -465,7 +465,13 @@ impl DelegationListener {
                 // `assistants: true` is the capability the companion checks
                 // before it forwards an `assistant_id` call — see
                 // `BrokerMessage::Ping`.
-                outcome: serde_json::json!({ "ok": true, "assistants": true, "bots": true }),
+                outcome: serde_json::json!({
+                    "ok": true,
+                    "assistants": true,
+                    "bots": true,
+                    "remote_delegation": true,
+                    "computer_window_sharing": cfg!(feature = "tauri-runtime"),
+                }),
             },
             BrokerMessage::ListAssistants(req) => BrokerResponse {
                 outcome: self.process_list_assistants(req).await,
@@ -1543,8 +1549,7 @@ impl DelegationListener {
             external_handle: req.external_handle,
             assistant,
             remote: None,
-
-            asked: None,
+            asked: Some(asked),
         };
         self.broker.start_delegation(delegation_req).await
     }
@@ -5842,7 +5847,41 @@ mod tests {
     async fn ping_announces_listener_capabilities() {
         let (listener, _tokens) = assistant_listener(Arc::new(MockSpawner::new())).await;
         let pong = serve(listener, BrokerMessage::Ping).await;
-        assert_eq!(pong, json!({"ok": true, "assistants": true, "bots": true}));
+        assert_eq!(
+            pong,
+            json!({
+                "ok": true,
+                "assistants": true,
+                "bots": true,
+                "remote_delegation": true,
+                "computer_window_sharing": cfg!(feature = "tauri-runtime"),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn remote_mixed_targets_never_resolve_or_spawn_a_local_assistant() {
+        let mock = Arc::new(MockSpawner::new());
+        let (listener, _) = assistant_listener(mock.clone()).await;
+        for (key, value) in [
+            ("assistant_id", json!(3)),
+            ("assistant_id", Value::Null),
+            ("agent_type", json!("codex")),
+            ("agent_type", Value::Null),
+        ] {
+            let mut input = json!({
+                "remote_connection_id": 2,
+                "remote_folder_id": 7,
+                "remote_assistant_id": 3,
+                "task": "review",
+            });
+            input[key] = value;
+            let report = serve(listener.clone(), call(input)).await;
+            assert_eq!(report["status"], "failed");
+            assert_eq!(report["error_code"], "mixed_local_remote_target");
+            assert!(report.get("assistant_id").is_none());
+        }
+        assert!(mock.spawn_args.lock().await.is_empty());
     }
 
     #[tokio::test]
