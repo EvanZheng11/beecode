@@ -545,7 +545,10 @@ describe("ConversationDetailPanel send-path hardening", () => {
     )
     expect(effectWithDeps).toContain("if (appendingQueuedId !== null) return")
     // 释放追加状态后依赖变化会重新运行 flush。
-    expect(effectWithDeps).toMatch(/appendingQueuedId,?\s*\]\)/)
+    const deps = effectWithDeps.match(/\}, \[([^\]]*)\]\)/)?.[1] ?? ""
+    expect(deps.split(",").map((dep) => dep.trim())).toContain(
+      "appendingQueuedId"
+    )
     expect(effectWithDeps).toContain("if (waitingForAnswer) return")
     expect(effectWithDeps).toMatch(/waitingForAnswer,\s*runtimeSyncState/)
 

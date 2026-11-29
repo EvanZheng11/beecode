@@ -59,6 +59,7 @@ const usePanelQueueActions = runInNewContext(
   transpileModule(
     `(function ({ useCallback, useEffect, msgQueue, mqGetItem, mqRemove, mqRequeueFront,
       feedback, feedbackSteer, appendingQueuedIdRef, appendingQueuedId,
+      editInFlight, editInFlightRef,
       setAppendingQueuedId, notify, toErrorMessage, buildSteerPayload, tabId, tCmp,
       connectionReady, connectionReadyRef, waitingForAnswer, questionTimedOut, queueBlockedRef, runtimeSyncState, flushRetryDelayMs,
       lastFlushBounceAtRef, autoSendQueueRef, handleSendRef, selectedModeIdRef,
@@ -121,6 +122,7 @@ function useQueuePanelHarness({
     null
   )
   const appendingQueuedIdRef = useRef<string | null>(null)
+  const editInFlightRef = useRef(false)
   const connectionReadyRef = useRef(connectionReady)
   connectionReadyRef.current = connectionReady
   const queueBlockedRef = useRef(waitingForAnswer || questionTimedOut)
@@ -140,6 +142,8 @@ function useQueuePanelHarness({
     feedbackSteer: feedback.steer,
     appendingQueuedIdRef,
     appendingQueuedId,
+    editInFlight: false,
+    editInFlightRef,
     setAppendingQueuedId,
     notify,
     toErrorMessage,
