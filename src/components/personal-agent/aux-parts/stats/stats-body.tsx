@@ -106,7 +106,7 @@ function UsageCurve({ stats }: { stats: PersonalAgentStats }) {
             cx={x(p.at)}
             cy={y(p.percent)}
             r={2.5}
-            fill="var(--color-amber-500, #f59e0b)"
+            fill="var(--tone-warning)"
           />
         ))}
       {points
