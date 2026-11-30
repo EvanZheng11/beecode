@@ -12226,31 +12226,38 @@ async fn set_session_config_option(
     // drained). Either way the establishment-time value stops being the one to
     // defend, or the user's own pick would be reverted by the next push.
     // Establishment itself goes through `..._inner` and is unaffected.
-    state
-        .write()
-        .await
-        .asserted_config_values
-        .remove(&config_id);
     // The whole selector transport carries values as opaque strings; only here,
     // at the wire, does the option's advertised kind decide how to encode it.
-    let (is_boolean, previous_effort) = {
-        let state = state.read().await;
+    let (is_boolean, previous_effort, agent_type) = {
+        let mut state = state.write().await;
+        state.asserted_config_values.remove(&config_id);
+        if state
+            .deferred_model_effort
+            .as_ref()
+            .is_some_and(|(id, _)| id == &config_id)
+        {
+            state.deferred_model_effort = None;
+        }
         let options = state.config_options.as_deref().unwrap_or_default();
         let option = options.iter().find(|o| o.id == config_id);
-        let is_boolean = option.is_some_and(|o| matches!(o.kind, SessionConfigKindInfo::Boolean(_)));
+        let is_boolean =
+            option.is_some_and(|o| matches!(o.kind, SessionConfigKindInfo::Boolean(_)));
         let is_model = config_id == MODEL_CONFIG_OPTION_ID
             || option.is_some_and(|o| o.category.as_deref() == Some("model"));
         let previous_effort = if is_model {
-            selected_model_effort(options).map(|(id, value)| (id.to_owned(), value.to_owned()))
+            state
+                .deferred_model_effort
+                .clone()
+                .or_else(|| selected_model_effort(options))
         } else {
             None
         };
-        (is_boolean, previous_effort)
+        (is_boolean, previous_effort, state.agent_type)
     };
     let value = encode_config_option_value(is_boolean, &value_id);
-    let agent_type = state.read().await.agent_type;
     let mut updated =
-        set_session_config_option_inner(cx, session_id, agent_type, config_id.clone(), value).await?;
+        set_session_config_option_inner(cx, session_id, agent_type, config_id.clone(), value)
+            .await?;
     // Compare BEFORE emitting: the agent's answer is the only place a request and
     // its outcome are correlated. Once the option list is broadcast it is
     // indistinguishable from an unsolicited update.
@@ -12261,20 +12268,41 @@ async fn set_session_config_option(
     let outcome = config_option_outcome(&mapped, &config_id);
     // 切换模型可能会重置 Effort。只在新模型仍支持原档且模型切换成功时恢复它，
     // 不把模型推荐档或其他档当作用户的选择，也不让恢复失败掩盖模型切换的结果。
-    if let Some((effort_id, effort)) = previous_effort {
-        if matches!(&outcome, SetterOutcome::Confirmed { current } if current == &value_id)
-            && should_restore_model_effort(&mapped, &effort_id, &effort)
-        {
+    let model_confirmed =
+        matches!(&outcome, SetterOutcome::Confirmed { current } if current == &value_id);
+    if let Some((effort_id, effort)) = previous_effort.filter(|_| model_confirmed) {
+        let current = mapped.iter().find_map(|option| match &option.kind {
+            SessionConfigKindInfo::Select(select)
+                if option.id == effort_id
+                    && select.options.iter().any(|item| item.value == effort) =>
+            {
+                Some(&select.current_value)
+            }
+            _ => None,
+        });
+        state.write().await.deferred_model_effort = current
+            .is_none()
+            .then(|| (effort_id.clone(), effort.clone()));
+        if current.is_some_and(|value| value != &effort) {
             match set_session_config_option_inner(
                 cx,
                 session_id,
                 agent_type,
-                effort_id,
+                effort_id.clone(),
                 encode_config_option_value(false, &effort),
             )
             .await
             {
-                Ok(restored) => updated = restored,
+                Ok(restored) => {
+                    if let Some(rejection) = config_option_rejection(
+                        &map_session_config_options(&restored),
+                        &effort_id,
+                        &effort,
+                    ) {
+                        emit_with_state(state, emitter, rejection).await;
+                    }
+                    updated = restored;
+                }
                 Err(error) => tracing::warn!(%error, "Could not keep Effort after changing model"),
             }
         }
@@ -12283,29 +12311,36 @@ async fn set_session_config_option(
     Ok(outcome)
 }
 
-fn selected_model_effort(options: &[SessionConfigOptionInfo]) -> Option<(&str, &str)> {
-    options.iter().find_map(|option| {
-        let SessionConfigKindInfo::Select(select) = &option.kind else {
-            return None;
-        };
-        let value = select.current_value.as_str();
-        (option.category.as_deref() == Some("thought_level")
-            && !value.is_empty()
-            && !value.eq_ignore_ascii_case("default"))
-        .then_some((option.id.as_str(), value))
-    })
-}
-
-fn should_restore_model_effort(
-    options: &[SessionConfigOptionInfo],
-    id: &str,
-    value: &str,
-) -> bool {
-    options.iter().any(|option| {
-        option.id == id
-            && matches!(&option.kind, SessionConfigKindInfo::Select(select)
-                if select.current_value != value && select.options.iter().any(|item| item.value == value))
-    })
+fn selected_model_effort(options: &[SessionConfigOptionInfo]) -> Option<(String, String)> {
+    let mut selects = options.iter().filter_map(|option| match &option.kind {
+        SessionConfigKindInfo::Select(select) => Some((option, select)),
+        _ => None,
+    });
+    let (option, select) = selects
+        .clone()
+        .find(|(option, _)| {
+            matches!(
+                option.id.as_str(),
+                "effort" | "reasoning_effort" | "thought_level"
+            )
+        })
+        .or_else(|| {
+            selects.find(|(option, select)| {
+                option.category.as_deref() == Some("thought_level")
+                    && select.options.iter().any(|item| {
+                        !matches!(
+                            item.value.to_ascii_lowercase().as_str(),
+                            "on" | "off" | "true" | "false" | "default"
+                        )
+                    })
+            })
+        })?;
+    let value = if select.current_value.trim().is_empty() {
+        "default"
+    } else {
+        &select.current_value
+    };
+    Some((option.id.clone(), value.to_owned()))
 }
 
 /// Build a [`AcpEvent::ConfigOptionRejected`] when the agent's answer settled the
@@ -25618,35 +25653,6 @@ mod hermes_selector_tests {
             extra_models,
         ))
         .expect("Hermes 0.22.6 options")
-    }
-
-    #[test]
-    fn model_switch_keeps_existing_effort_only_when_still_supported() {
-        let options = |effort, levels: &[&str]| {
-            let raw: Vec<SessionConfigOption> = serde_json::from_value(serde_json::json!([
-                {"type": "select", "id": "effort", "name": "Effort", "category": "thought_level",
-                 "currentValue": effort, "options": levels.iter().map(|id| serde_json::json!({"value": id, "name": id})).collect::<Vec<_>>()}
-            ])).unwrap();
-            map_session_config_options(&raw)
-        };
-
-        let initial = options("high", &["medium", "high"]);
-        let (id, value) = selected_model_effort(&initial).unwrap();
-        assert_eq!((id, value), ("effort", "high"));
-        assert!(should_restore_model_effort(
-            &options("default", &["default", "high"]),
-            id,
-            value,
-        ));
-        assert!(!should_restore_model_effort(&initial, id, value));
-        assert!(!should_restore_model_effort(
-            &options("default", &["default", "medium"]),
-            id,
-            value,
-        ));
-        for unset in ["", "default"] {
-            assert_eq!(selected_model_effort(&options(unset, &["medium"])), None);
-        }
     }
 
     /// A fake Hermes on the agent end of `agent_end` that logs what it is
@@ -51495,6 +51501,138 @@ mod tests {
         assert_eq!(ordered, vec!["a_thing", "z_thing"]);
     }
 
+    fn opencode_options(model: &str, effort: &str, efforts: &[&str]) -> Vec<SessionConfigOption> {
+        let efforts: Vec<serde_json::Value> = efforts
+            .iter()
+            .map(|value| serde_json::json!({"value": value, "name": value}))
+            .collect();
+        serde_json::from_value(serde_json::json!([
+            {
+                "type": "select", "id": "model", "name": "Model", "category": "model",
+                "currentValue": model,
+                "options": [
+                    {"value": "opencode/exo-free", "name": "Exo"},
+                    {"value": "opencode/step-5-preview-free", "name": "Step 5"}
+                ]
+            },
+            {
+                "type": "select", "id": "effort", "name": "Effort", "category": "thought_level",
+                "currentValue": effort, "options": efforts
+            },
+        ]))
+        .expect("parses")
+    }
+
+    #[tokio::test]
+    async fn model_switch_keeps_existing_effort_only_when_still_supported() {
+        use agent_client_protocol::schema::v1::SetSessionConfigOptionResponse;
+        const FULL: &str = "opencode/exo-free";
+        const LIMITED: &str = "opencode/step-5-preview-free";
+        let received = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let log = received.clone();
+        let (client_end, agent_end) = agent_client_protocol::Channel::duplex();
+        let agent = tokio::spawn(async move {
+            let _ = Agent
+                .builder()
+                .on_receive_request(
+                    async move |req: SetSessionConfigOptionRequest,
+                                responder: Responder<SetSessionConfigOptionResponse>,
+                                _cx: ConnectionTo<Client>| {
+                        let id = req.config_id.to_string();
+                        let value = req.value.as_value_id().unwrap().to_string();
+                        let mut calls = log.lock().unwrap();
+                        calls.push((id.clone(), value.clone()));
+                        let model = calls
+                            .iter()
+                            .rev()
+                            .find(|(id, _)| id == "model")
+                            .unwrap()
+                            .1
+                            .as_str();
+                        let levels: &[&str] = if model == FULL {
+                            &["default", "medium", "high"]
+                        } else {
+                            &["default", "high"]
+                        };
+                        let effort = if id == "model" {
+                            "default"
+                        } else {
+                            value.as_str()
+                        };
+                        responder.respond(SetSessionConfigOptionResponse::new(opencode_options(
+                            model, effort, levels,
+                        )))
+                    },
+                    on_receive_request!(),
+                )
+                .connect_with(agent_end, async |_cx: ConnectionTo<Client>| {
+                    std::future::pending::<Result<(), agent_client_protocol::Error>>().await
+                })
+                .await;
+        });
+
+        let mut initial = SessionState::new(
+            "conn".into(),
+            AgentType::OpenCode,
+            None,
+            "session".into(),
+            None,
+        );
+        initial.config_options = Some(map_session_config_options(&opencode_options(
+            FULL,
+            "medium",
+            &["default", "medium", "high"],
+        )));
+        let state = Arc::new(RwLock::new(initial));
+        Client
+            .builder()
+            .connect_with(client_end, async move |cx: ConnectionTo<Agent>| {
+                for (id, value, expected) in [
+                    ("model", LIMITED, "default"),
+                    ("model", FULL, "medium"),
+                    ("model", LIMITED, "default"),
+                    ("effort", "high", "high"),
+                    ("model", FULL, "high"),
+                ] {
+                    set_config_option_for_agent(
+                        AgentType::OpenCode,
+                        &cx,
+                        &SessionId::new("s1"),
+                        &state,
+                        &EventEmitter::Noop,
+                        id.into(),
+                        value.into(),
+                    )
+                    .await?;
+                    let state = state.read().await;
+                    let current =
+                        current_config_option_values(state.config_options.as_deref().unwrap());
+                    assert_eq!(current["effort"], expected);
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        agent.abort();
+        let calls = received.lock().unwrap();
+        let calls: Vec<_> = calls
+            .iter()
+            .map(|(id, value)| (id.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("model", LIMITED),
+                ("model", FULL),
+                ("effort", "medium"),
+                ("model", LIMITED),
+                ("effort", "high"),
+                ("model", FULL),
+                ("effort", "high")
+            ]
+        );
+    }
+
     /// Establishment keeps what the agent picked on its own, read BEFORE the
     /// saved preferences replay over it. The options probe reports that for
     /// each option it applied (`report_agent_chosen_values` in the manager), so
@@ -51505,35 +51643,6 @@ mod tests {
     async fn establishment_keeps_the_agents_own_picks_from_before_the_preference_replay() {
         use agent_client_protocol::schema::v1::SetSessionConfigOptionResponse;
 
-        fn options(model: &str, effort: &str, efforts: &[&str]) -> Vec<SessionConfigOption> {
-            let efforts: Vec<serde_json::Value> = efforts
-                .iter()
-                .map(|value| serde_json::json!({"value": value, "name": value}))
-                .collect();
-            serde_json::from_value(serde_json::json!([
-                {
-                    "type": "select",
-                    "id": "model",
-                    "name": "Model",
-                    "category": "model",
-                    "currentValue": model,
-                    "options": [
-                        {"value": "opencode/exo-free", "name": "Exo"},
-                        {"value": "opencode/step-5-preview-free", "name": "Step 5"}
-                    ]
-                },
-                {
-                    "type": "select",
-                    "id": "effort",
-                    "name": "Effort",
-                    "category": "thought_level",
-                    "currentValue": effort,
-                    "options": efforts
-                },
-            ]))
-            .expect("parses")
-        }
-
         let (client_end, agent_end) = agent_client_protocol::Channel::duplex();
         let agent = tokio::spawn(async move {
             let _ = Agent
@@ -51542,7 +51651,8 @@ mod tests {
                     async |_req: NewSessionRequest,
                            responder: Responder<NewSessionResponse>,
                            _cx: ConnectionTo<Client>| {
-                        let opened = options("opencode/exo-free", "high", &["high", "default"]);
+                        let opened =
+                            opencode_options("opencode/exo-free", "high", &["high", "default"]);
                         responder.respond(
                             NewSessionResponse::new(SessionId::new("s1")).config_options(opened),
                         )
@@ -51554,7 +51664,7 @@ mod tests {
                            responder: Responder<SetSessionConfigOptionResponse>,
                            _cx: ConnectionTo<Client>| {
                         // Only the model is replayed: the answer re-lists effort.
-                        let switched = options(
+                        let switched = opencode_options(
                             "opencode/step-5-preview-free",
                             "default",
                             &["low", "medium", "high", "default"],

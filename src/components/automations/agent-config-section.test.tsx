@@ -8,7 +8,6 @@ import enMessages from "@/i18n/messages/en.json"
 import {
   AgentConfigSection,
   effectiveSelections,
-  initialEffortPin,
   snapshotLabels,
 } from "./agent-config-section"
 import type { AgentOptionsSnapshot, SessionConfigOptionInfo } from "@/lib/types"
@@ -506,16 +505,16 @@ describe("pinned effort across re-probes", () => {
     ],
   }
 
-  it("keeps the opened level instead of the re-probed default", () => {
+  it("does not show a level the re-probed model cannot use", () => {
     renderChip({
       snapshot: REPROBED,
       configValues: { model: "gpt-6" },
       effortPin: { id: "effort", value: "high" },
     })
-    expect(chipSummary()).toBe("gpt-6/high/Fast")
+    expect(chipSummary()).toBe("gpt-6/Fast")
   })
 
-  it("still saves the kept level, even one the new model does not list", () => {
+  it("omits the unavailable level without substituting another one", () => {
     expect(
       effectiveSelections(
         REPROBED,
@@ -523,7 +522,7 @@ describe("pinned effort across re-probes", () => {
         { model: "gpt-6" },
         { id: "effort", value: "high" }
       ).config_values
-    ).toEqual({ model: "gpt-6", effort: "high", fast: "true" })
+    ).toEqual({ model: "gpt-6", fast: "true" })
   })
 
   it("shows no level and saves none when the editor opened without one", () => {
@@ -554,43 +553,6 @@ describe("pinned effort across re-probes", () => {
       model: "opus",
       effort: "medium",
       fast: "true",
-    })
-  })
-
-  it("pins the opened level from the snapshot, defaulting to High when unset", () => {
-    const reporting = (current: string, levels: string[]) =>
-      ({
-        ...EFFORT,
-        kind: {
-          type: "select" as const,
-          current_value: current,
-          options: levels.map((value) => ({
-            value,
-            name: value,
-            description: null,
-          })),
-          groups: [],
-        },
-      }) as SessionConfigOptionInfo
-
-    expect(
-      initialEffortPin(reporting("low", ["low", "high"]), undefined)
-    ).toEqual({ id: "effort", value: "low" })
-    // A saved override wins over the agent's reported value.
-    expect(initialEffortPin(reporting("low", ["low", "high"]), "high")).toEqual(
-      { id: "effort", value: "high" }
-    )
-    // Adapter `default` counts as unpicked → High when offered…
-    expect(
-      initialEffortPin(reporting("default", ["low", "high"]), undefined)
-    ).toEqual({ id: "effort", value: "high" })
-    // …and nothing at all when it is not.
-    expect(
-      initialEffortPin(reporting("default", ["low", "medium"]), undefined)
-    ).toEqual({ id: "effort", value: null })
-    expect(initialEffortPin(reporting("", ["low", "medium"]), "")).toEqual({
-      id: "effort",
-      value: null,
     })
   })
 })

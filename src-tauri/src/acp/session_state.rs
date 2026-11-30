@@ -436,6 +436,8 @@ pub struct SessionState {
     pub modes: Option<SessionModeStateInfo>,
     pub current_mode: Option<String>,
     pub config_options: Option<Vec<SessionConfigOptionInfo>>,
+    /// 切到不支持原 Effort 的模型时，暂存原档位；不写入当前模型的配置快照。
+    pub deferred_model_effort: Option<(String, String)>,
     /// Grok only: per-model reasoning-effort specs, parsed from the top-level
     /// `models` of the session-establishment response (guaranteed on
     /// `session/new`; opportunistic on resume/fork) and refreshed by each model
@@ -1110,6 +1112,7 @@ impl SessionState {
             modes: None,
             current_mode: None,
             config_options: None,
+            deferred_model_effort: None,
             grok_model_specs: None,
             grok_catalog_broadcast: None,
             kiro_reasoning: None,
@@ -1395,6 +1398,7 @@ impl SessionState {
         match payload {
             AcpEvent::SessionStarted { session_id } => {
                 if self.external_id.as_deref() != Some(session_id.as_str()) {
+                    self.deferred_model_effort = None;
                     self.external_id_changed_at = Some(std::time::SystemTime::now());
                     // The AIR task table is keyed to the session we just left.
                     // Its rows can never settle here again: the adapter

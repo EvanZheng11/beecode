@@ -27,6 +27,7 @@ import { SelectorTooltip } from "@/components/chat/selector-tooltip"
 import { useScrollbarSafeDismiss } from "@/hooks/use-scrollbar-safe-dismiss"
 import { flattenModelGroups } from "@/lib/model-config-groups"
 import type {
+  EffortSelection,
   SessionChoiceSetting,
   SessionSetting,
   SessionSettingTarget,
@@ -48,8 +49,8 @@ interface SessionSettingsPickerProps {
   /** While no setting is known yet and they are on their way: the label of
    *  the placeholder held in their place. `null` when nothing is loading. */
   loadingLabel: string | null
-  /** 由编辑器自己保留 Effort 时，不按重探测后的模型重新补选。 */
-  autoSelectEffort?: boolean
+  /** 编辑器保留打开时的档位，避免换模型后的探测改写草稿。 */
+  onOpenEffort?: (selection: EffortSelection) => void
   onChange: OnChange
 }
 
@@ -73,7 +74,7 @@ export function SessionSettingsPicker({
   agentType,
   settings,
   loadingLabel,
-  autoSelectEffort = true,
+  onOpenEffort,
   onChange,
 }: SessionSettingsPickerProps) {
   const t = useTranslations("Folder.chat.messageInput")
@@ -116,15 +117,19 @@ export function SessionSettingsPicker({
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen)
-        if (
-          !nextOpen ||
-          !autoSelectEffort ||
-          !settings.some((s) => s.kind === "list" && s.isModel)
-        )
+        if (!nextOpen || !settings.some((s) => s.kind === "list" && s.isModel))
           return
         for (const setting of settings) {
-          if (setting.kind !== "switch" && setting.defaultOnOpen)
-            onChange(setting.target, setting.defaultOnOpen, { automatic: true })
+          if (
+            setting.kind === "switch" ||
+            setting.target.type !== "config" ||
+            setting.effortOnOpen === undefined
+          )
+            continue
+          const value = setting.effortOnOpen
+          if (onOpenEffort) onOpenEffort({ id: setting.target.configId, value })
+          else if (value && value !== setting.currentValue)
+            onChange(setting.target, value, { automatic: true })
         }
       }}
     >

@@ -24,6 +24,11 @@ export type SessionSettingTarget =
   | { type: "config"; configId: string }
   | { type: "mode" }
 
+export interface EffortSelection {
+  id: string
+  value: string | null
+}
+
 interface SessionSettingBase {
   /** Stable React key, unique across the list. */
   key: string
@@ -56,8 +61,8 @@ export interface SessionChoiceSetting extends SessionSettingBase {
   recommendedValue: string | null
   /** Always for models; other lists are searchable past the threshold. */
   searchable: boolean
-  /** For unset Effort only: select this advertised value on opening the picker. */
-  defaultOnOpen?: string
+  /** 打开面板时的 Effort：当前档、可用的 High，或没有可选档位。 */
+  effortOnOpen?: string | null
   /** The model selector only: each model's reasoning-effort range, by value,
    *  shown beside its row — `null` when there is nothing to tell the models
    *  apart by (see {@link modelEffortRanges}). */
@@ -156,15 +161,14 @@ function configOptionSetting(
     }
   }
   const rawValue = option.kind.current_value
-  const effort = option.category === "thought_level"
-  const unsetEffort = effort && (!rawValue || isDefaultValue(rawValue))
+  const effort = option === effortOption
+  const unsetEffort = effort && (!rawValue.trim() || isDefaultValue(rawValue))
   const currentValue = unsetEffort ? "" : rawValue
   // Derived `provider/` groups for the model, else the agent's own groups, else
   // one flat group — the rendered names are what every surface shows.
   const groups = modelListGroups(option)
-  const current = groups
-    .flatMap((group) => group.options)
-    .find((item) => item.value === currentValue)
+  const choices = groups.flatMap((group) => group.options)
+  const current = choices.find((item) => item.value === currentValue)
   const currentLabel = current?.name ?? currentValue
   const optionCount = option.kind.options.length
   const isModel = isModelConfigOption(option)
@@ -180,10 +184,10 @@ function configOptionSetting(
     recommendedValue: option.recommended_value ?? null,
     searchable:
       isModel || (isList && optionCount > SESSION_SETTING_SEARCH_THRESHOLD),
-    defaultOnOpen: unsetEffort
-      ? groups
-          .flatMap((group) => group.options)
-          .find((item) => item.value.toLowerCase() === "high")?.value
+    effortOnOpen: effort
+      ? currentValue ||
+        choices.find((item) => item.value.toLowerCase() === "high")?.value ||
+        null
       : undefined,
     effortRanges: isModel ? modelEffortRanges(option, effortOption) : null,
     summary: isModel || !isDefaultValue(rawValue) ? currentLabel : null,
@@ -238,9 +242,25 @@ export function buildSessionSettings({
   modeTitle,
 }: BuildSessionSettingsInput): SessionSetting[] {
   const ranked: { setting: SessionSetting; rank: number; index: number }[] = []
-  // Names the levels in the model list's effort ranges.
+  // 有些适配器把思考开关和档位都归入 thought_level，优先取真正的 Effort。
   const effortOption =
-    configOptions.find((option) => option.category === "thought_level") ?? null
+    configOptions.find(
+      (option) =>
+        option.kind.type === "select" &&
+        ["effort", "reasoning_effort", "thought_level"].includes(option.id)
+    ) ??
+    configOptions.find(
+      (option) =>
+        option.kind.type === "select" &&
+        option.category === "thought_level" &&
+        option.kind.options.some(
+          (item) =>
+            !["on", "off", "true", "false", "default"].includes(
+              item.value.toLowerCase()
+            )
+        )
+    ) ??
+    null
   configOptions.forEach((option, index) => {
     const setting = configOptionSetting(option, effortOption)
     if (setting) ranked.push({ setting, rank: rankOf(setting, option), index })

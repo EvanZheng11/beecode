@@ -15,6 +15,7 @@ import type {
 // render was probed with, so a test can tell which model the snapshot answers.
 const probe = vi.hoisted(() => ({
   snapshot: null as AgentOptionsSnapshot | null,
+  switched: null as AgentOptionsSnapshot | null,
   rendered: [] as Array<Record<string, string>>,
 }))
 
@@ -26,15 +27,17 @@ vi.mock("./use-agent-options", () => ({
     configValues: Record<string, string>
   ) => {
     probe.rendered.push(configValues)
+    const snapshot =
+      configValues.model === "gpt-6" ? probe.switched : probe.snapshot
     return {
-      snapshot: probe.snapshot,
+      snapshot,
       snapshotAgentType: "claude_code",
       snapshotModel: configValues?.model ?? null,
       current: true,
       loading: false,
       error: null,
       reload: vi.fn(),
-      ensure: () => Promise.resolve(probe.snapshot),
+      ensure: () => Promise.resolve(snapshot),
     }
   },
 }))
@@ -84,7 +87,8 @@ vi.mock("@/lib/transport", () => {
   }
 })
 
-vi.mock("@/stores/app-workspace-store", () => {
+vi.mock("@/stores/app-workspace-store", async () => {
+  const { create } = await import("zustand")
   const state = {
     folders: [
       {
@@ -97,9 +101,7 @@ vi.mock("@/stores/app-workspace-store", () => {
       },
     ],
   }
-  const useStore = (selector: (s: typeof state) => unknown) => selector(state)
-  useStore.getState = () => state
-  return { useAppWorkspaceStore: useStore }
+  return { useAppWorkspaceStore: create(() => state) }
 })
 
 import { AutomationEditor } from "./automation-editor"
@@ -262,6 +264,7 @@ async function save(user: ReturnType<typeof userEvent.setup>) {
 describe("AutomationEditor keeps the opened effort level", () => {
   beforeEach(() => {
     probe.snapshot = null
+    probe.switched = null
     probe.rendered = []
   })
 
@@ -274,7 +277,7 @@ describe("AutomationEditor keeps the opened effort level", () => {
     expect(probe.rendered.length).toBeGreaterThan(0)
     // The user switches model; the editor's next probe answers with GPT-6's own
     // default effort (`medium`).
-    probe.snapshot = GPT6
+    probe.switched = snapshot("gpt-6", "medium", ["low", "medium", "high"])
     await pickModel(user, "GPT-6")
     await waitFor(() =>
       expect(probe.rendered[probe.rendered.length - 1]).toEqual({
@@ -304,17 +307,19 @@ describe("AutomationEditor keeps the opened effort level", () => {
     })
   })
 
-  it("keeps `high` for a model that does not list it", async () => {
+  it("leaves an unsupported effort unselected and restores it on returning to the original model", async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     probe.snapshot = OPUS
     renderEditor(automation({ model: "opus", effort: "high" }), onSubmit)
-    probe.snapshot = GPT6
+    probe.switched = GPT6
     await pickModel(user, "GPT-6")
+    const effort = screen.getByRole("group", { name: "Effort" })
+    expect(within(effort).queryByRole("button", { pressed: true })).toBeNull()
+    await user.keyboard("{Escape}")
+    await pickModel(user, "Opus")
     await save(user)
-
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    // Not silently replaced by the new model's `medium`.
     expect(onSubmit.mock.calls[0]![0].config.config_values.effort).toBe("high")
   })
 
@@ -324,6 +329,7 @@ describe("AutomationEditor keeps the opened effort level", () => {
     // `default` is the adapter's "nothing picked", and no `high` is offered.
     probe.snapshot = snapshot("opus", "default", ["low", "medium"])
     renderEditor(automation({}), onSubmit)
+    await openSettings(user)
     await save(user)
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
@@ -338,7 +344,7 @@ describe("AutomationEditor keeps the opened effort level", () => {
     probe.snapshot = snapshot("opus", "default", ["low", "medium"])
     renderEditor(automation({}), onSubmit)
     // GPT-6 reports a concrete level of its own.
-    probe.snapshot = snapshot("gpt-6", "medium", ["low", "medium", "high"])
+    probe.switched = snapshot("gpt-6", "medium", ["low", "medium", "high"])
     await pickModel(user, "GPT-6")
     await user.keyboard("{Escape}")
     const popover = await openSettings(user)
@@ -357,6 +363,7 @@ describe("AutomationEditor keeps the opened effort level", () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     probe.snapshot = snapshot("opus", "default", ["low", "high"])
     renderEditor(automation({}), onSubmit)
+    await openSettings(user)
     await save(user)
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
@@ -364,6 +371,22 @@ describe("AutomationEditor keeps the opened effort level", () => {
       model: "opus",
       effort: "high",
     })
+  })
+
+  it("keeps the stored Default when only the automation's name is edited", async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    probe.snapshot = snapshot("opus", "default", ["low", "high"])
+    renderEditor(automation({ model: "opus", effort: "default" }), onSubmit)
+    await user.type(
+      screen.getByRole("textbox", { name: enMessages.Automations.name }),
+      " 2"
+    )
+    await save(user)
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(onSubmit.mock.calls[0]![0].config.config_values.effort).toBe(
+      "default"
+    )
   })
 
   it("starts and stays on `high` for a create with the reference agent", async () => {
@@ -382,7 +405,7 @@ describe("AutomationEditor keeps the opened effort level", () => {
       screen.getByRole("textbox", { name: enMessages.Automations.prompt })
     )
     await user.keyboard("do the thing")
-    probe.snapshot = GPT6
+    probe.switched = snapshot("gpt-6", "medium", ["low", "medium", "high"])
     await pickModel(user, "GPT-6")
     await save(user)
 

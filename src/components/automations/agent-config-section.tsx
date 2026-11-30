@@ -14,7 +14,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { SessionSettingsPicker } from "@/components/chat/session-settings-picker"
-import { buildSessionSettings } from "@/lib/session-settings"
+import {
+  buildSessionSettings,
+  type EffortSelection,
+} from "@/lib/session-settings"
 import { cn } from "@/lib/utils"
 import type {
   AgentOptionsSnapshot,
@@ -26,67 +29,6 @@ import { useAgentVocabulary } from "@/hooks/use-agent-vocabulary"
 // Picking this clears the override (inherit the agent's own default); the
 // codeg prefix avoids colliding with a real option id.
 const DEFAULT_SENTINEL = "__codeg_default__"
-
-/** The reasoning-effort selector's id suffix an adapter may use instead of the
- *  `thought_level` category (same list the sub-agent dialog reads). */
-const EFFORT_OPTION_IDS = [
-  "reasoning_effort",
-  "thought_level",
-  "thinking",
-  "effort",
-]
-
-/** The agent's reasoning-effort selector, by category first, then by id. */
-export function effortOptionOf(
-  options: SessionConfigOptionInfo[] | null | undefined
-): SessionConfigOptionInfo | null {
-  if (!options) return null
-  return (
-    options.find((option) => option.category === "thought_level") ??
-    options.find((option) => EFFORT_OPTION_IDS.includes(option.id)) ??
-    null
-  )
-}
-
-/**
- * A pinned reasoning-effort selection: the level the editor opened with.
- *
- * Switching model re-probes the agent, and an agent that lists effort per model
- * answers with the NEW model's default level — which would then be shown and
- * saved as if the user had picked it. The automation editors pin the opened
- * level instead and re-apply it to every later snapshot, so a model switch
- * leaves the effort alone (the backend ignores a level the new model does not
- * offer rather than substituting another one).
- */
-export interface EffortPin {
-  /** The effort selector's config id. */
-  id: string
-  /** The level to keep; `null` when the editor opened with no level at all —
-   *  then nothing is shown or saved for it, and a re-probe must not pick one. */
-  value: string | null
-}
-
-/**
- * The level an opened editor should keep: the one the agent reported (or the
- * saved override), else `high` when the selector offers it, else none. An empty
- * or adapter `default` value counts as "no level picked".
- */
-export function initialEffortPin(
-  option: SessionConfigOptionInfo,
-  savedValue: string | undefined
-): EffortPin {
-  const reported =
-    option.kind.type === "select" ? option.kind.current_value : null
-  const value = savedValue ?? reported
-  const unset =
-    value == null || value.trim() === "" || value.toLowerCase() === "default"
-  if (!unset) return { id: option.id, value }
-  const high =
-    option.kind.type === "select"
-      ? option.kind.options.find((item) => item.value.toLowerCase() === "high")
-      : undefined
-  return { id: option.id, value: high?.value ?? null }
-}
 
 interface AgentConfigSectionProps {
   /** Probe result, owned by the parent (so a single probe also feeds the `/`
@@ -113,9 +55,8 @@ interface AgentConfigSectionProps {
    *  chip, each adjusted in its popover — for the bottom bar of a
    *  composer-style editor. */
   layout?: "stacked" | "inline"
-  /** Inline only: keep this effort level across re-probes (see {@link EffortPin}).
-   *  Omitted → the chip renders whatever the current snapshot says. */
-  effortPin?: EffortPin
+  effortPin?: EffortSelection
+  onOpenEffort?: (selection: EffortSelection) => void
 }
 
 /**
@@ -137,6 +78,7 @@ export function AgentConfigSection({
   layout = "stacked",
   agentType,
   effortPin,
+  onOpenEffort,
 }: AgentConfigSectionProps) {
   const t = useTranslations("Automations")
   const vocabulary = useAgentVocabulary(agentType)
@@ -248,13 +190,14 @@ export function AgentConfigSection({
     // "agent default" item to fall back on here (see `effectiveSelections`).
     const settings = buildSessionSettings({
       configOptions: vocabulary
-        .configOptions(withPinnedEffort(snapshot.config_options, effortPin))
-        // The pinned effort is already applied above, from the pin rather than
-        // from an override the re-probe may have moved off.
+        .configOptions(snapshot.config_options)
         .map((option) =>
-          effortPin && option.id === effortPin.id
-            ? option
-            : withSelection(option, configValues[option.id])
+          withSelection(
+            option,
+            option.id === effortPin?.id
+              ? (offeredEffort(option, effortPin.value) ?? "")
+              : configValues[option.id]
+          )
         ),
       modes: modes ? vocabulary.modes(modes.available_modes) : [],
       currentModeId: modes ? (modeId ?? modes.current_mode_id) : null,
@@ -267,7 +210,7 @@ export function AgentConfigSection({
           agentType={agentType ?? null}
           settings={settings}
           loadingLabel={null}
-          autoSelectEffort={!effortPin}
+          onOpenEffort={onOpenEffort}
           onChange={(target, value) => {
             if (target.type === "mode") onModeChange(value)
             else onConfigChange(target.configId, value)
@@ -314,23 +257,12 @@ function booleanValue(current: boolean): string {
   return current ? "true" : "false"
 }
 
-/**
- * The snapshot's options with the pinned effort level applied: the pinned level
- * replaces whatever the (re-probed) snapshot reports, and a pin of `null` — the
- * editor opened with no level — leaves the selector with nothing selected, so a
- * re-probe cannot quietly show (or save) a level the user never picked. The
- * selector itself stays, so a level can still be chosen.
- */
-function withPinnedEffort(
-  options: SessionConfigOptionInfo[],
-  effortPin: EffortPin | undefined
-): SessionConfigOptionInfo[] {
-  if (!effortPin) return options
-  return options.map((option) =>
-    option.id === effortPin.id
-      ? withSelection(option, effortPin.value ?? "")
-      : option
-  )
+function offeredEffort(
+  option: SessionConfigOptionInfo | undefined,
+  value: string | null
+) {
+  if (!value || option?.kind.type !== "select") return null
+  return selectValueLabel(option.kind, value) !== undefined ? value : null
 }
 
 /** The option as the inline chip shows it: the user's pick, if any, in place
@@ -365,10 +297,8 @@ export function effectiveSelections(
   snapshot: AgentOptionsSnapshot | null,
   modeId: string | null,
   configValues: Record<string, string>,
-  /** The editor's pinned effort level (see {@link EffortPin}): saved as-is,
-   *  never replaced by the level the current snapshot reports. A pin of `null`
-   *  saves nothing for it. Omitted → every option pins its shown value. */
-  effortPin?: EffortPin
+  /** 编辑中保留原档，但只向已确认支持它的目标模型传该值。 */
+  effortPin?: EffortSelection
 ): { mode_id: string | null; config_values: Record<string, string> } {
   // No probe landed → nothing concrete was ever shown; persist the raw overrides.
   const config = { ...configValues }
@@ -384,8 +314,14 @@ export function effectiveSelections(
     if (effective != null && effective !== "") config[option.id] = effective
   }
   if (effortPin) {
-    if (effortPin.value === null) delete config[effortPin.id]
-    else config[effortPin.id] = effortPin.value
+    const option = snapshot?.config_options.find(
+      (item) => item.id === effortPin.id
+    )
+    const value = snapshot
+      ? offeredEffort(option, effortPin.value)
+      : effortPin.value
+    if (value === null) delete config[effortPin.id]
+    else config[effortPin.id] = value
   }
 
   // Mirror `showMode = hasModes && !hasOptions`: the standalone mode row is only
