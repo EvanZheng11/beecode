@@ -545,7 +545,10 @@ describe("ConversationDetailPanel send-path hardening", () => {
     )
     expect(effectWithDeps).toContain("if (appendingQueuedId !== null) return")
     // 释放追加状态后依赖变化会重新运行 flush。
-    expect(effectWithDeps).toMatch(/appendingQueuedId,?\s*\]\)/)
+    const deps = effectWithDeps.match(/\}, \[([^\]]*)\]\)/)?.[1] ?? ""
+    expect(deps.split(",").map((dep) => dep.trim())).toContain(
+      "appendingQueuedId"
+    )
     expect(effectWithDeps).toContain("if (waitingForAnswer) return")
     expect(effectWithDeps).toMatch(/waitingForAnswer,\s*runtimeSyncState/)
 
@@ -624,7 +627,7 @@ describe("ConversationDetailPanel send-path hardening", () => {
     const guardIdx = source.indexOf("shouldRejectDuplicateCreate(")
     // The CALL site (assignment), not the function definition earlier in the file.
     const optimisticIdx = source.indexOf(
-      "const optimisticTurn = buildOptimisticUserTurnFromDraft("
+      "const builtTurn = buildOptimisticUserTurnFromDraft("
     )
     expect(guardIdx).toBeGreaterThan(-1)
     expect(optimisticIdx).toBeGreaterThan(guardIdx)

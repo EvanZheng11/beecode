@@ -76,6 +76,7 @@ import {
   loadTagFilter,
   saveTagFilter,
   loadShowCompleted,
+  loadShowAssistant,
   loadShowArchived,
   loadShowRecent,
   loadShowWorktrees,
@@ -84,6 +85,7 @@ import {
   moveSectionInOrder,
   saveNavItemVisibility,
   saveShowCompleted,
+  saveShowAssistant,
   saveShowArchived,
   saveShowRecent,
   saveShowWorktrees,
@@ -259,6 +261,10 @@ function SidebarRailButton({
   )
 }
 
+// The assistants' badge lives with the assistants; the window title reads
+// it from here as before.
+export { useAssistantsBadge } from "@/components/personal-agent/use-assistants-badge"
+
 export function Sidebar() {
   const t = useTranslations("Folder.sidebar")
   const { isOpen, toggle } = useSidebarContext()
@@ -294,6 +300,7 @@ export function Sidebar() {
   // value matches its own default so the pre-hydration render doesn't flash as
   // the stored preference is applied.
   const [showCompleted, setShowCompleted] = useState(false)
+  const [showAssistant, setShowAssistant] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [showWorktrees, setShowWorktrees] = useState(true)
   const [showRecent, setShowRecent] = useState(true)
@@ -341,6 +348,7 @@ export function Sidebar() {
     // Hydrate from localStorage after mount to keep SSR/CSR markup consistent.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setShowCompleted(loadShowCompleted())
+    setShowAssistant(loadShowAssistant())
     setShowArchived(loadShowArchived())
     setShowWorktrees(loadShowWorktrees())
     setShowRecent(loadShowRecent())
@@ -358,6 +366,11 @@ export function Sidebar() {
   const handleSetShowCompleted = useCallback((value: boolean) => {
     setShowCompleted(value)
     saveShowCompleted(value)
+  }, [])
+
+  const handleSetShowAssistant = useCallback((value: boolean) => {
+    setShowAssistant(value)
+    saveShowAssistant(value)
   }, [])
 
   const handleSetShowArchived = useCallback((value: boolean) => {
@@ -573,6 +586,13 @@ export function Sidebar() {
                     onSelect={(event) => event.preventDefault()}
                   >
                     {t("showCompleted")}
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    checked={showAssistant}
+                    onCheckedChange={handleSetShowAssistant}
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    {t("showAssistant")}
                   </DropdownMenuCheckboxItem>
                   <DropdownMenuCheckboxItem
                     checked={showArchived}
@@ -890,6 +910,7 @@ export function Sidebar() {
             <SidebarConversationList
               ref={listRef}
               showCompleted={showCompleted}
+              showAssistant={showAssistant}
               showArchived={showArchived}
               showWorktrees={showWorktrees}
               showRecent={showRecent}

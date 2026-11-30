@@ -140,6 +140,9 @@ export interface DelegationBinding {
   assistantName: string | null
   /** 远程委派信息。存在时卡片走远程展示/跳转分支，且不按 `child*` 查本机。 */
   remote?: RemoteDelegationBinding | null
+  /** The owner's assistant it runs as (its uid); with it, `assistantId` is
+   *  that assistant's row. */
+  botUid: string | null
 }
 
 export interface DelegationContextValue {
@@ -293,6 +296,7 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
           taskId: envelope.task_id ?? null,
           assistantId: envelope.assistant_id ?? null,
           assistantName: envelope.assistant_name ?? null,
+          botUid: envelope.bot_uid ?? null,
         }
         setByToolUseId((prev) => {
           const m = new Map(prev)
@@ -340,6 +344,7 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
             taskId: null,
             assistantId: envelope.assistant_id ?? null,
             assistantName: envelope.assistant_name ?? null,
+            botUid: envelope.bot_uid ?? null,
           }
           const updated: DelegationBinding =
             envelope.result.kind === "ok"
@@ -420,6 +425,7 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
             taskId: envelope.task_id,
             assistantId: envelope.assistant_id ?? null,
             assistantName: envelope.assistant_name ?? null,
+            botUid: null,
             remote,
           }
           const m = new Map(prev)

@@ -27,6 +27,7 @@ import {
 import { setConversationsArchived } from "@/lib/conversation-archive"
 import { setFoldersArchived } from "@/lib/folder-archive"
 import type { DbConversationSummary, FolderDetail } from "@/lib/types"
+import type { SidebarSectionOrder } from "@/lib/sidebar-view-mode-storage"
 import type { TagFilter } from "@/lib/conversation-tags"
 import {
   resetAppWorkspaceStore,
@@ -99,6 +100,17 @@ const stableTask = vi.hoisted(() => ({
 }))
 const stableTerminal = vi.hoisted(() => ({
   createTerminalInDirectory: () => {},
+}))
+
+// The assistants' section reads the personal agent's context and roster;
+// its own tests cover it — here it is an empty section.
+vi.mock("@/components/personal-agent/sidebar-assistants", () => ({
+  AssistantsSectionActions: () => null,
+  AssistantsSectionBadge: () => null,
+  SidebarAssistants: () => null,
+  useSidebarAssistantsCount: () => 0,
+  useSidebarRosterDialogs: () => ({ api: {}, node: null }),
+  SHOW_SIDEBAR_ASSISTANTS_EVENT: "codeg:sidebar-show-assistants",
 }))
 
 vi.mock("@/components/agent-icon", () => ({
@@ -415,13 +427,23 @@ function folder(
 // production, where NextIntlClientProvider sits high in the tree and stays
 // stable (so `useTranslations` returns a stable `t`) while the list re-renders
 // on each conversations change.
-const harness: { rerender: () => void } = { rerender: () => {} }
+const harness: {
+  rerender: () => void
+  /** The sections' order the list is given; its default when unset. */
+  sectionOrder?: SidebarSectionOrder
+} = { rerender: () => {} }
 function Harness() {
   const [, setTick] = useState(0)
   useEffect(() => {
     harness.rerender = () => setTick((n) => n + 1)
   }, [])
-  return <SidebarConversationList showCompleted sortMode="created" />
+  return (
+    <SidebarConversationList
+      showCompleted
+      sortMode="created"
+      sectionOrder={harness.sectionOrder}
+    />
+  )
 }
 
 function tree() {
@@ -439,6 +461,7 @@ function tree() {
 // flips the loading flags off and installs the stable action spies, and each
 // describe's own beforeEach seeds its folders/conversations fixture on top.
 beforeEach(() => {
+  harness.sectionOrder = undefined
   resetAppWorkspaceStore()
   useAppWorkspaceStore.setState({
     conversationsLoading: false,
@@ -898,6 +921,9 @@ describe("SidebarConversationList — folder drag gesture", () => {
 describe("SidebarConversationList — sticky folder header overlay", () => {
   beforeEach(() => {
     localStorage.clear() // folderExpanded persists across tests otherwise
+    // The folders on top, as the row offsets below count them (the
+    // assistants' section, first by default, last here).
+    harness.sectionOrder = ["folders", "chats", "recent", "assistants"]
     const folders = [folder(1, "Folder 1"), folder(2, "Folder 2")]
     // rows: F1(0) c11(1) c12(2) F2(3) c21(4) c22(5) c23(6)
     useAppWorkspaceStore.setState({
@@ -927,6 +953,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
           showCompleted
           sortMode="created"
           showRecent={showRecent}
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
         />
       </NextIntlClientProvider>
     )
@@ -999,8 +1026,14 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
         Object.fromEntries(folders.map((item) => [item.id, false]))
       )
     )
+    // 助手段落折叠：这里只关心它作为第四段占据一个标题行，行内容由它自己的
+    // 测试覆盖。段序把它排在最后，前面的行偏移与改动前一致。
+    localStorage.setItem(
+      "workspace:sidebar-section-collapsed",
+      JSON.stringify({ assistants: true })
+    )
 
-    // 行序与行高独立构造：3 个标题行 + 10 聊天 + 15 文件夹 + 10 最近 = 38 行；
+    // 行序与行高独立构造：4 个标题行 + 10 聊天 + 15 文件夹 + 10 最近 = 39 行；
     // 段落行按生产实测 44px（pt-[0.75rem] + 32px 条高），其余 32px。期望滚动
     // 总高直接由这个数组求和，不读取 mock 记录的行。
     const expectedKinds = [
@@ -1010,6 +1043,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
       ...Array(15).fill("folder"),
       "section",
       ...Array(10).fill("conversation"),
+      "section",
     ]
     const expectedSizes = expectedKinds.map((kind) =>
       kind === "section" ? 44 : 32
@@ -1026,7 +1060,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
           showCompleted
           showRecent
           sortMode="created"
-          sectionOrder={["chats", "folders", "recent"]}
+          sectionOrder={["chats", "folders", "recent", "assistants"]}
         />
       </NextIntlClientProvider>
     )
@@ -1049,7 +1083,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     const folderOverlay = document.querySelector(
       "[data-sticky-folder]"
     ) as HTMLElement | null
-    expect(folderOverlay?.getAttribute("data-sticky-folder")).toBe("7")
+    expect(folderOverlay?.getAttribute("data-sticky-folder")).toBe("8")
     expect(sectionOverlayOf("Chat")).toHaveStyle({
       transform: "translateY(0px)",
     })
@@ -1057,8 +1091,8 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
       transform: "translateY(32px)",
     })
     // 文件夹浮层是累计栈末项：槽位 64px（section 栈总高 = 总 inset）加上
-    // 下一个文件夹标题的推顶 round(20 - 64 - 32) = -76px，得到 -12px。
-    expect(folderOverlay).toHaveStyle({ transform: "translateY(-12px)" })
+    // 下一个文件夹标题的推顶 round(8 - 64 - 32) = -88px，得到 -24px。
+    expect(folderOverlay).toHaveStyle({ transform: "translateY(-24px)" })
 
     // 底部可见窗口独立推导：两个吸顶条各 32px 盖住顶部，其下内容从
     // scrollOffset + 64 开始；按上面的行高数组求出可见的内容行索引。
@@ -1083,14 +1117,15 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
         : row.querySelector("[data-conversation-id]")
           ? "conversation"
           : "section"
-    // 可见内容依次为：文件夹剩 7 条 → 最近标题 → 最近 10 条。
+    // 可见内容依次为：文件夹剩 6 条 → 最近标题 → 最近 10 条 → 助手标题。
     expect(visibleIndices.map((index) => kindOf(contentRows[index]))).toEqual([
-      ...Array(7).fill("folder"),
+      ...Array(6).fill("folder"),
       "section",
       ...Array(10).fill("conversation"),
+      "section",
     ])
 
-    // 可见的 7 行文件夹是完整文件夹序列的最后 7 个；可见的 10 行会话是
+    // 可见的 6 行文件夹是完整文件夹序列的最后 6 个；可见的 10 行会话是
     // conv-100..109 的最近副本（最近按时间倒序，这里只校验集合）。
     const folderIdOf = (row: Element) =>
       Number(
@@ -1105,7 +1140,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
       contentRows
         .filter((row) => row.querySelector("[data-folder-id]"))
         .map(folderIdOf)
-        .slice(-7)
+        .slice(-6)
     )
     expect(
       visibleRows
@@ -1139,7 +1174,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
           showCompleted
           showRecent
           sortMode="created"
-          sectionOrder={["chats", "folders", "recent"]}
+          sectionOrder={["chats", "folders", "recent", "assistants"]}
         />
       </NextIntlClientProvider>
     )
@@ -1243,7 +1278,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
           showCompleted
           showRecent
           sortMode="created"
-          sectionOrder={["chats", "folders", "recent"]}
+          sectionOrder={["chats", "folders", "recent", "assistants"]}
         />
       </NextIntlClientProvider>
     )
@@ -1281,7 +1316,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.scrollOffset = 0
     const { getAllByText, getByRole } = render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
     // 滚动偏移为 0：段落标题只有真实行一份，没有被浮层复制，也没有被抑制隐藏。
@@ -1304,7 +1344,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.scrollOffset = 50
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
 
@@ -1340,7 +1385,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
           showCompleted
           showRecent
           sortMode="created"
-          sectionOrder={["chats", "folders", "recent"]}
+          sectionOrder={["chats", "folders", "recent", "assistants"]}
         />
       </NextIntlClientProvider>
     )
@@ -1353,7 +1398,7 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
             showCompleted
             showRecent
             sortMode="created"
-            sectionOrder={["chats", "folders", "recent"]}
+            sectionOrder={["chats", "folders", "recent", "assistants"]}
           />
         </NextIntlClientProvider>
       )
@@ -1382,7 +1427,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.itemSizes = Array(30).fill(32)
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
     const nextSectionIndex = virtuaCtl.rowKinds.findIndex(
@@ -1417,7 +1467,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.scrollOffset = virtuaCtl.offsetFor(nextSectionIndex) + 13
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
 
@@ -1443,7 +1498,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.scrollOffset = 40
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
 
@@ -1472,7 +1532,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.itemSizes = Array(30).fill(32)
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
     const lastSectionIndex = virtuaCtl.rowKinds.reduce(
@@ -1513,7 +1578,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.itemSizes = [44, 36, 30]
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
 
@@ -1549,7 +1619,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.scrollOffset = 40
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
 
@@ -1580,7 +1655,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.itemSizes = Array(30).fill(32)
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
     const nextSectionIndex = virtuaCtl.rowKinds.findIndex(
@@ -1622,7 +1702,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.itemSizes = Array(20).fill(32)
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
     const chatIndex = virtuaCtl.rowSections.findIndex(
@@ -1654,7 +1739,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.scrollOffset = 20
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
     const collapsedFolders = Array.from(
@@ -1680,7 +1770,12 @@ describe("SidebarConversationList — sticky folder header overlay", () => {
     virtuaCtl.scrollOffset = 20
     render(
       <NextIntlClientProvider locale="en" messages={enMessages}>
-        <SidebarConversationList showCompleted showRecent sortMode="created" />
+        <SidebarConversationList
+          showCompleted
+          showRecent
+          sortMode="created"
+          sectionOrder={["folders", "chats", "recent", "assistants"]}
+        />
       </NextIntlClientProvider>
     )
     const folders = Array.from(document.querySelectorAll("button")).filter(
@@ -2513,6 +2608,69 @@ describe("SidebarConversationList — worktree grouping (Show worktrees)", () =>
       expect(marked(rootHeader())).toBe(true)
       expect(marked(containerHeader())).toBe(false)
     })
+  })
+})
+
+describe("SidebarConversationList — assistants' conversations", () => {
+  function assistantTree(showAssistant: boolean) {
+    return (
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <SidebarConversationList
+          showCompleted
+          showAssistant={showAssistant}
+          showRecent
+          sortMode="created"
+        />
+      </NextIntlClientProvider>
+    )
+  }
+
+  beforeEach(() => {
+    const folders = [folder(1, "Repo")]
+    store.activeTabId = null
+    store.tabSpec = []
+    useAppWorkspaceStore.setState({
+      folders,
+      allFolders: folders,
+      conversations: [
+        conv(11, 1),
+        conv(12, 1, { source: "personal_agent" }),
+        conv(13, 1, {
+          source: "personal_agent",
+          pinned_at: new Date(FIXED).toISOString(),
+        }),
+      ],
+    })
+  })
+
+  it("leaves them out of every section unless asked for, pinned ones too", () => {
+    render(assistantTree(false))
+    // The owner's own: under its folder and in Recent.
+    expect(screen.getAllByText("conv-11")).toHaveLength(2)
+    expect(screen.queryByText("conv-12")).toBeNull()
+    expect(screen.queryByText("conv-13")).toBeNull()
+  })
+
+  it("lists them like any other when asked for", () => {
+    render(assistantTree(true))
+    expect(screen.getAllByText("conv-12")).toHaveLength(2)
+    // Pinned: in Pinned, and only there.
+    expect(screen.getAllByText("conv-13")).toHaveLength(1)
+  })
+
+  // 本分支有意移除了空文件夹提示行（9ef0d7556），所以"算空"不再由提示文案体现；
+  // 这里钉住的是它实际给出的结果：文件夹标题仍在，会话一条都不出现。
+  it("hides a folder holding only theirs while they are hidden", () => {
+    useAppWorkspaceStore.setState({
+      conversations: [conv(12, 1, { source: "personal_agent" })],
+    })
+    render(assistantTree(false))
+    expect(document.querySelector('[data-folder-id="1"]')).not.toBeNull()
+    expect(screen.queryByText("conv-12")).toBeNull()
+    expect(document.querySelectorAll("[data-conversation-id]")).toHaveLength(0)
+    expect(
+      screen.queryByText(enMessages.Folder.sidebar.noUnfinishedConversations)
+    ).toBeNull()
   })
 })
 

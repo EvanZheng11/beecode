@@ -535,6 +535,7 @@ pub fn report(row: &Model) -> DelegationTaskReport {
         },
         child_conversation_id: None,
         agent_type: None,
+        bot: None,
         text: row.result_text.clone(),
         error_code: row.error_code.clone(),
         message,
