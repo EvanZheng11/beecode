@@ -1,16 +1,13 @@
 "use client"
 
 /**
- * Multi-agent delegation settings panel. Three top-level concerns split into
- * tabs:
+ * Multi-agent delegation settings panel:
  *
  *   * "General" — feature kill switch + chain depth limit. Persisted as
  *     `delegation.enabled` / `delegation.depth_limit` on the Rust side.
  *   * "Agent defaults" — per-agent overrides (mode + config_values) that
  *     codeg-mcp uses when spawning a subagent for a `delegate_to_agent`
  *     call. Persisted as `delegation.agent_defaults` (one JSON blob).
- *   * "Assistants" — the user's assistants. Each change is written at once,
- *     so the section's save bar does not apply to (and is hidden on) it.
  *
  * Cancellation is handled out-of-band via MCP `notifications/cancelled`
  * forwarded from the parent agent CLI; there is no broker-side timeout to
@@ -31,6 +28,7 @@ import {
   Gauge,
   HardDrive,
   Power,
+  Users,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -40,6 +38,7 @@ import {
   SettingsSaveBar,
   SettingsSection,
 } from "@/components/shared/settings-section"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -50,13 +49,13 @@ import {
   setDelegationSettings,
 } from "@/lib/api"
 import { toErrorMessage } from "@/lib/app-error"
+import { openPersonalAgentPage } from "@/lib/personal-agent-open"
 import { subscribe } from "@/lib/platform"
 import { DELEGATION_SETTINGS_CHANGED_EVENT } from "@/lib/types"
 import type { AgentDelegationDefaults, AgentType } from "@/lib/types"
-import { AssistantsPanel } from "./assistants-panel"
 import { DelegationAgentDefaultsPanel } from "./delegation-agent-defaults"
 
-type DelegationTab = "general" | "agentDefaults" | "assistants"
+type DelegationTab = "general" | "agentDefaults"
 
 function sameDefaults(
   a: Partial<Record<AgentType, AgentDelegationDefaults>>,
@@ -122,8 +121,8 @@ export function DelegationSettingsSection() {
   const remoteGenRef = useRef(0)
   /** What the backend has saved, whole — from the load, a save, or a
    * broadcast — as opposed to the form's draft. Drives the unsaved-changes
-   * dots and the assistants tab's "multi-agent is off" notice. A reply only
-   * replaces it while no broadcast has arrived since its request went out.
+   * dots on both tabs. A reply only replaces it while no broadcast has
+   * arrived since its request went out.
    * Broadcasts arrive in commit order, so once one has, the last one received
    * is the saved state, or is about to be followed by it — whereas a reply can
    * land after a newer broadcast (the load read "off", another window switched
@@ -287,10 +286,6 @@ export function DelegationSettingsSection() {
   const defaultsDirty =
     persisted !== null &&
     !sameDefaults(agentDefaults, persisted.agent_defaults ?? {})
-  const unsavedTabs = [
-    ...(generalDirty ? [t("tabGeneral")] : []),
-    ...(defaultsDirty ? [t("tabAgentDefaults")] : []),
-  ]
   const unsavedDot = (
     <span
       role="img"
@@ -320,7 +315,6 @@ export function DelegationSettingsSection() {
             {t("tabAgentDefaults")}
             {defaultsDirty ? unsavedDot : null}
           </TabsTrigger>
-          <TabsTrigger value="assistants">{t("tabAssistants")}</TabsTrigger>
         </TabsList>
 
         {/* The kill switch and the two valves it gates are one decision, so
@@ -412,6 +406,24 @@ export function DelegationSettingsSection() {
                 />
               }
             />
+            <SettingRow
+              icon={Users}
+              title={t("assistantsMoved")}
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-assistants-moved
+                  onClick={() =>
+                    void openPersonalAgentPage("assistants").catch((err) =>
+                      toast.error(toErrorMessage(err))
+                    )
+                  }
+                >
+                  {t("assistantsMovedOpen")}
+                </Button>
+              }
+            />
           </SettingCard>
         </TabsContent>
 
@@ -424,28 +436,15 @@ export function DelegationSettingsSection() {
             onShowGeneral={() => setTab("general")}
           />
         </TabsContent>
-
-        <TabsContent value="assistants" className="pt-2">
-          <AssistantsPanel
-            delegationEnabled={persisted ? persisted.enabled : null}
-            unsavedTabs={unsavedTabs}
-            onShowUnsaved={() =>
-              setTab(generalDirty ? "general" : "agentDefaults")
-            }
-            onShowGeneral={() => setTab("general")}
-          />
-        </TabsContent>
       </Tabs>
 
-      {tab !== "assistants" ? (
-        <SettingsSaveBar
-          onSave={() => void save()}
-          saving={saving}
-          disabled={loading}
-          label={t("save")}
-          savingLabel={t("saving")}
-        />
-      ) : null}
+      <SettingsSaveBar
+        onSave={() => void save()}
+        saving={saving}
+        disabled={loading}
+        label={t("save")}
+        savingLabel={t("saving")}
+      />
     </SettingsSection>
   )
 }
