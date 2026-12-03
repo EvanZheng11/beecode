@@ -92,6 +92,7 @@ import { MobileWorkspacePanes } from "@/components/layout/mobile-workspace-panes
 import { WindowControls } from "@/components/layout/window-controls"
 import { FileWorkspaceTabBar } from "@/components/files/file-workspace-tab-bar"
 import { DetachedTabsWindow } from "@/components/files/detached-tabs-window"
+import { DetachedTabCoordinator } from "@/components/files/detached-tab-coordinator"
 import { FileWorkspaceHeader } from "@/components/files/file-workspace-header"
 import { FileWorkspacePanel } from "@/components/files/file-workspace-panel"
 import { ExternalConflictDialog } from "@/components/files/external-conflict-dialog"
@@ -456,7 +457,10 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
                 {!isConvSplit && (
                   <div className="flex h-10 shrink-0 items-stretch bg-muted ws-transparent-bg">
                     <ChromeReserve width={leftCornerWidth} />
-                    <div className="flex min-w-0 flex-1 items-stretch">
+                    <div
+                      data-detached-fallback-strip=""
+                      className="flex min-w-0 flex-1 items-stretch"
+                    >
                       {showConvStrip ? (
                         // The unsplit strip IS the column's top-right strip,
                         // so it carries the maximize/restore button.
@@ -1527,6 +1531,7 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                 {!detached && <ConversationTagsManagerHost />}
                 <ConversationRuntimeProvider>
                   <WorkspaceProvider>
+                    <DetachedTabCoordinator />
                     {detached && (
                       <>
                         <BrowserEventsBridge />

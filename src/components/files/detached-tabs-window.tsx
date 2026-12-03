@@ -71,6 +71,7 @@ export function DetachedTabsWindow() {
         {isDesktop() && isMac && <div className="w-20 shrink-0" />}
         <div
           data-tauri-drag-region
+          data-detached-fallback-strip=""
           className="flex min-w-0 flex-1 items-stretch"
         >
           <FileWorkspaceTabBar standalone />

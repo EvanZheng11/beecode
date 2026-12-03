@@ -6,6 +6,7 @@ import type { ReactNode } from "react"
 import enMessages from "@/i18n/messages/en.json"
 import type { FileWorkspaceTab } from "@/contexts/workspace-context"
 import type { DetectedService } from "@/lib/browser/types"
+import { DETACHED_TAB_DRAG_END_EVENT } from "@/lib/detached-tab-gesture"
 
 const mocks = vi.hoisted(() => ({
   openBrowserTab: vi.fn(() => "browser:new"),
@@ -169,6 +170,43 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.openFileDialog.mockResolvedValue(null)
   mocks.browserListServices.mockResolvedValue([])
+})
+
+describe("FileWorkspaceTabBar — 跨窗口拖拽", () => {
+  it("文件和浏览器页签结束拖拽时通知协调器", () => {
+    const received: string[] = []
+    const listen = (event: Event) => {
+      received.push((event as CustomEvent<string>).detail)
+    }
+    window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, listen)
+    mocks.fileTabs = [fileTab("/repo/a.ts"), browserTab("https://example.com")]
+    const { container } = renderStrip()
+    const items = container.querySelectorAll("[data-file-tab-id]")
+    fireEvent.dragEnd(items[0])
+    fireEvent.dragEnd(items[1])
+    expect(received).toEqual(["file:/repo/a.ts", "browser:abc"])
+    window.removeEventListener(DETACHED_TAB_DRAG_END_EVENT, listen)
+  })
+
+  it("差异页签和 Web 模式不会触发窗口交接", () => {
+    const received = vi.fn()
+    window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, received)
+    mocks.fileTabs = [
+      { ...fileTab("/repo/a.ts"), kind: "diff" } as FileWorkspaceTab,
+    ]
+    const { container, rerender } = renderStrip()
+    fireEvent.dragEnd(container.querySelector("[data-file-tab-id]")!)
+    desktop = false
+    mocks.fileTabs = [fileTab("/repo/a.ts")]
+    rerender(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <FileWorkspaceTabBar />
+      </NextIntlClientProvider>
+    )
+    fireEvent.dragEnd(container.querySelector("[data-file-tab-id]")!)
+    expect(received).not.toHaveBeenCalled()
+    window.removeEventListener(DETACHED_TAB_DRAG_END_EVENT, received)
+  })
 })
 
 function detectedService(

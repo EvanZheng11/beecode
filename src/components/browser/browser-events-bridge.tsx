@@ -71,6 +71,7 @@ import {
 import { getShellTransport, isDesktop } from "@/lib/transport"
 import { bridgeStatus } from "@/lib/browser/browser-bridge"
 import { getCurrentWindowLabel } from "@/lib/browser/window-label"
+import { setDetachedBrowserBridgeReady } from "@/components/files/detached-tab-coordinator"
 import { browserTabBackendId } from "@/lib/file-tab-id"
 
 /**
@@ -173,7 +174,11 @@ export function BrowserEventsBridge() {
       // once now so a click on `localhost:3000` can be routed synchronously.
       if (!isDesktop()) void bridgeStatus()
       const capabilities = await browserCapabilities()
-      if (cancelled || !capabilities.available) return
+      if (cancelled) return
+      if (!capabilities.available) {
+        setDetachedBrowserBridgeReady(true)
+        return
+      }
       // Tab records are session-only, so any surface the backend still holds
       // for this window when the bridge first mounts is an orphan of a
       // previous document (a dev reload, a crashed frontend). Close them,
@@ -399,6 +404,7 @@ export function BrowserEventsBridge() {
       }
       unsubscribers.push(...subs)
       ready = true
+      setDetachedBrowserBridgeReady(true)
       // The first push, whether or not a change arrived meanwhile: the
       // backend starts with an empty table.
       push(true)
@@ -406,6 +412,7 @@ export function BrowserEventsBridge() {
 
     return () => {
       cancelled = true
+      setDetachedBrowserBridgeReady(false)
       for (const unsubscribe of unsubscribers) unsubscribe()
     }
   }, [adoptBrowserTab, closeFileTab, openBrowserTab])

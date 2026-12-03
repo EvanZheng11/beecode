@@ -33,6 +33,7 @@ import type { FileWorkspaceTab } from "@/contexts/workspace-context"
 import { useIsCoarsePointer } from "@/hooks/use-is-coarse-pointer"
 import { useLongPressDrag } from "@/hooks/use-long-press-drag"
 import { normalizeAbsPath } from "@/lib/file-open-target"
+import { notifyDetachedTabDragEnd } from "@/lib/detached-tab-gesture"
 import { extractHtmlTitle } from "@/lib/html-preview-inline"
 import { isHtmlPreviewable } from "@/lib/language-detect"
 import { openFileDialog } from "@/lib/platform"
@@ -115,6 +116,7 @@ export function FileWorkspaceTabBar({
       as="div"
       ref={scrollRef}
       role="tablist"
+      data-detached-tab-strip=""
       axis="x"
       values={fileTabs}
       onReorder={handleReorder}
@@ -469,6 +471,23 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
     onStart: handleLongPressStart,
     onEnd: onTouchSortingEnd,
   })
+  const { onDragEnd: finishLongPressDrag, ...otherGestureHandlers } =
+    gestureHandlers
+
+  const handleDragEnd = useCallback(
+    (event: MouseEvent | TouchEvent | PointerEvent) => {
+      finishLongPressDrag()
+      if (
+        !isDesktop() ||
+        event.type.endsWith("cancel") ||
+        (tab.kind !== "file" && tab.kind !== "browser")
+      ) {
+        return
+      }
+      notifyDetachedTabDragEnd(tab.id)
+    },
+    [finishLongPressDrag, tab.id, tab.kind]
+  )
 
   const handleSwitch = useCallback(() => {
     onSwitch(tab.id)
@@ -485,7 +504,8 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       dragControls={dragControls}
       dragListener={!isCoarsePointer}
       whileDrag={whileDrag}
-      {...gestureHandlers}
+      {...otherGestureHandlers}
+      onDragEnd={handleDragEnd}
       data-tab-item
       data-active={embedded && active ? "true" : undefined}
       data-adjacent-active={embedded ? adjacentActive : undefined}

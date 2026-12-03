@@ -327,6 +327,7 @@ export function TabBar({ groupId, maximizeControl = false }: TabBarProps) {
       as="div"
       ref={scrollRef}
       role="tablist"
+      data-detached-fallback-strip={groupId != null ? "" : undefined}
       axis="x"
       values={groupTabs}
       onReorder={handleReorder}
