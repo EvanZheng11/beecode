@@ -40,6 +40,8 @@ pub mod custom_agents;
 pub mod custom_skills;
 pub mod deepseek_settings;
 pub mod delegation;
+#[cfg(feature = "tauri-runtime")]
+pub mod detached_tab_handoff;
 pub mod experts;
 pub mod feedback;
 #[cfg(feature = "tauri-runtime")]
