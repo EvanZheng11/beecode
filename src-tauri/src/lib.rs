@@ -752,6 +752,7 @@ mod tauri_app {
             ))
             .manage(ConnectionManager::new())
             .manage(crate::browser::BrowserRegistry::default())
+            .manage(crate::commands::detached_tab_handoff::DetachedTabHandoff::default())
             .manage(crate::browser::egress::EgressRegistry::default())
             .manage(crate::browser::BrowserDownloads::default())
             .manage(crate::browser::DocGuests::default())
@@ -1769,6 +1770,12 @@ mod tauri_app {
                 // destroyed by the platform, owned windows are closed here.
                 if matches!(event, tauri::WindowEvent::Destroyed) {
                     browser_commands::close_all_for_owner(window.app_handle(), &label);
+                    if let Some(handoff) = window
+                        .app_handle()
+                        .try_state::<crate::commands::detached_tab_handoff::DetachedTabHandoff>()
+                    {
+                        handoff.window_destroyed(window);
+                    }
                 }
 
                 if (label == "settings" || label.starts_with("remote-settings-"))
@@ -1906,6 +1913,12 @@ mod tauri_app {
                 browser_commands::browser_capabilities,
                 browser_commands::browser_open_tab,
                 browser_commands::browser_close,
+                crate::commands::detached_tab_handoff::begin_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::claim_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::ack_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::status_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::finish_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::cancel_detached_tab_handoff,
                 browser_commands::browser_set_bounds,
                 browser_commands::browser_set_window_viewport,
                 browser_commands::browser_set_visible,
