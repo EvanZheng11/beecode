@@ -72,6 +72,9 @@ const mocks = vi.hoisted(() => {
         },
       ])
     ),
+    browserBeginTransferStartup: vi.fn(() => Promise.resolve("startup-1")),
+    browserMarkTransferReady: vi.fn(() => Promise.resolve()),
+    setBridgeReady: vi.fn(),
   }
 })
 
@@ -84,6 +87,11 @@ vi.mock("@/lib/browser/browser-api", () => ({
   browserSetSignInUserAgent: mocks.browserSetSignInUserAgent,
   browserAgentGrant: mocks.browserAgentGrant,
   browserAnswerOpenRequest: mocks.browserAnswerOpenRequest,
+  browserBeginTransferStartup: mocks.browserBeginTransferStartup,
+  browserMarkTransferReady: mocks.browserMarkTransferReady,
+}))
+vi.mock("@/components/files/detached-tab-coordinator", () => ({
+  setDetachedBrowserBridgeReady: mocks.setBridgeReady,
 }))
 vi.mock("@/lib/transport", () => ({
   getShellTransport: () => ({ subscribe: mocks.subscribe }),
@@ -123,7 +131,10 @@ import {
   resetBrowserEgressStoreForTests,
   useBrowserEgressStatus,
 } from "@/lib/browser/browser-egress-store"
-import { BrowserEventsBridge } from "./browser-events-bridge"
+import {
+  BrowserEventsBridge,
+  resetBrowserEventsBridgeForTests,
+} from "./browser-events-bridge"
 
 /** The store's bounds-resync counter for a tab, read as a component would. */
 function boundsResyncOf(workspaceTabId: string): number {
@@ -160,6 +171,10 @@ describe("BrowserEventsBridge", () => {
     mocks.openBrowserTab.mockClear()
     mocks.browserClose.mockClear()
     mocks.browserListDownloads.mockClear()
+    mocks.browserBeginTransferStartup.mockClear()
+    mocks.browserMarkTransferReady.mockClear()
+    mocks.setBridgeReady.mockClear()
+    resetBrowserEventsBridgeForTests()
     mocks.browserSetHostRules.mockClear()
     mocks.browserSetSignInUserAgent.mockClear()
     mocks.browserAgentGrant.mockClear()
@@ -178,6 +193,10 @@ describe("BrowserEventsBridge", () => {
   it("subscribes to the streams once the capabilities say a browser exists, after sweeping orphans", async () => {
     const { unmount } = render(<BrowserEventsBridge />)
     await flush()
+    // 先拿到启动令牌，才清扫旧文档残留的原生表面。
+    expect(mocks.browserBeginTransferStartup).toHaveBeenCalledTimes(1)
+    expect(mocks.browserMarkTransferReady).toHaveBeenCalledWith("startup-1")
+    expect(mocks.setBridgeReady).toHaveBeenLastCalledWith(true)
     // Surfaces left over from a previous document are closed first.
     expect(mocks.browserClose).toHaveBeenCalledWith("stale-1")
     expect(mocks.browserClose).toHaveBeenCalledWith("stale-2")
@@ -852,5 +871,110 @@ describe("BrowserEventsBridge", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  // 同一文档的两次 effect 不能各自拿令牌清扫：StrictMode 的重挂载会共享
+  // 一次令牌，第二次只能等待第一次的结果，否则活页签会被当作孤儿关掉。
+  it("StrictMode 重挂载只取一个令牌、只清扫一次", async () => {
+    const { StrictMode } = await import("react")
+    render(
+      <StrictMode>
+        <BrowserEventsBridge />
+      </StrictMode>
+    )
+    await flush()
+    expect(mocks.browserBeginTransferStartup).toHaveBeenCalledTimes(1)
+    expect(mocks.browserClose).toHaveBeenCalledTimes(2)
+    expect(mocks.browserMarkTransferReady).toHaveBeenCalledTimes(1)
+    expect(mocks.setBridgeReady).toHaveBeenLastCalledWith(true)
+  })
+
+  it("拿不到令牌时既不清扫也不声明就绪，下一次挂载会重新申请", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    mocks.browserBeginTransferStartup.mockRejectedValueOnce(
+      new Error("页面尚未加载完成")
+    )
+    const first = render(<BrowserEventsBridge />)
+    await flush()
+    expect(mocks.browserClose).not.toHaveBeenCalled()
+    expect(mocks.browserMarkTransferReady).not.toHaveBeenCalled()
+    expect(mocks.setBridgeReady).not.toHaveBeenCalledWith(true)
+    first.unmount()
+
+    const second = render(<BrowserEventsBridge />)
+    await flush()
+    expect(mocks.browserBeginTransferStartup).toHaveBeenCalledTimes(2)
+    expect(mocks.browserMarkTransferReady).toHaveBeenCalledWith("startup-1")
+    expect(mocks.setBridgeReady).toHaveBeenLastCalledWith(true)
+    second.unmount()
+    warn.mockRestore()
+  })
+
+  it("清扫失败时保持未就绪，且不会吞掉正在迁入的页签", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    mocks.browserClose.mockRejectedValueOnce(new Error("渲染进程退出"))
+    const view = render(<BrowserEventsBridge />)
+    await flush()
+    expect(mocks.browserMarkTransferReady).not.toHaveBeenCalled()
+    expect(mocks.setBridgeReady).not.toHaveBeenCalledWith(true)
+    // 迟到的清扫回调不得在卸载后改动就绪状态。
+    view.unmount()
+    await flush()
+    expect(mocks.browserMarkTransferReady).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it("等待清扫期间的挂卸不会在迟到回调里标记就绪", async () => {
+    mocks.browserListTabs.mockReset()
+    mocks.browserClose.mockReset()
+    let finishSweep: (() => void) | null = null
+    mocks.browserListTabs.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSweep = () => resolve([{ tabId: "stale-3" }])
+        })
+    )
+    const first = render(<BrowserEventsBridge />)
+    await flush()
+    expect(finishSweep).not.toBeNull()
+    first.unmount()
+    mocks.browserClose.mockClear()
+    mocks.browserBeginTransferStartup.mockClear()
+    const second = render(<BrowserEventsBridge />)
+    await flush()
+    // 第二个挂载沿用在途清扫，不会再次调用 browserListTabs/browserClose。
+    const closesBeforeFinish = mocks.browserClose.mock.calls.length
+    await act(async () => {
+      finishSweep!()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await flush()
+    expect(mocks.browserClose).toHaveBeenCalledTimes(closesBeforeFinish + 1)
+    expect(mocks.browserClose).toHaveBeenLastCalledWith("stale-3")
+    expect(mocks.browserBeginTransferStartup).toHaveBeenCalledTimes(1)
+    expect(mocks.browserMarkTransferReady).toHaveBeenCalledTimes(1)
+    expect(mocks.setBridgeReady).toHaveBeenLastCalledWith(true)
+    second.unmount()
+  })
+
+  it("就绪提交失败时撤销本令牌，不留半成品接收资格", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    mocks.browserMarkTransferReady.mockRejectedValueOnce(
+      new Error("窗口已销毁")
+    )
+    const view = render(<BrowserEventsBridge />)
+    await flush()
+    expect(mocks.setBridgeReady).toHaveBeenLastCalledWith(false)
+    expect(mocks.setBridgeReady).not.toHaveBeenCalledWith(true)
+    expect(mocks.unsubscribed.length).toBeGreaterThan(0)
+    view.unmount()
+    // 下一次挂载拿新令牌，旧令牌不会再被提交。
+    const retry = render(<BrowserEventsBridge />)
+    await flush()
+    expect(mocks.browserBeginTransferStartup).toHaveBeenCalledTimes(2)
+    expect(mocks.browserMarkTransferReady).toHaveBeenLastCalledWith("startup-1")
+    retry.unmount()
+    warn.mockRestore()
   })
 })

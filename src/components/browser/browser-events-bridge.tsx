@@ -1,14 +1,16 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 
 import { useWorkspaceActions } from "@/contexts/workspace-context"
 import {
   browserAnswerOpenRequest,
+  browserBeginTransferStartup,
   browserCapabilities,
   browserClose,
   browserListDownloads,
   browserListTabs,
+  browserMarkTransferReady,
   browserSetHostRules,
   browserSetSignInUserAgent,
 } from "@/lib/browser/browser-api"
@@ -114,9 +116,70 @@ import { browserTabBackendId } from "@/lib/file-tab-id"
 /** Delay before the one retry of a failed site-rule push. */
 const HOST_RULES_RETRY_MS = 1000
 
+// 启动令牌属于窗口文档，不属于某一次 effect：StrictMode 会装两次，卸载后的
+// 迟到回调也不能再标记就绪。令牌只在整份文档里取一次，卸载后由下一次挂载接手。
+interface TransferStartupLease {
+  token: string
+  owner: symbol | null
+  sweep: Promise<boolean> | null
+  ready: Promise<void> | null
+  marked: boolean
+}
+
+let transferStartup: TransferStartupLease | null = null
+let startupInFlight: Promise<void> | null = null
+let readyBridges = 0
+const activeBridges = new Set<symbol>()
+
+/** 仅测试用：模块级启动状态不能跨用例残留。 */
+export function resetBrowserEventsBridgeForTests(): void {
+  transferStartup = null
+  startupInFlight = null
+  readyBridges = 0
+  activeBridges.clear()
+}
+
+async function obtainTransferStartup(
+  id: symbol
+): Promise<TransferStartupLease | null> {
+  // 导航/卸载让旧文档失效后，下一次挂载必须另取令牌，不继承旧文档的清扫；
+  // 同时发往当前窗口，避免改动其他窗口已有的就绪状态。
+  if (startupInFlight) await startupInFlight
+  if (!transferStartup || transferStartup.owner === null) {
+    const pending = browserBeginTransferStartup()
+      .then((token) => {
+        transferStartup = {
+          token,
+          owner: id,
+          sweep: null,
+          ready: null,
+          marked: false,
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn("[browser] 迁移启动令牌获取失败:", error)
+        transferStartup = null
+      })
+    startupInFlight = pending
+  }
+  await startupInFlight
+  return transferStartup
+}
+
+async function sweepOrphanTabs(): Promise<boolean> {
+  try {
+    const orphans = await browserListTabs()
+    await Promise.all(orphans.map((tab) => browserClose(tab.tabId)))
+    return true
+  } catch (error: unknown) {
+    console.warn("[browser] 启动清扫失败，目标保持未就绪:", error)
+    return false
+  }
+}
+
 export function BrowserEventsBridge() {
-  const { adoptBrowserTab, closeFileTab, openBrowserTab } =
-    useWorkspaceActions()
+  const actions = useWorkspaceActions()
+  const actionsRef = useRef(actions)
 
   // The empty tab's page is a document the BACKEND paints (the engine's own
   // is white in every theme — `browser::blank_page`), in colours only this
@@ -131,7 +194,15 @@ export function BrowserEventsBridge() {
   }, [])
 
   useEffect(() => {
+    actionsRef.current = actions
+  }, [actions])
+
+  useEffect(() => {
+    const { adoptBrowserTab, closeFileTab, openBrowserTab } = actionsRef.current
     let cancelled = false
+    const id = Symbol("browser bridge")
+    activeBridges.add(id)
+    let markedReady = false
     const unsubscribers: Array<() => void> = []
 
     // The user's site rules and the sign-in user-agent switch go to the
@@ -176,19 +247,17 @@ export function BrowserEventsBridge() {
       const capabilities = await browserCapabilities()
       if (cancelled) return
       if (!capabilities.available) {
-        setDetachedBrowserBridgeReady(true)
+        if (activeBridges.has(id)) setDetachedBrowserBridgeReady(true)
         return
       }
-      // Tab records are session-only, so any surface the backend still holds
-      // for this window when the bridge first mounts is an orphan of a
-      // previous document (a dev reload, a crashed frontend). Close them,
-      // or they would stay painted over the new UI with nothing to hide them.
-      try {
-        const orphans = await browserListTabs()
-        await Promise.all(orphans.map((tab) => browserClose(tab.tabId)))
-      } catch {
-        /* nothing to sweep */
-      }
+      // 原生层只在宿主完成加载后允许启动；拿不到本窗口的令牌就没有清扫资格，
+      // 目标保持未就绪，也不会关闭任何可能是活页签的表面。
+      const lease = await obtainTransferStartup(id)
+      if (!lease || !activeBridges.has(id)) return
+      // 同一窗口的 StrictMode 重挂载共用一次清扫：第二个 effect 等第一次
+      // 的结果，绝不关闭刚由第一次打开的表面。
+      if (!lease.sweep) lease.sweep = sweepOrphanTabs()
+      if (!(await lease.sweep)) return
       // Downloads outlive the tabs that started them (and this document): a
       // reload must not lose the record of a file that is still arriving.
       try {
@@ -398,13 +467,36 @@ export function BrowserEventsBridge() {
           }
         ),
       ])
-      if (cancelled) {
+      if (!activeBridges.has(id)) {
         for (const unsubscribe of subs) unsubscribe()
         return
       }
       unsubscribers.push(...subs)
       ready = true
-      setDetachedBrowserBridgeReady(true)
+      // 订阅齐了才提交同一个令牌；重复挂载共用一次提交，提交失败时不声明
+      // 本窗口就绪。
+      try {
+        if (!lease.marked) {
+          lease.ready ??= browserMarkTransferReady(lease.token)
+          await lease.ready
+          lease.marked = true
+          lease.owner = null
+          transferStartup = lease
+        }
+      } catch (error: unknown) {
+        console.warn("[browser] 迁移就绪提交失败:", error)
+        for (const unsubscribe of subs) unsubscribe()
+        unsubscribers.length = 0
+        ready = false
+        if (transferStartup?.token === lease.token) transferStartup = null
+        setDetachedBrowserBridgeReady(readyBridges > 0)
+        return
+      }
+      if (activeBridges.has(id)) {
+        markedReady = true
+        readyBridges++
+        setDetachedBrowserBridgeReady(true)
+      }
       // The first push, whether or not a change arrived meanwhile: the
       // backend starts with an empty table.
       push(true)
@@ -412,10 +504,14 @@ export function BrowserEventsBridge() {
 
     return () => {
       cancelled = true
-      setDetachedBrowserBridgeReady(false)
+      activeBridges.delete(id)
+      if (markedReady) readyBridges--
+      // 本窗口文档结束时让原生令牌失效，下一次挂载必须重新申请。
+      if (!activeBridges.size) transferStartup = null
+      setDetachedBrowserBridgeReady(readyBridges > 0)
       for (const unsubscribe of unsubscribers) unsubscribe()
     }
-  }, [adoptBrowserTab, closeFileTab, openBrowserTab])
+  }, [])
 
   return null
 }
