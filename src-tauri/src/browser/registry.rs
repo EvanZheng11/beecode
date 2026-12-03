@@ -183,7 +183,7 @@ impl Drop for OpenReservation<'_> {
 pub struct BrowserRegistry {
     tabs: Mutex<HashMap<String, BrowserTab>>,
     /// 串行化原生迁移与移除。迁移期间不持有 tabs 锁，引擎回调仍可读写页签状态。
-    owner_changes: Mutex<HashMap<String, WorkspaceWindow>>,
+    owner_changes: Mutex<Owners>,
     /// Ids whose open is under way (reserved, not yet inserted).
     opening: Mutex<HashSet<String>>,
     /// One async lock per tab for `set_visible`: a hide that first captures
@@ -195,6 +195,18 @@ pub struct BrowserRegistry {
     /// Source of the token that names one element pick, never reused within a
     /// process (see `arm_pick`).
     picks: AtomicU64,
+}
+
+#[derive(Default)]
+struct Owners {
+    detached: HashMap<String, WorkspaceWindow>,
+    transfer: HashMap<String, TransferStartup>,
+}
+
+enum TransferStartup {
+    AwaitingBridge,
+    Sweeping(String),
+    Ready,
 }
 
 fn owner_scope(
@@ -209,7 +221,7 @@ impl BrowserRegistry {
         self.tabs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn lock_owner_changes(&self) -> MutexGuard<'_, HashMap<String, WorkspaceWindow>> {
+    fn lock_owner_changes(&self) -> MutexGuard<'_, Owners> {
         self.owner_changes.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -220,12 +232,12 @@ impl BrowserRegistry {
         detached_window: &str,
     ) -> Result<(), AppCommandError> {
         let mut owners = self.lock_owner_changes();
-        let scope = owner_scope(&owners, source_window)
+        let scope = owner_scope(&owners.detached, source_window)
             .ok_or_else(|| AppCommandError::invalid_input("Unknown source workspace window"))?;
         if !detached_window.strip_prefix("detached-tabs-").is_some_and(|id| !id.is_empty()) {
             return Err(AppCommandError::invalid_input("Invalid detached window label"));
         }
-        match owners.entry(detached_window.to_string()) {
+        match owners.detached.entry(detached_window.to_string()) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(scope);
                 Ok(())
@@ -234,6 +246,61 @@ impl BrowserRegistry {
                 Err(AppCommandError::already_exists("Detached window is already registered"))
             }
         }
+    }
+
+    /// 仅由宿主 UI WebView 的原生页面加载完成回调调用。
+    pub fn allow_transfer_startup(&self, owner_window: &str) {
+        let mut owners = self.lock_owner_changes();
+        if WorkspaceWindow::from_label(owner_window).is_some()
+            || owner_window.starts_with("detached-tabs-")
+        {
+            owners
+                .transfer
+                .entry(owner_window.to_string())
+                .or_insert(TransferStartup::AwaitingBridge);
+        }
+    }
+
+    /// 在宿主 UI 开始导航或渲染进程退出时，撤销本次启动令牌和接收资格。
+    pub fn reset_transfer_ready(&self, owner_window: &str) {
+        self.lock_owner_changes().transfer.remove(owner_window);
+    }
+
+    pub(crate) fn begin_transfer_startup(
+        &self,
+        owner_window: &str,
+    ) -> Result<String, AppCommandError> {
+        let mut owners = self.lock_owner_changes();
+        if owner_scope(&owners.detached, owner_window).is_none() {
+            return Err(AppCommandError::invalid_input("Unknown browser workspace window"));
+        }
+        let Some(startup @ TransferStartup::AwaitingBridge) = owners.transfer.get_mut(owner_window)
+        else {
+            return Err(AppCommandError::invalid_input(
+                "Browser window cannot start its transfer sweep",
+            ));
+        };
+        let token = uuid::Uuid::new_v4().to_string();
+        *startup = TransferStartup::Sweeping(token.clone());
+        Ok(token)
+    }
+
+    pub(crate) fn mark_transfer_ready(
+        &self,
+        owner_window: &str,
+        token: &str,
+    ) -> Result<(), AppCommandError> {
+        let mut owners = self.lock_owner_changes();
+        let Some(startup) = owners.transfer.get_mut(owner_window) else {
+            return Err(AppCommandError::invalid_input(
+                "Browser window startup is no longer current",
+            ));
+        };
+        if !matches!(startup, TransferStartup::Sweeping(expected) if expected == token) {
+            return Err(AppCommandError::invalid_input("Browser window startup token is stale"));
+        }
+        *startup = TransferStartup::Ready;
+        Ok(())
     }
 
     /// 调用者在 UI 线程确认两个窗口仍然存在。原生操作必须在同一轮完成，
@@ -250,9 +317,17 @@ impl BrowserRegistry {
         if source_window == target_window {
             return Err(AppCommandError::invalid_input("Browser tab is already in the target window"));
         }
-        let source_scope = owner_scope(&owners, source_window);
-        if source_scope.is_none() || source_scope != owner_scope(&owners, target_window) {
+        let source_scope = owner_scope(&owners.detached, source_window);
+        if source_scope.is_none() || source_scope != owner_scope(&owners.detached, target_window) {
             return Err(AppCommandError::invalid_input("Browser windows do not share a workspace scope"));
+        }
+        if !matches!(
+            owners.transfer.get(target_window),
+            Some(TransferStartup::Ready)
+        ) {
+            return Err(AppCommandError::invalid_input(
+                "Browser target window is not ready to receive tabs",
+            ));
         }
         let (surface, visible) = self
             .read(tab_id, |tab| {
@@ -456,7 +531,8 @@ impl BrowserRegistry {
     /// destroyed); the caller closes the returned surfaces.
     pub fn remove_by_owner(&self, owner_window: &str) -> Vec<BrowserTab> {
         let mut owners = self.lock_owner_changes();
-        owners.remove(owner_window);
+        owners.transfer.remove(owner_window);
+        owners.detached.remove(owner_window);
         let mut tabs = self.lock();
         let ids: Vec<String> = tabs
             .values()
@@ -672,6 +748,34 @@ fn gesture_is_modifier_click(payload: &Value, wanted: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn transfer_startup_tokens_are_window_and_document_bound() {
+        let registry = BrowserRegistry::default();
+        let target = "detached-tabs-1";
+        registry.register_detached_owner("main", target).unwrap();
+        assert!(registry.begin_transfer_startup(target).is_err());
+        registry.allow_transfer_startup(target);
+        registry.allow_transfer_startup("main");
+        let previous = registry.begin_transfer_startup(target).unwrap();
+        let main = registry.begin_transfer_startup("main").unwrap();
+        assert!(registry.mark_transfer_ready("main", &previous).is_err());
+        registry.mark_transfer_ready("main", &main).unwrap();
+
+        registry.reset_transfer_ready(target);
+        assert!(registry.mark_transfer_ready(target, &previous).is_err());
+        registry.allow_transfer_startup(target);
+        let current = registry.begin_transfer_startup(target).unwrap();
+        assert!(registry.mark_transfer_ready(target, &previous).is_err());
+        registry.mark_transfer_ready(target, &current).unwrap();
+        registry.allow_transfer_startup(target);
+        assert!(registry.begin_transfer_startup(target).is_err());
+
+        registry.remove_by_owner(target);
+        registry.register_detached_owner("main", target).unwrap();
+        assert!(registry.begin_transfer_startup(target).is_err());
+        assert!(registry.mark_transfer_ready(target, &current).is_err());
+    }
 
     fn click(href: &str, meta: bool, ctrl: bool, extra: Value) -> Value {
         let mut v = json!({

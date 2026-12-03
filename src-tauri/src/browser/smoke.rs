@@ -335,7 +335,7 @@ async fn execute(app: &AppHandle, cmd: &Value) -> Result<Value, String> {
         }
         "browser_set_bounds" => {
             browser_commands::set_bounds_core(
-                &registry,
+                &owner()?,
                 &str_arg(cmd, "tab_id")?,
                 bounds_arg(cmd)?,
                 cmd.get("zoom").and_then(Value::as_f64),

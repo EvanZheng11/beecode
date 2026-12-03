@@ -88,7 +88,7 @@ fn linux_browser_regressions() {
 }
 
 fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri::WebviewWindow) {
-    use crate::commands::browser::{close_all_for_owner, transfer_tab_core};
+    use crate::commands::browser::{close_all_for_owner, set_bounds_core, transfer_tab_core};
 
     let new_window = |label| {
         tauri::WebviewWindowBuilder::new(
@@ -111,7 +111,8 @@ fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri:
         "document.body.innerHTML = '<input>'; document.querySelector('input').value = 'live'; \
          history.pushState({}, '', '/next'); window.transferMarker = 42;",
     );
-    let registry = app.state::<BrowserRegistry>();
+    let handle = app.handle().clone();
+    let registry = handle.state::<BrowserRegistry>();
     use crate::browser::agent::{AgentGrant, GrantLevel};
     registry.update_state(id, |state| {
         state.agent_grant = Some(AgentGrant {
@@ -132,6 +133,14 @@ fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri:
         assert!(page.is_visible());
     }
     registry.register_detached_owner(owner.label(), target_label).unwrap();
+    registry.allow_transfer_startup(target_label);
+    let token = registry.begin_transfer_startup(target_label).unwrap();
+    let err = transfer(owner.label(), target_label).unwrap_err();
+    assert_eq!(err.message, "Browser target window is not ready to receive tabs");
+    assert_eq!(registry.state(id).unwrap().owner_window, owner.label());
+    assert_eq!(page.parent(), Some(container(owner).unwrap().upcast()));
+    assert!(page.is_visible());
+    registry.mark_transfer_ready(target_label, &token).unwrap();
     let err = registry.transfer_owner(id, generation, owner.label(), target_label, |_, _| {
         Err(crate::app_error::AppCommandError::invalid_input("fixture failure"))
     });
@@ -139,6 +148,14 @@ fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri:
     assert_eq!(registry.state(id).unwrap().owner_window, owner.label());
     assert!(page.is_visible());
 
+    let source_bounds = Bounds {
+        x: 8.0,
+        y: 16.0,
+        width: 220.0,
+        height: 120.0,
+    };
+    set_bounds_core(owner, id, source_bounds, Some(0.9)).unwrap();
+    assert!(set_bounds_core(&target, id, Bounds::default(), Some(0.6)).is_err());
     let state = std::thread::scope(|scope| {
         let (entered, run_cleanup) = std::sync::mpsc::channel();
         let (attempted, continue_move) = std::sync::mpsc::channel();
@@ -167,6 +184,18 @@ fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri:
     assert_eq!(page.parent(), Some(container(&target).unwrap().upcast()));
     assert!(!page.is_visible());
     assert!(transfer(owner.label(), target_label).is_err());
+    let target_bounds = Bounds {
+        x: 16.0,
+        y: 8.0,
+        width: 280.0,
+        height: 160.0,
+    };
+    set_bounds_core(&target, id, target_bounds, Some(0.8)).unwrap();
+    assert!(set_bounds_core(owner, id, source_bounds, Some(0.9)).is_err());
+    assert_eq!(
+        registry.read(id, |tab| (tab.last_bounds, tab.zoom_wanted, tab.zoom_applied)),
+        Some((target_bounds, Some(0.8), Some(0.8)))
+    );
     close_all_for_owner(app.handle(), owner.label());
     assert!(registry.list_for_owner(owner.label()).is_empty());
     assert_eq!(registry.list_for_owner(target_label).len(), 1);
@@ -174,6 +203,9 @@ fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri:
         &target, &registry, id, true, false, false,
     ))
     .unwrap();
+    assert!(set_bounds_core(owner, id, source_bounds, Some(0.9)).is_err());
+    pump_until(app, "target geometry", || page.allocation().width() == target_bounds.width as i32);
+    assert!((page.zoom_level() - 0.8).abs() < 1e-6);
     assert_eq!(
         eval(
             app,
@@ -183,7 +215,9 @@ fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri:
         "live:42:/next"
     );
     // 反向迁移后真正销毁原生源窗口，验证 Destroyed 回调只清理当前所有者。
-    let handle = app.handle().clone();
+    registry.allow_transfer_startup(owner.label());
+    let token = registry.begin_transfer_startup(owner.label()).unwrap();
+    registry.mark_transfer_ready(owner.label(), &token).unwrap();
     assert_eq!(
         tauri::async_runtime::block_on(transfer_tab_core(&handle, target_label, id, owner.label()))
             .unwrap()

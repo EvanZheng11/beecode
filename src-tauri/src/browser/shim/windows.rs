@@ -1800,6 +1800,16 @@ pub fn hold_resize_hook(window: &WebviewWindow) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+pub(crate) fn reparent(webview: &wry::WebView, parent: isize) -> wry::Result<()> {
+    WebViewExtWindows::reparent(webview, parent)?;
+    // 重挂载已完成，通知失败不能再当作迁移失败，否则原生父窗口与登记所有者会不一致。
+    let result = unsafe { WebViewExtWindows::controller(webview).NotifyParentWindowPositionChanged() };
+    if let Err(err) = result {
+        tracing::warn!("[browser] failed to notify WebView2 after reparenting: {err}");
+    }
+    Ok(())
+}
+
 /// What wry's own parent subclass does, for a window that may lose it. The
 /// reference data is the window's `ICoreWebView2Controller`; see
 /// [`hold_resize_hook`].

@@ -948,34 +948,65 @@ pub fn close_all_for_owner(app: &AppHandle, owner_window: &str) {
 /// lays out at the device's width — its media queries see a phone, not a
 /// postage stamp.
 ///
-/// Both are recorded here and applied by a main-thread pass that reads them
-/// back (`ChildHandle::sync_geometry`), so of two requests in flight the newer
-/// always wins whichever pass runs last. A hidden surface picks its bounds up
-/// when it is shown; moving it while hidden is wasted main-thread work on every
-/// split-pane drag — but a zoom that still has to change gets its pass even
-/// then, since the page keeps it either way.
+/// A hidden surface picks its bounds up when it is shown, but still receives
+/// zoom changes since the page keeps its zoom either way.
 pub fn set_bounds_core(
-    registry: &BrowserRegistry,
+    owner: &WebviewWindow,
     tab_id: &str,
     bounds: Bounds,
     zoom: Option<f64>,
 ) -> Result<(), AppCommandError> {
     let zoom = zoom.map(page_zoom).transpose()?;
-    let surface = surface_of(registry, tab_id)?;
-    // An owned window is not fitted to the slot, and it is sized to an
-    // emulated device rather than zoomed (`set_window_viewport_core`).
-    let embedded = surface.is_embedded();
+    #[cfg(all(
+        feature = "browser-child",
+        any(target_os = "macos", target_os = "windows", target_os = "linux")
+    ))]
+    {
+        // 与原生迁移在同一 UI 线程执行，校验后不会把源窗口的布局排到迁移之后。
+        let app = owner.app_handle();
+        let handle = app.clone();
+        let (owner, tab_id) = (owner.label().to_string(), tab_id.to_string());
+        crate::browser::surface_child::run_on_main(app, move || {
+            apply_bounds(&handle.state::<BrowserRegistry>(), &owner, &tab_id, bounds, zoom)
+        })
+        .map_err(|err| window_err("Failed to dispatch browser geometry update", err))?
+    }
+    #[cfg(not(all(
+        feature = "browser-child",
+        any(target_os = "macos", target_os = "windows", target_os = "linux")
+    )))]
+    {
+        apply_bounds(
+            &owner.state::<BrowserRegistry>(),
+            owner.label(),
+            tab_id,
+            bounds,
+            zoom,
+        )
+    }
+}
+
+fn apply_bounds(
+    registry: &BrowserRegistry,
+    owner: &str,
+    tab_id: &str,
+    bounds: Bounds,
+    zoom: Option<f64>,
+) -> Result<(), AppCommandError> {
     let pass = registry
         .update(tab_id, |tab| {
+            if tab.state.owner_window != owner {
+                return Err(AppCommandError::not_found(format!("browser tab {tab_id} not found")));
+            }
             tab.last_bounds = bounds;
-            if !embedded {
-                return false;
+            if !tab.surface.is_embedded() {
+                return Ok(None);
             }
             tab.zoom_wanted = zoom;
-            tab.visible || tab.zoom_wanted != tab.zoom_applied
+            Ok((tab.visible || tab.zoom_wanted != tab.zoom_applied).then(|| tab.surface.clone()))
         })
-        .unwrap_or(false);
-    if pass {
+        .ok_or_else(|| AppCommandError::not_found(format!("browser tab {tab_id} not found")))??;
+    if let Some(surface) = pass {
         surface
             .sync_geometry()
             .map_err(|e| window_err("Failed to move browser webview", e))?;
@@ -3948,6 +3979,23 @@ pub async fn browser_close(
     })
 }
 
+#[tauri::command]
+pub fn browser_begin_transfer_startup(
+    window: WebviewWindow,
+    registry: State<'_, BrowserRegistry>,
+) -> Result<String, AppCommandError> {
+    registry.begin_transfer_startup(window.label())
+}
+
+#[tauri::command]
+pub fn browser_mark_transfer_ready(
+    window: WebviewWindow,
+    registry: State<'_, BrowserRegistry>,
+    token: String,
+) -> Result<(), AppCommandError> {
+    registry.mark_transfer_ready(window.label(), &token)
+}
+
 /// 成功后目标页签先保持隐藏，等待目标窗口应用自己的布局并显示。
 #[tauri::command]
 pub async fn browser_transfer_tab(
@@ -4011,12 +4059,12 @@ pub(crate) async fn transfer_tab_core(
 
 #[tauri::command]
 pub async fn browser_set_bounds(
-    registry: State<'_, BrowserRegistry>,
+    window: WebviewWindow,
     tab_id: String,
     bounds: Bounds,
     zoom: Option<f64>,
 ) -> Result<(), AppCommandError> {
-    set_bounds_core(&registry, &tab_id, bounds, zoom)
+    set_bounds_core(&window, &tab_id, bounds, zoom)
 }
 
 #[tauri::command]

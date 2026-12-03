@@ -392,7 +392,7 @@ impl ChildHandle {
                 #[cfg(target_os = "macos")]
                 let result = wry::WebViewExtMacOS::reparent(wv, parent as *mut _);
                 #[cfg(target_os = "windows")]
-                let result = wry::WebViewExtWindows::reparent(wv, parent);
+                let result = shim::reparent(wv, parent);
                 if let Err(err) = result {
                     if visible {
                         restore_visibility(wv);
