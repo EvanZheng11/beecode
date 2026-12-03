@@ -236,6 +236,56 @@ describe("DetachedTabCoordinator", () => {
     expect(state.actions.switchFileTab).toHaveBeenCalledWith(prepared.tabId)
   })
 
+  it("目标重载时等启动清扫结束再发布移入的浏览器页签", async () => {
+    const tab = { id: "browser:live", kind: "browser" }
+    const live = { tabId: "live", ownerWindow: "main" }
+    state.actions.stageIncomingWorkspaceTab.mockReturnValue({
+      ok: true,
+      stagingToken: "staged",
+    })
+    state.actions.hydrateBrowserHandoff.mockReturnValue({ ok: true })
+    state.actions.commitIncomingWorkspaceTab.mockReturnValue({
+      ok: true,
+      tabId: tab.id,
+    })
+    state.call.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "list_incoming_detached_tab_handoffs":
+          return [transferId]
+        case "status_detached_tab_handoff":
+          return "retired"
+        case "claim_detached_tab_handoff":
+          return {
+            prepared: { ...prepared, tabId: tab.id, snapshot: { tab } },
+            sourceWindowId: "detached-tabs-source",
+            requiresLiveBrowser: true,
+          }
+        case "browser_list_tabs":
+          return [live]
+        case "publish_detached_tab_handoff":
+          return "published"
+      }
+      throw new Error(command)
+    })
+    render(<DetachedTabCoordinator />)
+    await waitFor(() =>
+      expect(state.actions.stageIncomingWorkspaceTab).toHaveBeenCalled()
+    )
+    expect(state.call).not.toHaveBeenCalledWith("browser_list_tabs")
+    expect(state.actions.commitIncomingWorkspaceTab).not.toHaveBeenCalled()
+
+    setDetachedBrowserBridgeReady(true)
+    await waitFor(() =>
+      expect(state.call).toHaveBeenCalledWith("publish_detached_tab_handoff", {
+        transferId,
+      })
+    )
+    expect(state.actions.hydrateBrowserHandoff).toHaveBeenCalledWith({
+      stagingToken: "staged",
+      state: live,
+    })
+  })
+
   it("回复丢失时仍等到目标发布，再关闭源独立空窗", async () => {
     state.currentLabel = "detached-tabs-source"
     state.tabs = [prepared.snapshot.tab]
