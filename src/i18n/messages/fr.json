@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "Fichiers",
       "newTab": "Nouvel onglet",
+      "tabDropUnconfirmed": "Impossible de confirmer l’emplacement de dépôt de l’onglet",
+      "detachTabInNewWindow": "Déplacer vers une nouvelle fenêtre",
       "newBrowserTab": "Onglet de navigateur",
       "openFile": "Ouvrir un fichier…",
       "openFileTitle": "Ouvrir un fichier",

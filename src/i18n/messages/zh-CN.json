@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "文件",
       "newTab": "新建标签页",
+      "tabDropUnconfirmed": "未确认拖放位置",
+      "detachTabInNewWindow": "移到独立窗口",
       "newBrowserTab": "浏览器标签页",
       "openFile": "打开文件…",
       "openFileTitle": "打开文件",

@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "Archivos",
       "newTab": "Nueva pestaña",
+      "tabDropUnconfirmed": "No se pudo confirmar dónde se soltó la pestaña",
+      "detachTabInNewWindow": "Mover a una ventana nueva",
       "newBrowserTab": "Pestaña del navegador",
       "openFile": "Abrir archivo…",
       "openFileTitle": "Abrir archivo",

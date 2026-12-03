@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "Dateien",
       "newTab": "Neuer Tab",
+      "tabDropUnconfirmed": "Der Ablageort des Tabs konnte nicht bestätigt werden",
+      "detachTabInNewWindow": "In ein neues Fenster verschieben",
       "newBrowserTab": "Browser-Tab",
       "openFile": "Datei öffnen…",
       "openFileTitle": "Datei öffnen",

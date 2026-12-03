@@ -2815,6 +2815,8 @@
     "fileWorkspace": {
       "files": "الملفات",
       "newTab": "علامة تبويب جديدة",
+      "tabDropUnconfirmed": "تعذّر تأكيد موضع إفلات علامة التبويب",
+      "detachTabInNewWindow": "نقل إلى نافذة جديدة",
       "newBrowserTab": "علامة تبويب المتصفح",
       "openFile": "فتح ملف…",
       "openFileTitle": "فتح ملف",

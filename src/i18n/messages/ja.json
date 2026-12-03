@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "ファイル",
       "newTab": "新しいタブ",
+      "tabDropUnconfirmed": "タブのドロップ先を確認できませんでした",
+      "detachTabInNewWindow": "新しいウィンドウに移動",
       "newBrowserTab": "ブラウザータブ",
       "openFile": "ファイルを開く…",
       "openFileTitle": "ファイルを開く",

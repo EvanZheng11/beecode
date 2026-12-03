@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "Files",
       "newTab": "New tab",
+      "tabDropUnconfirmed": "Could not confirm where the tab was dropped",
+      "detachTabInNewWindow": "Move to a new window",
       "newBrowserTab": "Browser tab",
       "openFile": "Open file…",
       "openFileTitle": "Open file",

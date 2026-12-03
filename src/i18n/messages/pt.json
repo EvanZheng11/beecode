@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "Arquivos",
       "newTab": "Nova aba",
+      "tabDropUnconfirmed": "Não foi possível confirmar onde a aba foi solta",
+      "detachTabInNewWindow": "Mover para uma nova janela",
       "newBrowserTab": "Aba do navegador",
       "openFile": "Abrir arquivo…",
       "openFileTitle": "Abrir arquivo",

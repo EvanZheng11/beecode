@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "檔案",
       "newTab": "新增分頁",
+      "tabDropUnconfirmed": "未確認拖放位置",
+      "detachTabInNewWindow": "移到獨立視窗",
       "newBrowserTab": "瀏覽器分頁",
       "openFile": "開啟檔案…",
       "openFileTitle": "開啟檔案",

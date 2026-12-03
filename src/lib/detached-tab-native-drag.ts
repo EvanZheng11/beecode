@@ -14,8 +14,27 @@ interface NativeTabDrop {
   index: number | null
 }
 
+interface ReleasedNativeTabDrag {
+  gestureId: string
+  tabId: string
+}
+
+type ReleaseListener = (release: ReleasedNativeTabDrag | null) => void
+
 let modeRequest: Promise<boolean> | undefined
-let gesture: { id: string; tabId: string; expiresAt: number } | null = null
+let gesture: (ReleasedNativeTabDrag & { endedAt: number | null }) | null = null
+const releaseListeners = new Set<ReleaseListener>()
+
+export function subscribeNativeDetachedTabRelease(listener: ReleaseListener) {
+  releaseListeners.add(listener)
+  return () => {
+    releaseListeners.delete(listener)
+  }
+}
+
+function publishRelease(release: ReleasedNativeTabDrag | null) {
+  for (const listener of releaseListeners) listener(release)
+}
 
 export function useNativeDetachedTabDrag(): boolean {
   const [enabled, setEnabled] = useState(false)
@@ -42,19 +61,31 @@ export function startNativeDetachedTabDrag(data: DataTransfer, tabId: string) {
     JSON.stringify({ sourceWindow: getCurrentWindowLabel(), gestureId: id })
   )
   data.effectAllowed = "move"
-  gesture = { id, tabId, expiresAt: Infinity }
+  gesture = { gestureId: id, tabId, endedAt: null }
+  publishRelease(null)
 }
 
 export function endNativeDetachedTabDrag() {
-  // 目标窗口的 drop 回执可能晚于源窗口的 dragend。两者的先后顺序不决定交接结果。
-  if (gesture) gesture.expiresAt = Date.now() + DROP_RECEIPT_MS
+  if (!gesture || gesture.endedAt !== null) return
+  // dragend 同样会在取消时触发，目标的回执也可能晚到。
+  gesture.endedAt = Date.now()
+  publishRelease({ gestureId: gesture.gestureId, tabId: gesture.tabId })
 }
 
-export function consumeNativeDetachedTabDrag(id: string): string | null {
-  if (!gesture || gesture.id !== id || gesture.expiresAt < Date.now())
+export function consumeNativeDetachedTabDrag(
+  id: string,
+  intent: "drop" | "confirmDetach" = "drop"
+): string | null {
+  if (gesture?.gestureId !== id) return null
+  const { endedAt } = gesture
+  if (intent === "confirmDetach") {
+    if (endedAt === null) return null
+  } else if (endedAt !== null && Date.now() - endedAt > DROP_RECEIPT_MS) {
     return null
+  }
   const { tabId } = gesture
   gesture = null
+  publishRelease(null)
   return tabId
 }
 

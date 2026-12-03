@@ -4,6 +4,7 @@ import {
   consumeNativeDetachedTabDrag,
   endNativeDetachedTabDrag,
   startNativeDetachedTabDrag,
+  subscribeNativeDetachedTabRelease,
 } from "./detached-tab-native-drag"
 
 vi.mock("@/lib/browser/window-label", () => ({
@@ -42,5 +43,25 @@ describe("Wayland 页签拖拽凭证", () => {
     endNativeDetachedTabDrag()
     vi.advanceTimersByTime(5001)
     expect(consumeNativeDetachedTabDrag(id)).toBeNull()
+    expect(consumeNativeDetachedTabDrag(id, "confirmDetach")).toBe(
+      "file:%2Fsome-file"
+    )
+  })
+
+  it("只提供一次松手确认，实际落点会撤掉确认入口", () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeNativeDetachedTabRelease(listener)
+    const id = start()
+    expect(consumeNativeDetachedTabDrag(id, "confirmDetach")).toBeNull()
+    listener.mockClear()
+    endNativeDetachedTabDrag()
+    endNativeDetachedTabDrag()
+    expect(listener.mock.calls).toEqual([
+      [{ gestureId: id, tabId: "file:%2Fsome-file" }],
+    ])
+    expect(consumeNativeDetachedTabDrag(id)).toBe("file:%2Fsome-file")
+    expect(listener).toHaveBeenLastCalledWith(null)
+    expect(consumeNativeDetachedTabDrag(id, "confirmDetach")).toBeNull()
+    unsubscribe()
   })
 })

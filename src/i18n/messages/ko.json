@@ -2735,6 +2735,8 @@
     "fileWorkspace": {
       "files": "파일",
       "newTab": "새 탭",
+      "tabDropUnconfirmed": "탭을 놓은 위치를 확인할 수 없습니다",
+      "detachTabInNewWindow": "새 창으로 이동",
       "newBrowserTab": "브라우저 탭",
       "openFile": "파일 열기…",
       "openFileTitle": "파일 열기",

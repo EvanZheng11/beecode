@@ -8,6 +8,7 @@ import {
 } from "./detached-tab-coordinator"
 import type { DetachedTabHandler } from "@/lib/detached-tab-channel"
 import { notifyDetachedTabDragEnd } from "@/lib/detached-tab-gesture"
+import type { subscribeNativeDetachedTabRelease } from "@/lib/detached-tab-native-drag"
 
 const state = vi.hoisted(() => ({
   handler: undefined as DetachedTabHandler | undefined,
@@ -19,6 +20,11 @@ const state = vi.hoisted(() => ({
   call: vi.fn(),
   close: vi.fn(),
   consumeNativeDrag: vi.fn(),
+  nativeRelease: undefined as
+    | Parameters<typeof subscribeNativeDetachedTabRelease>[0]
+    | undefined,
+  toast: vi.fn(),
+  dismissToast: vi.fn(),
   nativeDrop: undefined as
     | ((drop: {
         sourceWindow: string
@@ -61,6 +67,18 @@ vi.mock("@/lib/detached-tab-native-drag", () => ({
     }
   },
   consumeNativeDetachedTabDrag: state.consumeNativeDrag,
+  subscribeNativeDetachedTabRelease: (callback: typeof state.nativeRelease) => {
+    state.nativeRelease = callback
+    return () => {
+      state.nativeRelease = undefined
+    }
+  },
+}))
+vi.mock("next-intl", () => ({
+  useTranslations: () => (key: string) => key,
+}))
+vi.mock("sonner", () => ({
+  toast: Object.assign(state.toast, { dismiss: state.dismissToast }),
 }))
 vi.mock("@/lib/browser/window-label", () => ({
   getCurrentWindowLabel: () => state.currentLabel,
@@ -97,6 +115,8 @@ describe("DetachedTabCoordinator", () => {
     for (const action of Object.values(state.actions)) action.mockReset()
     state.request.mockReset()
     state.consumeNativeDrag.mockReset()
+    state.toast.mockReset().mockReturnValue("detach-confirmation")
+    state.dismissToast.mockReset()
     state.call.mockReset()
     state.call.mockImplementation(async (command: string) => {
       if (command === "list_incoming_detached_tab_handoffs") return []
@@ -110,6 +130,7 @@ describe("DetachedTabCoordinator", () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   it("目标窗口完成浏览器启动清扫后才允许检测落点", async () => {
@@ -252,6 +273,61 @@ describe("DetachedTabCoordinator", () => {
       expect(state.actions.abortWorkspaceTabHandoff).toHaveBeenCalled()
     )
     expect(state.call).not.toHaveBeenCalledWith("detached_tab_hit_test")
+  })
+
+  it("未确认落点时由用户确认后再请求新窗口", async () => {
+    state.tabs = [prepared.snapshot.tab]
+    state.request.mockResolvedValue({
+      accepted: true,
+      remoteConnectionId: null,
+    })
+    state.actions.prepareWorkspaceTabHandoff.mockReturnValue({ ok: false })
+    state.call.mockImplementation(async (command: string) => {
+      if (command === "list_incoming_detached_tab_handoffs") return []
+      if (command === "open_detached_tabs_window") return "detached-tabs-new"
+      throw new Error(command)
+    })
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.nativeRelease).toBeDefined())
+    vi.useFakeTimers()
+    const release = { gestureId: "native-gesture", tabId: prepared.tabId }
+    state.nativeRelease?.(release)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(state.call).not.toHaveBeenCalledWith("open_detached_tabs_window")
+    expect(state.toast).toHaveBeenCalledWith(
+      "tabDropUnconfirmed",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "detachTabInNewWindow" }),
+      })
+    )
+    const { action } = state.toast.mock.calls[0][1]
+    state.consumeNativeDrag.mockReturnValueOnce(prepared.tabId)
+    action.onClick()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state.consumeNativeDrag).toHaveBeenCalledWith(
+      release.gestureId,
+      "confirmDetach"
+    )
+    expect(state.call).toHaveBeenCalledWith("open_detached_tabs_window")
+    expect(state.call).not.toHaveBeenCalledWith("detached_tab_hit_test")
+  })
+
+  it("收到迟到的落点回执时撤掉确认入口", async () => {
+    state.tabs = [prepared.snapshot.tab]
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.nativeRelease).toBeDefined())
+    vi.useFakeTimers()
+    const release = { gestureId: "native-gesture", tabId: prepared.tabId }
+    state.nativeRelease?.(release)
+    state.nativeRelease?.(null)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(state.toast).not.toHaveBeenCalled()
+
+    state.nativeRelease?.(release)
+    await vi.advanceTimersByTimeAsync(400)
+    state.nativeRelease?.(null)
+    expect(state.dismissToast).toHaveBeenCalledWith("detach-confirmation")
+    expect(state.call).not.toHaveBeenCalledWith("open_detached_tabs_window")
   })
 
   it("目标暂存快照，等源退役后才展示并确认发布", async () => {

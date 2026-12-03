@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useLayoutEffect, useRef } from "react"
+import { useTranslations } from "next-intl"
+import { toast } from "sonner"
 
 import {
   useWorkspaceActions,
@@ -34,6 +36,7 @@ import { inspectDetachedTabDrop } from "@/lib/detached-tab-hit-test"
 import {
   consumeNativeDetachedTabDrag,
   listenNativeDetachedTabDrops,
+  subscribeNativeDetachedTabRelease,
 } from "@/lib/detached-tab-native-drag"
 import { getCurrentWindowLabel } from "@/lib/browser/window-label"
 import { browserTabBackendId } from "@/lib/file-tab-id"
@@ -73,6 +76,8 @@ const canceledPhases = new Set<DetachedTabHandoffPhase>([
   "targetClosed",
 ])
 const BROWSER_BRIDGE_READY_EVENT = "detached-tabs:browser-bridge-ready"
+const DROP_CONFIRMATION_DELAY_MS = 400
+const DROP_CONFIRMATION_DURATION_MS = 10_000
 
 function reportFailedDrop(error: unknown) {
   console.warn("[detached-tabs] 页签拖拽未完成", error)
@@ -204,20 +209,23 @@ async function readyWindow(connection: Channel, label: string) {
 }
 
 export function DetachedTabCoordinator() {
+  const t = useTranslations("Folder.fileWorkspace")
   const actions = useWorkspaceActions()
   const { allFileTabs, fileTabs } = useWorkspaceFileTabs()
   const workspace = useRef({
     actions,
+    t,
     tabs: allFileTabs ?? fileTabs,
     visibleTabs: fileTabs,
   })
   useLayoutEffect(() => {
     workspace.current = {
       actions,
+      t,
       tabs: allFileTabs ?? fileTabs,
       visibleTabs: fileTabs,
     }
-  }, [actions, allFileTabs, fileTabs])
+  }, [actions, allFileTabs, fileTabs, t])
 
   useEffect(() => {
     if (!isDesktop()) return
@@ -226,6 +234,9 @@ export function DetachedTabCoordinator() {
     let disposed = false
     let owned: Channel | null = null
     let stopNativeDrops: (() => void) | undefined
+    let stopNativeRelease: (() => void) | undefined
+    let confirmationTimer: number | undefined
+    let confirmationToast: string | number | undefined
     const dragging = new Set<string>()
     const outgoing = new Map<string, OutgoingHandoff>()
     const incoming = new Map<string, IncomingHandoff>()
@@ -529,6 +540,14 @@ export function DetachedTabCoordinator() {
       }
     }
 
+    function dismissDropConfirmation() {
+      window.clearTimeout(confirmationTimer)
+      if (confirmationToast !== undefined) {
+        toast.dismiss(confirmationToast)
+        confirmationToast = undefined
+      }
+    }
+
     void openDetachedTabChannel(label, handleControl)
       .then((opened) => {
         if (disposed) {
@@ -538,6 +557,28 @@ export function DetachedTabCoordinator() {
         owned = opened
         channel = opened
         window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
+        stopNativeRelease = subscribeNativeDetachedTabRelease((release) => {
+          dismissDropConfirmation()
+          if (!release) return
+          // 先给跨窗口的落点回执留一点时间。实际放入和手动确认共用同一个凭证。
+          confirmationTimer = window.setTimeout(() => {
+            const { t, tabs } = workspace.current
+            if (!tabs.some((tab) => tab.id === release.tabId)) return
+            confirmationToast = toast(t("tabDropUnconfirmed"), {
+              duration: DROP_CONFIRMATION_DURATION_MS,
+              action: {
+                label: t("detachTabInNewWindow"),
+                onClick: () => {
+                  const tabId = consumeNativeDetachedTabDrag(
+                    release.gestureId,
+                    "confirmDetach"
+                  )
+                  if (tabId) void dropTab(tabId, null).catch(reportFailedDrop)
+                },
+              },
+            })
+          }, DROP_CONFIRMATION_DELAY_MS)
+        })
         stopNativeDrops = listenNativeDetachedTabDrops(
           ({ sourceWindow, gestureId, index }) => {
             if (disposed) return
@@ -582,6 +623,8 @@ export function DetachedTabCoordinator() {
       window.removeEventListener("focus", recoverIncoming)
       window.removeEventListener(BROWSER_BRIDGE_READY_EVENT, recoverIncoming)
       stopNativeDrops?.()
+      stopNativeRelease?.()
+      dismissDropConfirmation()
       if (channel === owned) channel = null
       owned?.close()
       browserBridgeReady = false
