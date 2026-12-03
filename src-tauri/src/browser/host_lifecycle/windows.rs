@@ -225,7 +225,8 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
                 host.set_navigation_pending(true);
             } else {
                 *navigation_pending.borrow_mut() = Navigation::default();
-                host.document_lost();
+                // 导航开始事件缺少身份时暂停接收，不能据此宣布旧文档已消失。
+                host.reset();
             }
         });
         Ok(())
@@ -290,7 +291,8 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
                 if restore {
                     host.set_navigation_pending(false);
                 } else {
-                    host.document_lost();
+                    // NavigationCompleted 本身不证明文档已经替换。交接身份在 ContentLoading 中更新。
+                    host.reset();
                 }
             }
         });

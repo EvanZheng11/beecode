@@ -201,6 +201,14 @@ pub struct BrowserRegistry {
 struct Owners {
     detached: HashMap<String, WorkspaceWindow>,
     transfer: HashMap<String, TransferStartup>,
+    navigation_pending: HashSet<String>,
+}
+
+impl Owners {
+    fn can_receive_transfer(&self, label: &str) -> bool {
+        !self.navigation_pending.contains(label)
+            && matches!(self.transfer.get(label), Some(TransferStartup::Ready))
+    }
 }
 
 enum TransferStartup {
@@ -261,9 +269,26 @@ impl BrowserRegistry {
         }
     }
 
-    /// 在宿主 UI 开始导航或渲染进程退出时，撤销本次启动令牌和接收资格。
+    /// 撤销旧文档的启动令牌和接收资格。
     pub fn reset_transfer_ready(&self, owner_window: &str) {
-        self.lock_owner_changes().transfer.remove(owner_window);
+        let mut owners = self.lock_owner_changes();
+        owners.transfer.remove(owner_window);
+        owners.navigation_pending.remove(owner_window);
+    }
+
+    /// 支持识别同一 provisional 导航取消的平台，保留旧文档令牌，暂时停止接收迁入。
+    #[cfg(any(
+        test,
+        target_os = "macos",
+        all(target_os = "windows", feature = "browser-child")
+    ))]
+    pub(crate) fn set_transfer_navigation_pending(&self, owner_window: &str, pending: bool) {
+        let mut owners = self.lock_owner_changes();
+        if pending {
+            owners.navigation_pending.insert(owner_window.to_owned());
+        } else {
+            owners.navigation_pending.remove(owner_window);
+        }
     }
 
     pub(crate) fn begin_transfer_startup(
@@ -321,10 +346,7 @@ impl BrowserRegistry {
         if source_scope.is_none() || source_scope != owner_scope(&owners.detached, target_window) {
             return Err(AppCommandError::invalid_input("Browser windows do not share a workspace scope"));
         }
-        if !matches!(
-            owners.transfer.get(target_window),
-            Some(TransferStartup::Ready)
-        ) {
+        if !owners.can_receive_transfer(target_window) {
             return Err(AppCommandError::invalid_input(
                 "Browser target window is not ready to receive tabs",
             ));
@@ -532,6 +554,7 @@ impl BrowserRegistry {
     pub fn remove_by_owner(&self, owner_window: &str) -> Vec<BrowserTab> {
         let mut owners = self.lock_owner_changes();
         owners.transfer.remove(owner_window);
+        owners.navigation_pending.remove(owner_window);
         owners.detached.remove(owner_window);
         let mut tabs = self.lock();
         let ids: Vec<String> = tabs
@@ -775,6 +798,26 @@ mod tests {
         registry.register_detached_owner("main", target).unwrap();
         assert!(registry.begin_transfer_startup(target).is_err());
         assert!(registry.mark_transfer_ready(target, &current).is_err());
+    }
+
+    #[test]
+    fn pending_navigation_pauses_transfer_without_reviving_a_replaced_document() {
+        let registry = BrowserRegistry::default();
+        let window = "main";
+        registry.allow_transfer_startup(window);
+        let token = registry.begin_transfer_startup(window).unwrap();
+        registry.set_transfer_navigation_pending(window, true);
+        registry.mark_transfer_ready(window, &token).unwrap();
+        assert!(!registry.lock_owner_changes().can_receive_transfer(window));
+
+        registry.set_transfer_navigation_pending(window, false);
+        assert!(registry.lock_owner_changes().can_receive_transfer(window));
+
+        registry.set_transfer_navigation_pending(window, true);
+        registry.reset_transfer_ready(window);
+        registry.set_transfer_navigation_pending(window, false);
+        assert!(!registry.lock_owner_changes().can_receive_transfer(window));
+        assert!(registry.mark_transfer_ready(window, &token).is_err());
     }
 
     fn click(href: &str, meta: bool, ctrl: bool, extra: Value) -> Value {

@@ -53,6 +53,16 @@ mod supported {
                 .reset_transfer_ready(self.label());
         }
 
+        #[cfg(any(
+            target_os = "macos",
+            all(target_os = "windows", feature = "browser-child")
+        ))]
+        pub fn set_navigation_pending(&self, pending: bool) {
+            self.window
+                .state::<BrowserRegistry>()
+                .set_transfer_navigation_pending(self.label(), pending);
+        }
+
         pub fn document_lost(&self) {
             self.reset();
             (self.on_document_lost)(&self.window);
