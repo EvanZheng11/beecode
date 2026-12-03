@@ -119,6 +119,21 @@ impl BrowserSurface {
         self.kind() != SurfaceKind::Window
     }
 
+    #[cfg(all(
+        feature = "browser-child",
+        any(target_os = "macos", target_os = "windows", target_os = "linux")
+    ))]
+    pub(crate) fn transfer_to(
+        &self,
+        target: &tauri::WebviewWindow,
+        visible: bool,
+    ) -> Result<(), SurfaceError> {
+        match self {
+            Self::Child(child) => Ok(child.transfer_to(target, visible)?),
+            Self::Window(_) => Err(SurfaceError("only embedded browser surfaces can move".into())),
+        }
+    }
+
     /// Whether the page ↔ host channel can be installed on this surface. Not
     /// the same question as `is_embedded`: the owned window is where the shim
     /// lives on Linux, and answers like a tab.

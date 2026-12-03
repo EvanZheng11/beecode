@@ -1121,9 +1121,13 @@ pub async fn set_visible_core(
     // late (the newer one carries the state that stands).
     let (surface, stamp) = registry
         .update(tab_id, |tab| {
+            if tab.surface.is_embedded() && tab.state.owner_window != owner.label() {
+                return None;
+            }
             tab.visible_seq += 1;
-            (tab.surface.clone(), (tab.visible_seq, tab.generation))
+            Some((tab.surface.clone(), (tab.visible_seq, tab.generation)))
         })
+        .flatten()
         .ok_or_else(|| AppCommandError::not_found(format!("browser tab {tab_id} not found")))?;
     let lock = registry.visibility_lock(tab_id);
     let _applying = lock.lock().await;
@@ -3934,11 +3938,75 @@ pub async fn browser_remove_profile(
 #[tauri::command]
 pub async fn browser_close(
     app: AppHandle,
+    window: WebviewWindow,
     registry: State<'_, BrowserRegistry>,
     tab_id: String,
     request_id: Option<String>,
 ) -> Result<(), AppCommandError> {
-    close_core(&app, &registry, &tab_id, request_id.as_deref())
+    close_core_if(&app, &registry, &tab_id, request_id.as_deref(), |tab| {
+        tab.state.owner_window == window.label() || tab.surface.label() == window.label()
+    })
+}
+
+/// 成功后目标页签先保持隐藏，等待目标窗口应用自己的布局并显示。
+#[tauri::command]
+pub async fn browser_transfer_tab(
+    app: AppHandle,
+    window: WebviewWindow,
+    tab_id: String,
+    target_window: String,
+) -> Result<BrowserTabState, AppCommandError> {
+    #[cfg(all(
+        feature = "browser-child",
+        any(target_os = "macos", target_os = "windows", target_os = "linux")
+    ))]
+    {
+        transfer_tab_core(&app, window.label(), &tab_id, &target_window).await
+    }
+    #[cfg(not(all(
+        feature = "browser-child",
+        any(target_os = "macos", target_os = "windows", target_os = "linux")
+    )))]
+    {
+        let _ = (app, window, tab_id, target_window);
+        Err(AppCommandError::invalid_input("This build has no transferable browser surfaces"))
+    }
+}
+
+#[cfg(all(
+    feature = "browser-child",
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+pub(crate) async fn transfer_tab_core(
+    app: &AppHandle,
+    source_window: &str,
+    tab_id: &str,
+    target_window: &str,
+) -> Result<BrowserTabState, AppCommandError> {
+    let registry = app.state::<BrowserRegistry>();
+    let generation = registry
+        .read(tab_id, |tab| (tab.state.owner_window == source_window).then_some(tab.generation))
+        .flatten()
+        .ok_or_else(|| AppCommandError::not_found("Browser tab not found in the source window"))?;
+    let visibility = registry.visibility_lock(tab_id);
+    let _visibility = visibility.lock().await;
+    let (source, id, target) = (source_window.to_string(), tab_id.to_string(), target_window.to_string());
+    let handle = app.clone();
+    crate::browser::surface_child::run_on_main(app, move || {
+        if handle.get_webview_window(&source).is_none() {
+            return Err(AppCommandError::not_found("Browser source window has closed"));
+        }
+        let target_window = handle
+            .get_webview_window(&target)
+            .ok_or_else(|| AppCommandError::not_found("Browser target window has closed"))?;
+        let registry = handle.state::<BrowserRegistry>();
+        registry.transfer_owner(&id, generation, &source, &target, |surface, visible| {
+            surface
+                .transfer_to(&target_window, visible)
+                .map_err(|err| window_err("Failed to move browser webview", err))
+        })
+    })
+    .map_err(|err| window_err("Failed to dispatch browser transfer", err))?
 }
 
 #[tauri::command]

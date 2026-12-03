@@ -83,7 +83,7 @@ pub enum ChildError {
     Op(String),
 }
 
-fn run_on_main<R: Send + 'static>(
+pub(crate) fn run_on_main<R: Send + 'static>(
     app: &AppHandle,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> Result<R, ChildError> {
@@ -355,6 +355,54 @@ pub struct ChildHandle {
 impl ChildHandle {
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    pub(crate) fn transfer_to(&self, target: &WebviewWindow, visible: bool) -> Result<(), ChildError> {
+        if !on_main_thread() {
+            return Err(ChildError::Op("browser transfer requires the UI thread".into()));
+        }
+        #[cfg(target_os = "windows")]
+        let parent = {
+            let parent = target.hwnd().map_err(|e| ChildError::Op(e.to_string()))?;
+            shim::hold_resize_hook(target).map_err(ChildError::Op)?;
+            parent.0 as isize
+        };
+        #[cfg(target_os = "macos")]
+        let parent = {
+            let parent = target.ns_window().map_err(|e| ChildError::Op(e.to_string()))?;
+            let window = unsafe { parent.cast::<objc2_app_kit::NSWindow>().as_ref() };
+            if window.and_then(|window| window.contentView()).is_none() {
+                return Err(ChildError::Op("target window has no content view".into()));
+            }
+            parent as usize
+        };
+        #[cfg(target_os = "linux")]
+        let target = target.clone();
+        self.with(move |wv| {
+            #[cfg(target_os = "linux")]
+            return shim::transfer_to(wv, &target, visible);
+            #[cfg(not(target_os = "linux"))]
+            {
+                if visible {
+                    if let Err(err) = wv.set_visible(false) {
+                        restore_visibility(wv);
+                        return Err(err.to_string());
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                let result = wry::WebViewExtMacOS::reparent(wv, parent as *mut _);
+                #[cfg(target_os = "windows")]
+                let result = wry::WebViewExtWindows::reparent(wv, parent);
+                if let Err(err) = result {
+                    if visible {
+                        restore_visibility(wv);
+                    }
+                    return Err(err.to_string());
+                }
+                Ok(())
+            }
+        })?
+        .map_err(ChildError::Op)
     }
 
     /// Run `f` against the live webview on the main thread.
@@ -686,6 +734,13 @@ impl ChildHandle {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn restore_visibility(webview: &wry::WebView) {
+    if let Err(err) = webview.set_visible(true) {
+        tracing::warn!("[browser] could not restore visibility after failed transfer: {err}");
+    }
+}
+
 /// Opener-provided platform configuration for a popup webview: what carries
 /// the opener's data store on macOS, and the environment WebView2 insists a
 /// new window be created from on Windows.
@@ -767,7 +822,6 @@ fn build_child(
             return configure_child(
                 WebViewBuilder::new(),
                 app,
-                owner,
                 tab_id,
                 label,
                 bounds,
@@ -788,7 +842,6 @@ fn build_child(
             configure_child(
                 WebViewBuilder::new_with_web_context(context),
                 app,
-                owner,
                 tab_id,
                 label,
                 bounds,
@@ -815,7 +868,6 @@ fn build_child(
         configure_child(
             WebViewBuilder::new(),
             app,
-            owner,
             tab_id,
             label,
             bounds,
@@ -833,7 +885,6 @@ fn build_child(
         configure_child(
             WebViewBuilder::new(),
             app,
-            owner,
             tab_id,
             label,
             bounds,
@@ -913,7 +964,6 @@ fn document_protocol(
 fn configure_child<'a>(
     builder: WebViewBuilder<'a>,
     app: &AppHandle,
-    owner: &WebviewWindow,
     tab_id: &str,
     label: &'a str,
     bounds: Bounds,
@@ -925,7 +975,6 @@ fn configure_child<'a>(
 ) -> Result<WebViewBuilder<'a>, String> {
     let nav_id = tab_id.to_string();
     let nav_app = app.clone();
-    let nav_owner = owner.label().to_string();
     let nav_kind = kind.clone();
     // The profile this webview was built in, fixed for its life: what the
     // hooks report, rather than a registry lookup that could find a later
@@ -1005,14 +1054,16 @@ fn configure_child<'a>(
             // JS involved: a page can always add a later listener, so only
             // the navigation itself is a reliable signal.)
             if let Some(registry) = nav_app.try_state::<BrowserRegistry>() {
-                if registry.take_modifier_click(&nav_id, &url, policy::POPUP_GESTURE_WINDOW) {
+                if let Some(owner_window) = registry
+                    .take_modifier_click(&nav_id, &url, policy::POPUP_GESTURE_WINDOW)
+                {
                     events::emit_open_request(
                         &nav_app,
                         &BrowserOpenRequestPayload {
                             url: url.clone(),
                             source: "modifier-click".to_string(),
                             activate: false,
-                            owner_window: Some(nav_owner.clone()),
+                            owner_window: Some(owner_window),
                             opener_tab_id: Some(nav_id.clone()),
                             profile: Some(nav_profile.clone()),
                             request_id: None,
@@ -1076,7 +1127,7 @@ fn configure_child<'a>(
                     super::downloads::finished(&app, &url, path, success)
                 }
             });
-            builder.with_new_window_req_handler(new_window_handler(app.clone(), owner.clone(), tab_id.to_string(), profile.to_string()))
+            builder.with_new_window_req_handler(new_window_handler(app.clone(), tab_id.to_string(), profile.to_string()))
         },
         ChildKind::Document(grant) => builder
             // A document does not download and does not open windows: both
@@ -1255,7 +1306,6 @@ fn deny(app: &AppHandle, opener_tab_id: &str, url: &str, features: &NewWindowFea
 /// opener.
 fn new_window_handler(
     app: AppHandle,
-    owner: WebviewWindow,
     opener_tab_id: String,
     opener_profile: String,
 ) -> impl Fn(String, NewWindowFeatures) -> NewWindowResponse + 'static {
@@ -1293,9 +1343,14 @@ fn new_window_handler(
                 }
             };
             let label = super::tab_label(&tab_id);
-            let (bounds, devtools) = registry
-                .update(&opener_tab_id, |tab| (tab.last_bounds, tab.devtools))
-                .unwrap_or_default();
+            let Some((owner, bounds, devtools)) = registry.read(&opener_tab_id, |tab| {
+                (tab.state.owner_window.clone(), tab.last_bounds, tab.devtools)
+            }) else {
+                return NewWindowResponse::Deny;
+            };
+            let Some(owner) = app.get_webview_window(&owner) else {
+                return NewWindowResponse::Deny;
+            };
             // macOS: the opener's configuration carries the opener's data
             // store. Windows: its environment, which the engine insists the
             // new window be created from. Either way the popup lives in the

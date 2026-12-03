@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::app_error::AppCommandError;
+use crate::commands::workspace_windows::WorkspaceWindow;
 
 use super::console::{self, ConsoleRing, ReportedLine};
 use super::handoff::PickReport;
@@ -181,6 +182,8 @@ impl Drop for OpenReservation<'_> {
 #[derive(Default)]
 pub struct BrowserRegistry {
     tabs: Mutex<HashMap<String, BrowserTab>>,
+    /// 串行化原生迁移与移除。迁移期间不持有 tabs 锁，引擎回调仍可读写页签状态。
+    owner_changes: Mutex<HashMap<String, WorkspaceWindow>>,
     /// Ids whose open is under way (reserved, not yet inserted).
     opening: Mutex<HashSet<String>>,
     /// One async lock per tab for `set_visible`: a hide that first captures
@@ -194,9 +197,80 @@ pub struct BrowserRegistry {
     picks: AtomicU64,
 }
 
+fn owner_scope(
+    detached: &HashMap<String, WorkspaceWindow>,
+    label: &str,
+) -> Option<WorkspaceWindow> {
+    WorkspaceWindow::from_label(label).or_else(|| detached.get(label).copied())
+}
+
 impl BrowserRegistry {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, BrowserTab>> {
         self.tabs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_owner_changes(&self) -> MutexGuard<'_, HashMap<String, WorkspaceWindow>> {
+        self.owner_changes.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// 由后端窗口创建路径登记。独立窗口继承来源工作区的作用域。
+    pub fn register_detached_owner(
+        &self,
+        source_window: &str,
+        detached_window: &str,
+    ) -> Result<(), AppCommandError> {
+        let mut owners = self.lock_owner_changes();
+        let scope = owner_scope(&owners, source_window)
+            .ok_or_else(|| AppCommandError::invalid_input("Unknown source workspace window"))?;
+        if !detached_window.strip_prefix("detached-tabs-").is_some_and(|id| !id.is_empty()) {
+            return Err(AppCommandError::invalid_input("Invalid detached window label"));
+        }
+        match owners.entry(detached_window.to_string()) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(scope);
+                Ok(())
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                Err(AppCommandError::already_exists("Detached window is already registered"))
+            }
+        }
+    }
+
+    /// 调用者在 UI 线程确认两个窗口仍然存在。原生操作必须在同一轮完成，
+    /// 不能等待其他线程，也不能重入迁移或关闭入口。
+    pub(crate) fn transfer_owner(
+        &self,
+        tab_id: &str,
+        generation: u64,
+        source_window: &str,
+        target_window: &str,
+        reparent: impl FnOnce(&BrowserSurface, bool) -> Result<(), AppCommandError>,
+    ) -> Result<BrowserTabState, AppCommandError> {
+        let owners = self.lock_owner_changes();
+        if source_window == target_window {
+            return Err(AppCommandError::invalid_input("Browser tab is already in the target window"));
+        }
+        let source_scope = owner_scope(&owners, source_window);
+        if source_scope.is_none() || source_scope != owner_scope(&owners, target_window) {
+            return Err(AppCommandError::invalid_input("Browser windows do not share a workspace scope"));
+        }
+        let (surface, visible) = self
+            .read(tab_id, |tab| {
+                (tab.generation == generation && tab.state.owner_window == source_window)
+                    .then(|| (tab.surface.clone(), tab.visible))
+            })
+            .flatten()
+            .ok_or_else(|| AppCommandError::not_found("Browser tab not found in the source window"))?;
+        reparent(&surface, visible)?;
+        let state = self.update(tab_id, |tab| {
+            tab.state.owner_window = target_window.to_string();
+            tab.visible = false;
+            tab.visible_seq += 1;
+            tab.state.clone()
+        });
+        // 移除和其他迁移都需要 owner_changes，因此此处仍是原页签。
+        drop(owners);
+        Ok(state.expect("browser tab must remain registered during native transfer"))
     }
 
     /// The visibility lock of a tab (created on first use, dropped with the
@@ -344,6 +418,7 @@ impl BrowserRegistry {
         // and the lock entry goes while the tabs lock is still held — a tab
         // inserted under the same id in between would otherwise lose its
         // own, freshly created lock.
+        let _owners = self.lock_owner_changes();
         let mut tabs = self.lock();
         if !tabs.get(tab_id).is_some_and(matches) {
             return None;
@@ -380,6 +455,8 @@ impl BrowserRegistry {
     /// Detach every tab owned by a window (called when that window is
     /// destroyed); the caller closes the returned surfaces.
     pub fn remove_by_owner(&self, owner_window: &str) -> Vec<BrowserTab> {
+        let mut owners = self.lock_owner_changes();
+        owners.remove(owner_window);
         let mut tabs = self.lock();
         let ids: Vec<String> = tabs
             .values()
@@ -416,22 +493,15 @@ impl BrowserRegistry {
     /// with button 0, the platform's primary modifier (⌘ on macOS, Ctrl
     /// elsewhere), no `target`, and no `download` qualifies; the record is
     /// removed so a single gesture cannot spawn two tabs.
-    pub fn take_modifier_click(&self, tab_id: &str, url: &str, within: Duration) -> bool {
+    pub fn take_modifier_click(&self, tab_id: &str, url: &str, within: Duration) -> Option<String> {
         let wanted = normalize_for_match(url);
         let mut tabs = self.lock();
-        let Some(tab) = tabs.get_mut(tab_id) else {
-            return false;
-        };
+        let tab = tabs.get_mut(tab_id)?;
         let idx = tab.gestures.iter().rposition(|g| {
             g.received.elapsed() <= within && gesture_is_modifier_click(&g.payload, &wanted)
-        });
-        match idx {
-            Some(i) => {
-                tab.gestures.remove(i);
-                true
-            }
-            None => false,
-        }
+        })?;
+        tab.gestures.remove(idx);
+        Some(tab.state.owner_window.clone())
     }
 
     /// Newest first.

@@ -38,6 +38,38 @@ pub fn container(owner: &WebviewWindow) -> Result<gtk::Fixed, String> {
     Ok(attach_container(window.upcast_ref(), &vbox, &workspace))
 }
 
+pub fn transfer_to(
+    webview: &wry::WebView,
+    target: &WebviewWindow,
+    visible: bool,
+) -> Result<(), String> {
+    let page = webview.webview();
+    let source = page
+        .parent()
+        .and_then(|parent| parent.downcast::<gtk::Fixed>().ok())
+        .ok_or("browser surface is detached")?;
+    let target = container(target)?;
+    let bounds = page.allocation();
+    if visible {
+        release_focus_of(page.upcast_ref());
+        page.hide();
+    }
+    let result = webview.reparent(&target);
+    if page.parent().as_ref() == Some(target.upcast_ref::<gtk::Widget>()) {
+        return Ok(());
+    }
+    if page.parent().is_none() {
+        source.put(&page, bounds.x(), bounds.y());
+    }
+    if visible {
+        page.show();
+    }
+    Err(result.err().map_or_else(
+        || "GTK did not attach the browser surface to the target window".into(),
+        |err| err.to_string(),
+    ))
+}
+
 /// Replace the root VBox: Tauri's Linux click/touch resize handlers require
 /// the workspace webview's grandparent to be the GTK window. Nesting the
 /// overlay inside that VBox adds a level and makes those handlers panic.

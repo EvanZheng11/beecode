@@ -15,9 +15,9 @@ use webkit2gtk::WebViewExt;
 fn linux_browser_regressions() {
     let root = tempfile::Builder::new()
         .prefix("browser-gui-")
-        .tempdir_in(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target"))
-        .unwrap()
-        .keep();
+        .tempdir()
+        .unwrap();
+    let root = root.path();
     let config = root.join("config");
     let downloads = root.join("downloads");
     std::fs::create_dir_all(&config).unwrap();
@@ -39,6 +39,13 @@ fn linux_browser_regressions() {
             context.config_mut().identifier = "app.codeg.linux-browser-test".into();
             let mut app = tauri::Builder::default()
                 .any_thread()
+                .on_window_event(|window, event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        crate::commands::browser::close_all_for_owner(
+                            window.app_handle(), window.label(),
+                        );
+                    }
+                })
                 .manage(BrowserRegistry::default())
                 .manage(BrowserPolicy::default())
                 .manage(BrowserDownloads::default())
@@ -56,6 +63,8 @@ fn linux_browser_regressions() {
             .inner_size(800.0, 600.0)
             .build()
             .unwrap();
+            eprintln!("GUI: live tab transfer");
+            browser_transfer_preserves_the_live_page(&mut app, &owner);
             eprintln!("GUI: address input");
             embedded_browser_preserves_tauri_address_input(&mut app, &owner);
             eprintln!("GUI: overlay routing, bounds and focus");
@@ -76,6 +85,120 @@ fn linux_browser_regressions() {
             app.cleanup_before_exit();
         },
     );
+}
+
+fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri::WebviewWindow) {
+    use crate::commands::browser::{close_all_for_owner, transfer_tab_core};
+
+    let new_window = |label| {
+        tauri::WebviewWindowBuilder::new(
+            app,
+            label,
+            tauri::WebviewUrl::External(tauri::Url::parse("about:blank").unwrap()),
+        )
+        .build()
+        .unwrap()
+    };
+    let target = new_window("detached-tabs-native-test");
+    let remote = new_window("remote-workspace-9");
+    let unrelated = new_window("unrelated-native-test");
+    let target_label = target.label();
+    let id = "moving-native-page";
+    let page = open_tab(app, owner, id, SurfaceChoice::Child, "transfer-profile");
+    eval(
+        app,
+        &page,
+        "document.body.innerHTML = '<input>'; document.querySelector('input').value = 'live'; \
+         history.pushState({}, '', '/next'); window.transferMarker = 42;",
+    );
+    let registry = app.state::<BrowserRegistry>();
+    use crate::browser::agent::{AgentGrant, GrantLevel};
+    registry.update_state(id, |state| {
+        state.agent_grant = Some(AgentGrant {
+            level: GrantLevel::Read,
+            origin: "https://profile.test".into(),
+            granted_at: 123,
+            listener: None,
+        });
+    });
+    let before = registry.state(id).unwrap();
+    let generation = registry.read(id, |tab| tab.generation).unwrap();
+    let transfer = |from, to| {
+        tauri::async_runtime::block_on(transfer_tab_core(app.handle(), from, id, to))
+    };
+    for invalid in [target_label, unrelated.label(), remote.label(), "detached-tabs-missing"] {
+        assert!(transfer(owner.label(), invalid).is_err());
+        assert_eq!(registry.state(id).unwrap().owner_window, owner.label());
+        assert!(page.is_visible());
+    }
+    registry.register_detached_owner(owner.label(), target_label).unwrap();
+    let err = registry.transfer_owner(id, generation, owner.label(), target_label, |_, _| {
+        Err(crate::app_error::AppCommandError::invalid_input("fixture failure"))
+    });
+    assert!(err.is_err());
+    assert_eq!(registry.state(id).unwrap().owner_window, owner.label());
+    assert!(page.is_visible());
+
+    let state = std::thread::scope(|scope| {
+        let (entered, run_cleanup) = std::sync::mpsc::channel();
+        let (attempted, continue_move) = std::sync::mpsc::channel();
+        let registry = &*registry;
+        let source_label = owner.label();
+        let cleanup = scope.spawn(move || {
+            run_cleanup.recv().unwrap();
+            attempted.send(()).unwrap();
+            registry.remove_by_owner(source_label)
+        });
+        let state = registry
+            .transfer_owner(id, generation, source_label, target_label, |surface, visible| {
+                entered.send(()).unwrap();
+                continue_move.recv().unwrap();
+                surface.transfer_to(&target, visible).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert!(cleanup.join().unwrap().is_empty());
+        state
+    });
+    assert_eq!(state.owner_window, target_label);
+    assert_eq!(state.profile, before.profile);
+    assert_eq!(state.agent_grant, before.agent_grant);
+    assert_eq!(registry.read(id, |tab| tab.generation), Some(generation));
+    assert_eq!(page.parent(), Some(container(&target).unwrap().upcast()));
+    assert!(!page.is_visible());
+    assert!(transfer(owner.label(), target_label).is_err());
+    close_all_for_owner(app.handle(), owner.label());
+    assert!(registry.list_for_owner(owner.label()).is_empty());
+    assert_eq!(registry.list_for_owner(target_label).len(), 1);
+    tauri::async_runtime::block_on(crate::commands::browser::set_visible_core(
+        &target, &registry, id, true, false, false,
+    ))
+    .unwrap();
+    assert_eq!(
+        eval(
+            app,
+            &page,
+            "[document.querySelector('input').value, window.transferMarker, location.pathname].join(':')",
+        ),
+        "live:42:/next"
+    );
+    // 反向迁移后真正销毁原生源窗口，验证 Destroyed 回调只清理当前所有者。
+    let handle = app.handle().clone();
+    assert_eq!(
+        tauri::async_runtime::block_on(transfer_tab_core(&handle, target_label, id, owner.label()))
+            .unwrap()
+            .owner_window,
+        owner.label()
+    );
+    target.destroy().unwrap();
+    pump_until(app, "detached source destroyed", || handle.get_webview_window(target_label).is_none());
+    assert_eq!(handle.state::<BrowserRegistry>().list_for_owner(owner.label()).len(), 1);
+    assert_eq!(page.parent(), Some(container(owner).unwrap().upcast()));
+    close_all_for_owner(app.handle(), owner.label());
+    assert!(handle.state::<BrowserRegistry>().state(id).is_none());
+    assert!(page.parent().is_none());
+    remote.close().unwrap();
+    unrelated.close().unwrap();
 }
 
 fn pump_until(app: &mut tauri::App, what: &str, ready: impl Fn() -> bool) {
