@@ -1919,6 +1919,7 @@ mod tauri_app {
                 crate::commands::detached_tab_handoff::status_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::finish_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::cancel_detached_tab_handoff,
+                crate::commands::detached_tab_hit::detached_tab_hit_test,
                 browser_commands::browser_set_bounds,
                 browser_commands::browser_set_window_viewport,
                 browser_commands::browser_set_visible,

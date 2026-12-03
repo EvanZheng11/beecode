@@ -42,6 +42,8 @@ pub mod deepseek_settings;
 pub mod delegation;
 #[cfg(feature = "tauri-runtime")]
 pub mod detached_tab_handoff;
+#[cfg(feature = "tauri-runtime")]
+pub mod detached_tab_hit;
 pub mod experts;
 pub mod feedback;
 #[cfg(feature = "tauri-runtime")]
