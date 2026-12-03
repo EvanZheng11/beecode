@@ -52,8 +52,17 @@ fn cross_scope_and_non_target_access_fail() {
         assert!(transfers.access(id, caller, Action::Claim, now).is_err());
         assert!(transfers.access(id, caller, Action::Ack, now).is_err());
     }
-    for action in [Action::Status, Action::Finish, Action::Cancel] {
+    for action in [
+        Action::Status,
+        Action::Finish,
+        Action::Finalize,
+        Action::Abandon,
+        Action::Cancel,
+    ] {
         assert!(transfers.access(id, foreign, action, now).is_err());
+    }
+    for action in [Action::Finalize, Action::Abandon] {
+        assert!(transfers.access(id, source, action, now).is_err());
     }
     assert!(transfers.access(id, target, Action::Finish, now).is_err());
     assert!(transfers
@@ -91,7 +100,24 @@ fn claim_is_not_confirmation_and_finish_survives_a_lost_reply() {
             HandoffPhase::Accepted
         );
     }
+    assert!(transfers.access(id, target, Action::Finalize, now).is_err());
     for action in [Action::Finish, Action::Status, Action::Finish, Action::Cancel] {
+        assert_eq!(
+            phase(&mut transfers, id, source, action, now),
+            HandoffPhase::Finalizing
+        );
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            phase(&mut transfers, id, target, Action::Finalize, now),
+            HandoffPhase::Finished
+        );
+    }
+    assert_eq!(
+        phase(&mut transfers, id, target, Action::Abandon, now),
+        HandoffPhase::Finished
+    );
+    for action in [Action::Finish, Action::Status, Action::Cancel] {
         assert_eq!(
             phase(&mut transfers, id, source, action, now),
             HandoffPhase::Finished
@@ -112,10 +138,11 @@ fn destruction_clears_only_the_exact_instance_and_never_fabricates_success() {
     let now = Instant::now();
     let (source, target) = (endpoint(None), endpoint(None));
     let mut transfers = Transfers::default();
-    for (closed, accepted, expected) in [
-        (source, false, HandoffPhase::SourceClosed),
-        (source, true, HandoffPhase::SourceClosedAfterAcceptance),
-        (target, true, HandoffPhase::TargetClosed),
+    for (closed, accepted, finalizing, expected) in [
+        (source, false, false, HandoffPhase::SourceClosed),
+        (source, true, false, HandoffPhase::SourceClosedAfterAcceptance),
+        (source, true, true, HandoffPhase::SourceClosedAfterAcceptance),
+        (target, true, false, HandoffPhase::TargetClosed),
     ] {
         let id = Uuid::new_v4();
         transfers
@@ -124,6 +151,9 @@ fn destruction_clears_only_the_exact_instance_and_never_fabricates_success() {
         if accepted {
             phase(&mut transfers, id, target, Action::Claim, now);
             phase(&mut transfers, id, target, Action::Ack, now);
+        }
+        if finalizing {
+            phase(&mut transfers, id, source, Action::Finish, now);
         }
         transfers.window_closed(endpoint(None), now);
         assert!(transfers.snapshot_bytes > 0);
@@ -139,7 +169,9 @@ fn destruction_clears_only_the_exact_instance_and_never_fabricates_success() {
             phase(&mut transfers, id, survivor, Action::Status, close_at),
             expected
         );
-        let retry = if closed == source {
+        let retry = if finalizing {
+            Action::Finalize
+        } else if closed == source {
             Action::Ack
         } else {
             Action::Finish
@@ -186,6 +218,18 @@ fn acceptance_survives_cancel_and_the_active_and_terminal_deadlines() {
         phase(&mut transfers, id, target, Action::Claim, at),
         HandoffPhase::Accepted
     );
+    assert_eq!(
+        phase(&mut transfers, id, source, Action::Finish, at),
+        HandoffPhase::Finalizing
+    );
+    transfers.sweep(at + TERMINAL_TTL);
+    assert_eq!(
+        phase(&mut transfers, id, target, Action::Cancel, at + TERMINAL_TTL),
+        HandoffPhase::Finalizing
+    );
+    assert!(transfers.snapshot_bytes > 0);
+    let at = at + TERMINAL_TTL;
+    phase(&mut transfers, id, target, Action::Finalize, at);
     for (caller, action) in [
         (source, Action::Finish),
         (target, Action::Status),
@@ -247,8 +291,9 @@ fn unresolved_acceptance_blocks_reverse_and_overlapping_transfers() {
     }
     assert_eq!(
         phase(&mut transfers, id, source, Action::Finish, late),
-        HandoffPhase::Finished
+        HandoffPhase::Finalizing
     );
+    phase(&mut transfers, id, target, Action::Finalize, late);
     transfers
         .begin(
             Uuid::new_v4(),
@@ -259,11 +304,11 @@ fn unresolved_acceptance_blocks_reverse_and_overlapping_transfers() {
 }
 
 #[test]
-fn target_destroyed_before_finish_is_distinct_from_destroyed_after_commit() {
+fn target_destroyed_before_finalization_is_distinct_from_destroyed_after_commit() {
     let (source, target) = (endpoint(None), endpoint(None));
     let now = Instant::now();
     let late = now + ACTIVE_TTL + TERMINAL_TTL;
-    for finish_first in [false, true] {
+    for (finish_first, finalize_first) in [(false, false), (true, false), (true, true)] {
         let mut transfers = Transfers::default();
         let id = Uuid::new_v4();
         transfers
@@ -275,8 +320,11 @@ fn target_destroyed_before_finish_is_distinct_from_destroyed_after_commit() {
         if finish_first {
             phase(&mut transfers, id, source, Action::Finish, late);
         }
+        if finalize_first {
+            phase(&mut transfers, id, target, Action::Finalize, late);
+        }
         transfers.window_closed(target, late);
-        let expected = if finish_first {
+        let expected = if finalize_first {
             HandoffPhase::Finished
         } else {
             HandoffPhase::TargetClosed
@@ -286,6 +334,105 @@ fn target_destroyed_before_finish_is_distinct_from_destroyed_after_commit() {
         }
         assert_eq!(transfers.snapshot_bytes, 0);
     }
+}
+
+#[test]
+fn target_abandon_releases_snapshot_and_fences_delayed_calls() {
+    let (source, target) = (endpoint(None), endpoint(None));
+    let now = Instant::now();
+    let late = now + ACTIVE_TTL + TERMINAL_TTL;
+    for initial in [
+        HandoffPhase::Claimed,
+        HandoffPhase::Accepted,
+        HandoffPhase::Finalizing,
+    ] {
+        let mut transfers = Transfers::default();
+        let id = Uuid::new_v4();
+        transfers
+            .begin(id, offer(source, target, "tab", now), json!("draft"))
+            .unwrap();
+        phase(&mut transfers, id, target, Action::Claim, now);
+        if initial != HandoffPhase::Claimed {
+            phase(&mut transfers, id, target, Action::Ack, now);
+        }
+        if initial == HandoffPhase::Finalizing {
+            phase(&mut transfers, id, source, Action::Finish, now);
+        }
+        let at = if initial == HandoffPhase::Claimed {
+            now
+        } else {
+            late
+        };
+        transfers.sweep(at);
+        assert_eq!(
+            phase(&mut transfers, id, source, Action::Status, at),
+            initial
+        );
+        for (caller, action) in [
+            (target, Action::Abandon),
+            (source, Action::Finish),
+            (target, Action::Ack),
+            (target, Action::Finalize),
+            (target, Action::Abandon),
+        ] {
+            assert_eq!(
+                phase(&mut transfers, id, caller, action, at),
+                HandoffPhase::Abandoned
+            );
+        }
+        assert_eq!(transfers.snapshot_bytes, 0);
+        assert!(transfers.access(id, target, Action::Claim, at).is_err());
+    }
+}
+
+#[test]
+fn finalize_and_abandon_race_to_one_immutable_result() {
+    let (source, target) = (endpoint(None), endpoint(None));
+    let now = Instant::now();
+    let id = Uuid::new_v4();
+    let mut transfers = Transfers::default();
+    transfers
+        .begin(id, offer(source, target, "tab", now), json!("draft"))
+        .unwrap();
+    phase(&mut transfers, id, target, Action::Claim, now);
+    phase(&mut transfers, id, target, Action::Ack, now);
+    phase(&mut transfers, id, source, Action::Finish, now);
+    let transfers = Mutex::new(transfers);
+    let start = Barrier::new(2);
+    let (finalized, abandoned) = thread::scope(|scope| {
+        let finalize = scope.spawn(|| {
+            start.wait();
+            phase(
+                &mut transfers.lock().unwrap(),
+                id,
+                target,
+                Action::Finalize,
+                now,
+            )
+        });
+        let abandon = scope.spawn(|| {
+            start.wait();
+            phase(
+                &mut transfers.lock().unwrap(),
+                id,
+                target,
+                Action::Abandon,
+                now,
+            )
+        });
+        (finalize.join().unwrap(), abandon.join().unwrap())
+    });
+    assert_eq!(finalized, abandoned);
+    assert!(matches!(
+        finalized,
+        HandoffPhase::Finished | HandoffPhase::Abandoned
+    ));
+    let mut transfers = transfers.into_inner().unwrap();
+    assert_eq!(
+        phase(&mut transfers, id, source, Action::Finish, now),
+        finalized
+    );
+    assert_eq!(transfers.snapshot_bytes, 0);
 }
 
 #[test]
@@ -336,6 +483,11 @@ fn mutex_serializes_competing_begins_and_claim_finish_cancel() {
         }
     });
     let mut transfers = transfers.into_inner().unwrap();
+    assert_eq!(
+        phase(&mut transfers, id, source, Action::Status, now),
+        HandoffPhase::Finalizing
+    );
+    phase(&mut transfers, id, target, Action::Finalize, now);
     let terminal = phase(&mut transfers, id, source, Action::Status, now);
     assert_eq!(terminal, HandoffPhase::Finished);
     assert_eq!(phase(&mut transfers, id, source, Action::Finish, now), terminal);
@@ -379,7 +531,7 @@ fn exact_byte_limit_uses_encoded_size_and_global_limit_is_reclaimed() {
 }
 
 #[test]
-fn capacity_preserves_acceptance_and_reclaims_finished_records_after_retention() {
+fn capacity_preserves_acceptance_and_reclaims_abandoned_records_after_retention() {
     let (source, target) = (endpoint(None), endpoint(None));
     let now = Instant::now();
     let mut transfers = Transfers::default();
@@ -407,7 +559,10 @@ fn capacity_preserves_acceptance_and_reclaims_finished_records_after_retention()
     transfers.sweep(late);
     assert_eq!(transfers.records.len(), MAX_RECORDS);
     assert_eq!(transfers.snapshot_bytes, MAX_RECORDS * b"null".len());
-    phase(&mut transfers, first, source, Action::Finish, late);
+    assert_eq!(
+        phase(&mut transfers, first, target, Action::Abandon, late),
+        HandoffPhase::Abandoned
+    );
     assert_eq!(transfers.snapshot_bytes, (MAX_RECORDS - 1) * b"null".len());
     let after_retention = late + TERMINAL_TTL;
     transfers.sweep(after_retention);

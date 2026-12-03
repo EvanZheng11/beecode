@@ -1,11 +1,13 @@
 //! 源窗口在抓取快照前冻结修改并保留原件；目标窗口按交接 ID 暂存，
-//! 完整恢复且能阻止关闭、修改和再拖动后才 ack。源确认 Finished 后
-//! 退役原件，再通知目标；目标确认 Finished 和源已退役后才开放编辑
-//! 和再次拖动。源只能在退役后注销空窗。
-//! 两端在交接期间阻止关闭、重载和覆盖暂存；提交后目标按未保存内容
-//! 的正常规则处理关闭。窗口被强制销毁或应用退出时，内存协议无法保全草稿。
-//! Canceled、Expired 或 TargetClosed 允许仍持有原件的源解除冻结；
+//! 完整恢复且能阻止关闭、修改和再拖动后才 ack。源请求 finish，目标
+//! 复核暂存后 finalize。源确认 Finished 后退役原件，再通知目标；
+//! 目标确认 Finished 和源已退役后才开放编辑和再次拖动。
+//! 源只能在退役后注销空窗；目标开放编辑后才恢复正常关闭规则。
+//! 两端在此之前阻止关闭、重载和覆盖暂存。强制销毁或应用退出可能丢失草稿。
+//! Canceled、Expired、Abandoned 或 TargetClosed 允许仍持有原件的源解除冻结；
 //! SourceClosedAfterAcceptance 要求目标保留暂存并进入恢复流程。
+//! 目标须串行处理 finalize 和 abandon。撤销时先移除暂存并禁止迟到的
+//! claim/ack 恢复它，保留不可发布的恢复副本直到观察到明确终态。
 //! 查不到结果时保留现有内容与编辑锁，等待核对，不能重发 begin 或自动交还所有权。
 //! 快照超限时保留原件，只能改用可完整恢复的元数据或放弃交接。
 
@@ -38,7 +40,9 @@ pub enum HandoffPhase {
     Offered,
     Claimed,
     Accepted,
+    Finalizing,
     Finished,
+    Abandoned,
     Canceled,
     Expired,
     SourceClosed,
@@ -112,7 +116,10 @@ impl Transfers {
                     HandoffPhase::TargetClosed
                 } else if entry.source != endpoint {
                     return None;
-                } else if entry.phase == HandoffPhase::Accepted {
+                } else if matches!(
+                    entry.phase,
+                    HandoffPhase::Accepted | HandoffPhase::Finalizing
+                ) {
                     HandoffPhase::SourceClosedAfterAcceptance
                 } else {
                     HandoffPhase::SourceClosed
@@ -212,9 +219,20 @@ impl Transfers {
                 HandoffPhase::Offered | HandoffPhase::Claimed => {
                     return Err(AppCommandError::invalid_input("目标窗口尚未确认接收页签"));
                 }
-                HandoffPhase::Accepted => self.terminate(id, HandoffPhase::Finished, now),
+                HandoffPhase::Accepted => entry.phase = HandoffPhase::Finalizing,
                 _ => {}
             },
+            Action::Finalize if target => match entry.phase {
+                HandoffPhase::Offered | HandoffPhase::Claimed | HandoffPhase::Accepted => {
+                    return Err(AppCommandError::invalid_input("源窗口尚未请求提交页签"));
+                }
+                HandoffPhase::Finalizing => self.terminate(id, HandoffPhase::Finished, now),
+                _ => {}
+            },
+            Action::Abandon if target && entry.snapshot.is_some() => {
+                self.terminate(id, HandoffPhase::Abandoned, now);
+            }
+            Action::Abandon if target => {}
             Action::Cancel if (source || target) && entry.phase.is_cancelable() => {
                 self.terminate(id, HandoffPhase::Canceled, now);
             }
@@ -234,6 +252,8 @@ enum Action {
     Claim,
     Ack,
     Finish,
+    Finalize,
+    Abandon,
     Cancel,
 }
 
@@ -528,6 +548,26 @@ pub fn finish_detached_tab_handoff(
     transfer_id: String,
 ) -> Result<HandoffPhase, AppCommandError> {
     Ok(access(&window, &state, &transfer_id, Action::Finish)?.phase)
+}
+
+/// 仅已复核暂存仍完整、且已启用关闭保护的目标可以提交。
+#[tauri::command]
+pub fn finalize_detached_tab_handoff(
+    window: WebviewWindow,
+    state: State<'_, DetachedTabHandoff>,
+    transfer_id: String,
+) -> Result<HandoffPhase, AppCommandError> {
+    Ok(access(&window, &state, &transfer_id, Action::Finalize)?.phase)
+}
+
+/// 仅目标可承诺放弃暂存，调用前必须阻止该 ID 继续恢复和提交。
+#[tauri::command]
+pub fn abandon_detached_tab_handoff(
+    window: WebviewWindow,
+    state: State<'_, DetachedTabHandoff>,
+    transfer_id: String,
+) -> Result<HandoffPhase, AppCommandError> {
+    Ok(access(&window, &state, &transfer_id, Action::Abandon)?.phase)
 }
 
 #[tauri::command]
