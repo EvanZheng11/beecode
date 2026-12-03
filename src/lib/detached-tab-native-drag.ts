@@ -72,6 +72,14 @@ export function endNativeDetachedTabDrag() {
   publishRelease({ gestureId: gesture.gestureId, tabId: gesture.tabId })
 }
 
+export function isNativeDetachedTabDragPending(tabId: string): boolean {
+  return (
+    gesture?.tabId === tabId &&
+    (gesture.endedAt === null ||
+      Date.now() - gesture.endedAt <= DROP_RECEIPT_MS)
+  )
+}
+
 export function consumeNativeDetachedTabDrag(
   id: string,
   intent: "drop" | "confirmDetach" = "drop"

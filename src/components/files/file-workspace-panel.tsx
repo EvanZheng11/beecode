@@ -23,6 +23,7 @@ import { useTabStore } from "@/contexts/tab-context"
 import { emitAttachFileToSession } from "@/lib/session-attachment-events"
 import { formatFileRangeLabel } from "@/lib/reference-link"
 import { findOwningFolder, splitAbsPath } from "@/lib/file-open-target"
+import { isNativeDetachedTabDragPending } from "@/lib/detached-tab-native-drag"
 import { buildMonacoModelPath } from "@/lib/monaco-model-path"
 import { useTrackMonacoModel } from "@/contexts/monaco-model-context"
 import { parseFileTabId } from "@/lib/file-tab-id"
@@ -1644,10 +1645,13 @@ function FileWorkspacePanelBody({ standalone }: { standalone: boolean }) {
     renderedContent,
   ])
 
+  const fileId = activeFileTab?.id
   useEffect(() => {
-    if (!isFileTab) return
+    if (!isFileTab || !fileId) return
 
     const saveOnDeactivation = () => {
+      // Wayland 的系统拖拽会抢走窗口焦点，页签草稿在交接时随页签转移。
+      if (isNativeDetachedTabDragPending(fileId)) return
       const guard = autoSaveGuardRef.current
       if (
         !guard.canEdit ||
@@ -1674,7 +1678,7 @@ function FileWorkspacePanelBody({ standalone }: { standalone: boolean }) {
       window.removeEventListener("blur", onWindowBlur)
       document.removeEventListener("visibilitychange", onVisibilityChange)
     }
-  }, [isFileTab, saveActiveFile])
+  }, [fileId, isFileTab, saveActiveFile])
 
   useEffect(() => {
     if (!isFileTab) return

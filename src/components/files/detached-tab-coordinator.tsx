@@ -487,17 +487,35 @@ export function DetachedTabCoordinator() {
             ? await resolveDetachedTabDrop()
             : explicitTarget
         if (disposed || drop?.label === label) return
-        const target =
-          drop?.label ??
-          (await getShellTransport().call<string>("open_detached_tabs_window"))
-        if (!drop) await readyWindow(owned, target)
-        if (disposed) return
         const result = workspace.current.actions.prepareWorkspaceTabHandoff({
           windowId: label,
           tabId,
         })
         if (!result.ok) return
         const { prepared } = result
+        const id = prepared.transferId
+        const abort = () =>
+          workspace.current.actions.abortWorkspaceTabHandoff({
+            windowId: label,
+            transferId: id,
+          })
+        let target: string
+        try {
+          // 创建新窗口会使源窗口失焦。此时源缓冲已冻结，可保留未保存的状态。
+          target =
+            drop?.label ??
+            (await getShellTransport().call<string>(
+              "open_detached_tabs_window"
+            ))
+          if (!drop) await readyWindow(owned, target)
+        } catch (error) {
+          abort()
+          throw error
+        }
+        if (disposed) {
+          abort()
+          return
+        }
         const requiresLiveBrowser =
           prepared.snapshot.tab.kind === "browser" &&
           Boolean(getBrowserTabState(tabId))
@@ -507,7 +525,6 @@ export function DetachedTabCoordinator() {
           index: drop?.index,
           requiresLiveBrowser,
         }
-        const id = prepared.transferId
         try {
           await beginDetachedTabHandoff({
             targetWindow: target,
@@ -520,10 +537,7 @@ export function DetachedTabCoordinator() {
           // 结构化命令拒绝且没有记录，才确认本次 begin 没有交接对象。
           const phase = await query(id)
           if (!phase && error && typeof error === "object" && "code" in error) {
-            workspace.current.actions.abortWorkspaceTabHandoff({
-              windowId: label,
-              transferId: id,
-            })
+            abort()
             return
           }
         }

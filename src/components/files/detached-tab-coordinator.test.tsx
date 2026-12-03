@@ -306,10 +306,15 @@ describe("DetachedTabCoordinator", () => {
       accepted: true,
       remoteConnectionId: null,
     })
-    state.actions.prepareWorkspaceTabHandoff.mockReturnValue({ ok: false })
+    state.actions.prepareWorkspaceTabHandoff.mockReturnValue({
+      ok: true,
+      prepared,
+    })
     state.call.mockImplementation(async (command: string) => {
       if (command === "list_incoming_detached_tab_handoffs") return []
       if (command === "open_detached_tabs_window") return "detached-tabs-new"
+      if (command === "begin_detached_tab_handoff") return transferId
+      if (command === "status_detached_tab_handoff") return "canceled"
       throw new Error(command)
     })
     render(<DetachedTabCoordinator />)
@@ -335,6 +340,51 @@ describe("DetachedTabCoordinator", () => {
     )
     expect(state.call).toHaveBeenCalledWith("open_detached_tabs_window")
     expect(state.call).not.toHaveBeenCalledWith("detached_tab_hit_test")
+  })
+
+  it("先冻结草稿再开窗口，创建失败会解冻", async () => {
+    state.tabs = [prepared.snapshot.tab]
+    state.consumeNativeDrag.mockReturnValue(prepared.tabId)
+    state.actions.prepareWorkspaceTabHandoff.mockReturnValue({
+      ok: true,
+      prepared,
+    })
+    state.call.mockImplementation(async (command: string) => {
+      if (command === "list_incoming_detached_tab_handoffs") return []
+      if (command === "open_detached_tabs_window") {
+        throw new Error("窗口创建失败")
+      }
+      throw new Error(command)
+    })
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.nativeDrop).toBeDefined())
+    state.nativeDrop?.({
+      sourceWindow: "main",
+      gestureId: "native-gesture",
+      index: null,
+    })
+    await waitFor(() =>
+      expect(state.actions.abortWorkspaceTabHandoff).toHaveBeenCalledWith({
+        windowId: "main",
+        transferId,
+      })
+    )
+    expect(state.actions.prepareWorkspaceTabHandoff).toHaveBeenCalledWith({
+      windowId: "main",
+      tabId: prepared.tabId,
+    })
+    const openCall = state.call.mock.calls.findIndex(
+      ([command]) => command === "open_detached_tabs_window"
+    )
+    expect(
+      state.actions.prepareWorkspaceTabHandoff.mock.invocationCallOrder[0]
+    ).toBeLessThan(state.call.mock.invocationCallOrder[openCall])
+    expect(
+      state.call.mock.calls.some(
+        ([command]) => command === "begin_detached_tab_handoff"
+      )
+    ).toBe(false)
   })
 
   it("收到迟到的落点回执时撤掉确认入口", async () => {

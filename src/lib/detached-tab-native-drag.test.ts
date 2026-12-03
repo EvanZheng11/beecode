@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   consumeNativeDetachedTabDrag,
   endNativeDetachedTabDrag,
+  isNativeDetachedTabDragPending,
   startNativeDetachedTabDrag,
   subscribeNativeDetachedTabRelease,
 } from "./detached-tab-native-drag"
@@ -31,9 +32,12 @@ describe("Wayland 页签拖拽凭证", () => {
 
   it("只发送窗口标识和一次性凭证，松手事件不消耗凭证", () => {
     const id = start()
+    expect(isNativeDetachedTabDragPending("file:%2Fsome-file")).toBe(true)
     endNativeDetachedTabDrag()
+    expect(isNativeDetachedTabDragPending("file:%2Fsome-file")).toBe(true)
     expect(consumeNativeDetachedTabDrag("different-gesture")).toBeNull()
     expect(consumeNativeDetachedTabDrag(id)).toBe("file:%2Fsome-file")
+    expect(isNativeDetachedTabDragPending("file:%2Fsome-file")).toBe(false)
     expect(consumeNativeDetachedTabDrag(id)).toBeNull()
   })
 
@@ -42,6 +46,7 @@ describe("Wayland 页签拖拽凭证", () => {
     const id = start()
     endNativeDetachedTabDrag()
     vi.advanceTimersByTime(5001)
+    expect(isNativeDetachedTabDragPending("file:%2Fsome-file")).toBe(false)
     expect(consumeNativeDetachedTabDrag(id)).toBeNull()
     expect(consumeNativeDetachedTabDrag(id, "confirmDetach")).toBe(
       "file:%2Fsome-file"
