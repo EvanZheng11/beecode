@@ -1,6 +1,6 @@
 use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
 };
@@ -13,8 +13,9 @@ use webview2_com::{
         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+        COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
     },
-    NavigationStartingEventHandler, ProcessFailedEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, ProcessFailedEventHandler,
 };
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
@@ -38,6 +39,7 @@ struct Observers {
     webview: ICoreWebView2,
     navigation: Option<i64>,
     content_loading: Option<i64>,
+    navigation_completed: Option<i64>,
     process: Option<i64>,
     subclass_installed: bool,
 }
@@ -55,6 +57,9 @@ impl Drop for Observers {
             }
             if let Some(token) = self.content_loading {
                 let _ = self.webview.remove_ContentLoading(token);
+            }
+            if let Some(token) = self.navigation_completed {
+                let _ = self.webview.remove_NavigationCompleted(token);
             }
             if let Some(token) = self.process {
                 let _ = self.webview.remove_ProcessFailed(token);
@@ -119,6 +124,53 @@ fn lost_host_renderer(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
     )
 }
 
+#[derive(Default)]
+struct Navigation {
+    accept_initial_commit: bool,
+    latest: Option<u64>,
+    provisional: HashSet<u64>,
+    can_restore: bool,
+}
+
+impl Navigation {
+    fn started(&mut self, id: u64) {
+        self.accept_initial_commit = false;
+        if self.latest.is_none() {
+            self.can_restore = true;
+        }
+        // 重定向沿用同一 ID，旧导航的重定向不替换当前导航。
+        if self.provisional.insert(id) {
+            self.latest = Some(id);
+        }
+    }
+
+    fn content_loading(&mut self, id: u64) -> Option<bool> {
+        let observed_start = self.provisional.remove(&id);
+        if self.accept_initial_commit
+            || self.latest == Some(id)
+            || (self.latest.is_none() && observed_start)
+        {
+            *self = Self::default();
+            Some(true)
+        } else if self.latest.is_some() {
+            // 另一导航提交后，不能再用当前导航的取消结果恢复旧文档。
+            self.can_restore = false;
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    fn completed(&mut self, id: u64, canceled: bool) -> Option<bool> {
+        if !self.provisional.remove(&id) || self.latest != Some(id) {
+            return None;
+        }
+        self.latest = None;
+        // 旧导航尚未退出 provisional 阶段时，不能确认当前文档会保留。
+        Some(canceled && self.can_restore && self.provisional.is_empty())
+    }
+}
+
 /// HWND 销毁时同步清理，无需按 label 手动解绑。
 pub(super) fn install(platform: PlatformWebview, host: Host) -> Result<(), String> {
     let hwnd = host.window.hwnd().map_err(|e| e.to_string())?;
@@ -153,21 +205,28 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
         webview: core,
         navigation: None,
         content_loading: None,
+        navigation_completed: None,
         process: None,
         subclass_installed: false,
     };
     let mut token = 0;
-    // 首次 NavigationStarting 可能早于宿主构建返回。此时仍可接受同一
-    // 原生实例的 ContentLoading。观察到新导航后，只接受最新的 ID。
-    let pending = Rc::new(Cell::new(Ok(None)));
+    // 首次 NavigationStarting 可能早于安装，仍接受该实例首次提交。
+    let pending = Rc::new(RefCell::new(Navigation {
+        accept_initial_commit: true,
+        ..Navigation::default()
+    }));
     let navigation_host = host.clone();
     let navigation_pending = pending.clone();
     let navigation = NavigationStartingEventHandler::create(Box::new(move |_, args| {
         navigation_host.with_current(|host| {
             let mut id = 0;
-            let id_read = args.is_some_and(|args| unsafe { args.NavigationId(&mut id) }.is_ok());
-            navigation_pending.set(if id_read { Ok(Some(id)) } else { Err(()) });
-            host.reset();
+            if args.is_some_and(|args| unsafe { args.NavigationId(&mut id) }.is_ok()) {
+                navigation_pending.borrow_mut().started(id);
+                host.set_navigation_pending(true);
+            } else {
+                *navigation_pending.borrow_mut() = Navigation::default();
+                host.document_lost();
+            }
         });
         Ok(())
     }));
@@ -184,21 +243,24 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
     let commit_host = host.clone();
     let commit_pending = pending.clone();
     let commit = ContentLoadingEventHandler::create(Box::new(move |_, args| {
-        let Some(args) = args else { return Ok(()) };
         commit_host.with_current(|host| {
             let mut id = 0;
             // Wry 的 Started 回调丢弃了原生事件的错误页标记和导航 ID。
-            if unsafe { args.NavigationId(&mut id) }.is_err()
-                || !commit_pending
-                    .get()
-                    .is_ok_and(|pending_id| pending_id.is_none_or(|pending| pending == id))
-            {
+            let Some(args) = args.filter(|args| unsafe { args.NavigationId(&mut id) }.is_ok())
+            else {
+                *commit_pending.borrow_mut() = Navigation::default();
+                host.page_committed(false);
                 return;
+            };
+            let allow_startup = commit_pending.borrow_mut().content_loading(id);
+            if let Some(allow_startup) = allow_startup {
+                let mut is_error = windows::core::BOOL::default();
+                host.page_committed(
+                    allow_startup
+                        && unsafe { args.IsErrorPage(&mut is_error) }.is_ok()
+                        && !is_error.as_bool(),
+                );
             }
-            let mut is_error = windows::core::BOOL::default();
-            host.page_committed(
-                unsafe { args.IsErrorPage(&mut is_error) }.is_ok() && !is_error.as_bool(),
-            );
         });
         Ok(())
     }));
@@ -207,19 +269,55 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
         .map_err(|e| format!("cannot observe host document commit: {e}"))?;
     observer.content_loading = Some(token);
 
+    let completed_host = host.clone();
+    let completed_pending = pending.clone();
+    let completed = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        completed_host.with_current(|host| {
+            let mut id = 0;
+            if unsafe { args.NavigationId(&mut id) }.is_err() {
+                return;
+            }
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            let mut success = windows::core::BOOL::default();
+            // 被取消的 provisional 导航会完成，但没有 ContentLoading。
+            let canceled = unsafe { args.IsSuccess(&mut success) }.is_ok()
+                && !success.as_bool()
+                && unsafe { args.WebErrorStatus(&mut status) }.is_ok()
+                && status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+            let restore = completed_pending.borrow_mut().completed(id, canceled);
+            if let Some(restore) = restore {
+                if restore {
+                    host.set_navigation_pending(false);
+                } else {
+                    host.document_lost();
+                }
+            }
+        });
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe {
+        observer
+            .webview
+            .add_NavigationCompleted(&completed, &mut token)
+    }
+    .map_err(|e| format!("cannot observe host navigation completion: {e}"))?;
+    observer.navigation_completed = Some(token);
+
     let process_host = host.clone();
     let process = ProcessFailedEventHandler::create(Box::new(move |_, args| {
         let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-        if args.is_none_or(|args| unsafe { args.ProcessFailedKind(&mut kind) }.is_err()) {
-            process_host.with_current(Host::reset);
-        } else if lost_host_renderer(kind) {
-            process_host.with_current(|host| {
-                pending.set(Err(()));
+        let known = args.is_some_and(|args| unsafe { args.ProcessFailedKind(&mut kind) }.is_ok());
+        process_host.with_current(|host| {
+            if !known || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+                *pending.borrow_mut() = Navigation::default();
+                host.reset();
+            } else if lost_host_renderer(kind) {
+                *pending.borrow_mut() = Navigation::default();
                 host.document_lost();
-            });
-        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
-            process_host.with_current(Host::reset);
-        }
+            }
+        });
         Ok(())
     }));
     let mut token = 0;
@@ -246,6 +344,65 @@ mod tests {
         COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
     };
+
+    #[test]
+    fn only_current_canceled_navigation_can_restore() {
+        let mut pending = Navigation::default();
+        pending.started(1);
+        pending.started(2);
+        pending.started(1);
+        pending.started(2);
+        assert_eq!(pending.completed(1, true), None);
+        assert_eq!(pending.completed(2, true), Some(true));
+        assert_eq!(pending.completed(2, true), None);
+
+        pending.started(3);
+        assert_eq!(pending.completed(3, false), Some(false));
+    }
+
+    #[test]
+    fn document_commit_disarms_cancellation_recovery() {
+        let mut pending = Navigation {
+            accept_initial_commit: true,
+            ..Navigation::default()
+        };
+        assert_eq!(pending.content_loading(1), Some(true));
+        assert_eq!(pending.completed(1, true), None);
+
+        // 正常页和错误页都经过这一转换，后续取消不能恢复旧文档。
+        pending.started(2);
+        assert_eq!(pending.content_loading(2), Some(true));
+        assert_eq!(pending.completed(2, true), None);
+    }
+
+    #[test]
+    fn overlapping_commit_invalidates_the_previous_document() {
+        let mut pending = Navigation::default();
+        pending.started(1);
+        pending.started(2);
+        assert_eq!(pending.content_loading(1), Some(false));
+        assert_eq!(pending.completed(1, true), None);
+        assert_eq!(pending.completed(2, true), Some(false));
+    }
+
+    #[test]
+    fn current_cancellation_cannot_restore_while_an_older_navigation_may_commit() {
+        let mut pending = Navigation::default();
+        pending.started(1);
+        pending.started(2);
+        assert_eq!(pending.completed(2, true), Some(false));
+        assert_eq!(pending.content_loading(1), Some(true));
+        assert_eq!(pending.completed(1, true), None);
+    }
+
+    #[test]
+    fn renderer_loss_discards_pending_navigation() {
+        let mut pending = Navigation::default();
+        pending.started(1);
+        pending = Navigation::default();
+        assert_eq!(pending.content_loading(1), None);
+        assert_eq!(pending.completed(1, true), None);
+    }
 
     #[test]
     fn only_host_process_exit_loses_the_document() {
