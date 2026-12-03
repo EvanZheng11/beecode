@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { BrowserWorkspaceTab } from "@/contexts/workspace-context"
 import enMessages from "@/i18n/messages/en.json"
-import type { BrowserTabState, PageHandoff } from "@/lib/browser/types"
+import {
+  BROWSER_PICK_ELEMENT_REQUEST,
+  type BrowserTabState,
+  type PageHandoff,
+} from "@/lib/browser/types"
 import {
   ATTACH_PAGE_TO_SESSION_EVENT,
   type AttachPageToSessionDetail,
@@ -19,7 +23,9 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   info: vi.fn(),
   activeTabId: "conv-1" as string | null,
+  isMac: false,
 }))
+vi.mock("@/hooks/use-is-mac", () => ({ useIsMac: () => mocks.isMac }))
 vi.mock("@/lib/browser/browser-api", () => ({
   browserPickElement: mocks.pick,
   browserPickCancel: mocks.pickCancel,
@@ -105,10 +111,13 @@ function handoff(over: Partial<PageHandoff> = {}): PageHandoff {
   }
 }
 
-function wrap() {
+function wrap(tabState: BrowserTabState | null = state()) {
   return render(
     <NextIntlClientProvider locale="en" messages={enMessages}>
-      <BrowserSendToChatControl tab={tab} state={state()} />
+      <div data-browser-tab-view="">
+        <input aria-label="Address" />
+        <BrowserSendToChatControl tab={tab} state={tabState} />
+      </div>
     </NextIntlClientProvider>
   )
 }
@@ -168,6 +177,7 @@ describe("sending a page to the chat", () => {
   beforeEach(() => {
     resetBrowserTabStoreForTests()
     mocks.activeTabId = "conv-1"
+    mocks.isMac = false
     for (const fn of [
       mocks.pick,
       mocks.pickCancel,
@@ -218,6 +228,84 @@ describe("sending a page to the chat", () => {
     expect(seen[0].image?.type).toBe("image/png")
     expect(seen[0].image?.name).toBe("button-export.png")
     expect(mocks.success).toHaveBeenCalledWith("Added to the chat")
+  })
+
+  it.each([
+    { isMac: false, label: "Ctrl+Shift+C", aria: "Control+Shift+C" },
+    { isMac: true, label: "⌘⇧C", aria: "Meta+Shift+C" },
+  ])("shows and handles $label inside the browser view", async (platform) => {
+    mocks.isMac = platform.isMac
+    mocks.pick.mockResolvedValue(handoff({ label: "button#export" }))
+    const seen = captureAttachEvents()
+    wrap()
+    await openMenu()
+    const item = screen.getByRole("menuitem", { name: "Pick an element…" })
+    expect(item.getAttribute("aria-keyshortcuts")).toBe(platform.aria)
+    expect(item.textContent).toContain(platform.label)
+    await closeMenu()
+
+    const address = screen.getByRole("textbox", { name: "Address" })
+    const shortcut = {
+      key: "C",
+      shiftKey: true,
+      metaKey: platform.isMac,
+      ctrlKey: !platform.isMac,
+    }
+    fireEvent.keyDown(document.body, shortcut)
+    fireEvent.keyDown(address, { ...shortcut, shiftKey: false })
+    fireEvent.keyDown(address, { ...shortcut, altKey: true })
+    fireEvent.keyDown(address, { ...shortcut, repeat: true })
+    fireEvent.keyDown(address, {
+      ...shortcut,
+      metaKey: !platform.isMac,
+      ctrlKey: platform.isMac,
+    })
+    expect(mocks.pick).not.toHaveBeenCalled()
+
+    await act(async () => {
+      expect(fireEvent.keyDown(address, shortcut)).toBe(false)
+    })
+    expect(mocks.pick).toHaveBeenCalledExactlyOnceWith("abc")
+    expect(seen).toMatchObject([{ tabId: "conv-1", label: "button#export" }])
+  })
+
+  it("only starts one pick for the matching native tab and ready conversation", async () => {
+    const requestPick = (tabId: string) =>
+      window.dispatchEvent(
+        new CustomEvent(BROWSER_PICK_ELEMENT_REQUEST, {
+          detail: tabId,
+          cancelable: true,
+        })
+      )
+
+    mocks.activeTabId = null
+    const noConversation = wrap()
+    requestPick("abc")
+    noConversation.unmount()
+
+    mocks.activeTabId = "conv-1"
+    const noPage = wrap(null)
+    requestPick("abc")
+    noPage.unmount()
+
+    const otherWindow = wrap(state({ ownerWindow: "another-window" }))
+    requestPick("abc")
+    otherWindow.unmount()
+    expect(mocks.pick).not.toHaveBeenCalled()
+
+    mocks.pick.mockResolvedValue(handoff({ label: "button#export" }))
+    const seen = captureAttachEvents()
+    wrap()
+    // 文件栏和抽屉可以同时有同一个标签的控件。
+    wrap()
+    requestPick("another-tab")
+    expect(mocks.pick).not.toHaveBeenCalled()
+    await act(async () => {
+      requestPick("abc")
+      requestPick("abc")
+    })
+    expect(mocks.pick).toHaveBeenCalledExactlyOnceWith("abc")
+    expect(seen).toMatchObject([{ tabId: "conv-1", label: "button#export" }])
   })
 
   it("says nothing to the composer when the person calls the pick off", async () => {

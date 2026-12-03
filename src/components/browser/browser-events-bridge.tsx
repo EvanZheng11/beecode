@@ -50,6 +50,7 @@ import {
   BROWSER_EGRESS_EVENT,
   BROWSER_NAVIGATION_BLOCKED_EVENT,
   BROWSER_OPEN_REQUEST_EVENT,
+  BROWSER_PICK_ELEMENT_REQUEST,
   BROWSER_POPUP_EVENT,
   BROWSER_SHORTCUT_EVENT,
   BROWSER_STATE_EVENT,
@@ -274,6 +275,13 @@ export function BrowserEventsBridge() {
           (payload) => {
             if (payload.shortcut === "find") {
               requestBrowserFind(browserWorkspaceTabId(payload.tabId))
+            } else if (payload.shortcut === "pick-element") {
+              window.dispatchEvent(
+                new CustomEvent<string>(BROWSER_PICK_ELEMENT_REQUEST, {
+                  detail: payload.tabId,
+                  cancelable: true,
+                })
+              )
             }
           }
         ),

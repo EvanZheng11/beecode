@@ -1,6 +1,12 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react"
 
 import {
   Bug,
@@ -18,10 +24,12 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useTabStore } from "@/contexts/tab-context"
 import type { BrowserWorkspaceTab } from "@/contexts/workspace-context"
+import { useIsMac } from "@/hooks/use-is-mac"
 import {
   browserPageCapture,
   browserPageConsole,
@@ -30,13 +38,24 @@ import {
 } from "@/lib/browser/browser-api"
 import { useBrowserConsoleErrors } from "@/lib/browser/browser-tab-store"
 import { captureFile } from "@/lib/browser/capture-file"
-import type { BrowserTabState, PageHandoff } from "@/lib/browser/types"
+import {
+  BROWSER_PICK_ELEMENT_REQUEST,
+  type BrowserTabState,
+  type PageHandoff,
+} from "@/lib/browser/types"
+import { getCurrentWindowLabel } from "@/lib/browser/window-label"
 import { browserTabBackendId } from "@/lib/file-tab-id"
+import {
+  formatShortcutLabel,
+  matchShortcutEvent,
+} from "@/lib/keyboard-shortcuts"
 import { emitAttachPageToSession } from "@/lib/session-attachment-events"
 import { cn } from "@/lib/utils"
 
 import { openScreenshotMarkup } from "./browser-screenshot-markup"
 import { FIELD_BTN, FIELD_PILL } from "./browser-toolbar-buttons"
+
+const PICK_ELEMENT_SHORTCUT = "mod+shift+c"
 
 /**
  * "Send to chat": the other direction from the agent share control next to it.
@@ -91,7 +110,10 @@ export function BrowserSendToChatControl({
   const backendId = browserTabBackendId(tab.id)
   const conversationTabId = useTargetConversation()
   const marked = useBrowserConsoleErrors(tab.id)
+  const isMac = useIsMac()
   const [picking, setPicking] = useState(false)
+  const armed = useRef(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   // What the tab's console actually holds, asked when the menu opens. The
   // mark above is a live hint and drives the dot; this is the answer the menu
   // acts on, so a mark that was missed (an error printed before this document
@@ -147,13 +169,60 @@ export function BrowserSendToChatControl({
   )
 
   const pick = useCallback(() => {
-    if (!backendId || !conversationTabId) return
+    if (!ready || !backendId || !conversationTabId) return false
+    if (armed.current) return true
+    armed.current = true
     setPicking(true)
     void browserPickElement(backendId)
       .then((handoff) => deliver(handoff, t("chipElement"), "element"))
       .catch(failed)
-      .finally(() => setPicking(false))
-  }, [backendId, conversationTabId, deliver, failed, t])
+      .finally(() => {
+        armed.current = false
+        setPicking(false)
+      })
+    return true
+  }, [ready, backendId, conversationTabId, deliver, failed, t])
+
+  const onPickKeyDown = useCallback(
+    (event: KeyboardEvent | ReactKeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return
+      const primaryModifier = isMac ? event.metaKey : event.ctrlKey
+      const otherModifier = isMac ? event.ctrlKey : event.metaKey
+      if (!primaryModifier || otherModifier) return
+      if (!matchShortcutEvent(event, PICK_ELEMENT_SHORTCUT)) return
+      if (pick()) event.preventDefault()
+    },
+    [isMac, pick]
+  )
+
+  const ownerWindow = state?.ownerWindow
+  useEffect(() => {
+    const view = buttonRef.current?.closest<HTMLDivElement>(
+      "[data-browser-tab-view]"
+    )
+    // 地址栏等应用控件在这个视图内。网页有独立焦点，由原生事件桥转发。
+    const onNativePick = (event: Event) => {
+      if (event.defaultPrevented || ownerWindow !== getCurrentWindowLabel()) {
+        return
+      }
+      if ((event as CustomEvent<string>).detail !== backendId) return
+      // 同一个标签可能同时挂在文件栏和抽屉里，只由可见控件受理一次。
+      const button = buttonRef.current
+      if (
+        !button ||
+        button.checkVisibility?.({ visibilityProperty: true }) === false
+      ) {
+        return
+      }
+      if (pick()) event.preventDefault()
+    }
+    view?.addEventListener("keydown", onPickKeyDown)
+    window.addEventListener(BROWSER_PICK_ELEMENT_REQUEST, onNativePick)
+    return () => {
+      view?.removeEventListener("keydown", onPickKeyDown)
+      window.removeEventListener(BROWSER_PICK_ELEMENT_REQUEST, onNativePick)
+    }
+  }, [backendId, onPickKeyDown, ownerWindow, pick])
 
   const stopPicking = useCallback(() => {
     if (!backendId) return
@@ -169,10 +238,6 @@ export function BrowserSendToChatControl({
   // ordinary button over a page still covered in a highlight, where the next
   // click hands something to a conversation they have stopped thinking about.
   // So an armed pick ends when the control goes.
-  const armed = useRef(false)
-  useEffect(() => {
-    armed.current = picking
-  }, [picking])
   useEffect(() => {
     return () => {
       if (!armed.current || !backendId) return
@@ -234,6 +299,7 @@ export function BrowserSendToChatControl({
   if (picking) {
     return (
       <button
+        ref={buttonRef}
         type="button"
         className={cn(
           FIELD_PILL,
@@ -255,6 +321,7 @@ export function BrowserSendToChatControl({
     <DropdownMenu onOpenChange={countErrors}>
       <DropdownMenuTrigger asChild>
         <button
+          ref={buttonRef}
           type="button"
           className={cn(FIELD_BTN, "relative")}
           title={conversationTabId ? t("send") : t("noConversation")}
@@ -276,13 +343,23 @@ export function BrowserSendToChatControl({
           ) : null}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-56">
+      <DropdownMenuContent
+        align="end"
+        className="min-w-56"
+        onKeyDown={onPickKeyDown}
+      >
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
           {t("send")}
         </DropdownMenuLabel>
-        <DropdownMenuItem onSelect={pick}>
+        <DropdownMenuItem
+          onSelect={pick}
+          aria-keyshortcuts={isMac ? "Meta+Shift+C" : "Control+Shift+C"}
+        >
           <SquareDashedMousePointer className="h-3.5 w-3.5" />
           <span>{t("pickElement")}</span>
+          <DropdownMenuShortcut className="ps-3 whitespace-nowrap" aria-hidden>
+            {formatShortcutLabel(PICK_ELEMENT_SHORTCUT, isMac)}
+          </DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={screenshot}>
           <Camera className="h-3.5 w-3.5" />

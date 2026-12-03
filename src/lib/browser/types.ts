@@ -522,6 +522,8 @@ export const BROWSER_POPUP_EVENT = "browser://popup"
 export const BROWSER_TELEMETRY_EVENT = "browser://telemetry"
 export const BROWSER_DOWNLOAD_EVENT = "browser://download"
 export const BROWSER_SHORTCUT_EVENT = "browser://shortcut"
+// 浏览器事件桥在应用窗口内转发给可见的元素选择控件。
+export const BROWSER_PICK_ELEMENT_REQUEST = "codeg:browser-pick-element"
 export const BROWSER_NAVIGATION_BLOCKED_EVENT = "browser://navigation-blocked"
 export const BROWSER_DOC_STATE_EVENT = "browser://doc-state"
 export const BROWSER_AGENT_GRANT_EVENT = "browser://agent-grant"
@@ -602,6 +604,5 @@ export interface BrowserNavigationBlockedPayload {
 /** A browser shortcut the page had keyboard focus for. */
 export interface BrowserShortcutPayload {
   tabId: string
-  /** A name from the host's closed set; `find` today. */
-  shortcut: string
+  shortcut: "find" | "pick-element"
 }

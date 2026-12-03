@@ -1,7 +1,10 @@
 import { act, render, renderHook } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { BrowserCapabilities } from "@/lib/browser/types"
+import {
+  BROWSER_PICK_ELEMENT_REQUEST,
+  type BrowserCapabilities,
+} from "@/lib/browser/types"
 
 type Handler = (payload: unknown) => void
 
@@ -219,8 +222,7 @@ describe("BrowserEventsBridge", () => {
     })
     expect(getBrowserDownloads().map((d) => d.id)).toEqual(["dl-2", "dl-1"])
 
-    // ⌘F inside the page reaches the tab's find bar; anything else the page
-    // claims is dropped by the host, and an unknown name changes nothing.
+    // ⌘F inside the page reaches the tab's find bar. Unknown names do nothing.
     expect(findRequestOf("browser:abc")).toBe(0)
     mocks.handlers.get("browser://shortcut")!({
       tabId: "abc",
@@ -479,6 +481,25 @@ describe("BrowserEventsBridge", () => {
       "browser://shortcut",
       "browser://state",
     ])
+  })
+
+  it("forwards the native pick shortcut with its source tab", async () => {
+    render(<BrowserEventsBridge />)
+    await flush()
+
+    const requestPick = vi.fn()
+    window.addEventListener(BROWSER_PICK_ELEMENT_REQUEST, requestPick)
+    try {
+      const shortcut = mocks.handlers.get("browser://shortcut")!
+      shortcut({ tabId: "abc", shortcut: "find" })
+      shortcut({ tabId: "abc", shortcut: "quit" })
+      shortcut({ tabId: "abc", shortcut: "pick-element" })
+      expect(requestPick).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ detail: "abc", cancelable: true })
+      )
+    } finally {
+      window.removeEventListener(BROWSER_PICK_ELEMENT_REQUEST, requestPick)
+    }
   })
 
   it("stays silent when no built-in browser is available", async () => {
