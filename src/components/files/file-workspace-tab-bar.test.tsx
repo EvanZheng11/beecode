@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   openFilePreview: vi.fn(() => Promise.resolve("/abs/path")),
   openFileDialog: vi.fn(() => Promise.resolve<string | string[] | null>(null)),
   browserListServices: vi.fn(() => Promise.resolve<DetectedService[]>([])),
-  cancelDrag: vi.fn(),
+  stopDrag: vi.fn(),
   fileTabs: [] as FileWorkspaceTab[],
   previewFileTabIds: new Set<string>(),
   browserState: null as { url: string; title: string } | null,
@@ -52,7 +52,7 @@ vi.mock("motion/react", () => {
   )
   return {
     Reorder: { Group: passthrough, Item: passthrough },
-    useDragControls: () => ({ start: vi.fn(), cancel: mocks.cancelDrag }),
+    useDragControls: () => ({ start: vi.fn(), stop: mocks.stopDrag }),
   }
 })
 
@@ -199,7 +199,7 @@ describe("FileWorkspaceTabBar — 跨窗口拖拽", () => {
     fireEvent.dragStart(item)
     fireEvent.keyDown(window, { key: "Escape" })
     fireEvent.dragEnd(item)
-    expect(mocks.cancelDrag).toHaveBeenCalledTimes(1)
+    expect(mocks.stopDrag).toHaveBeenCalledTimes(1)
     expect(received).not.toHaveBeenCalled()
 
     fireEvent.dragStart(item)

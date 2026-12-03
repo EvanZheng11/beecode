@@ -509,8 +509,8 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       event.stopPropagation()
       canceledByEscape.current = true
       stopListeningForEscape()
-      dragControls.cancel()
-      finishLongPressDrag()
+      // Reorder 的正常结束会收回拖拽偏移。下面的 onDragEnd 会跳过交接。
+      dragControls.stop()
     }
     window.addEventListener("keydown", onKeyDown, true)
     removeEscapeListener.current = () =>
@@ -520,7 +520,6 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
   }, [
     canDetach,
     dragControls,
-    finishLongPressDrag,
     nativeDrag,
     startLongPressDrag,
     stopListeningForEscape,
