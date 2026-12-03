@@ -1,9 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-    sync::mpsc,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use objc2::{
     define_class, ffi, msg_send,
@@ -12,9 +7,9 @@ use objc2::{
     sel, DeclaredClass, MainThreadMarker, MainThreadOnly,
 };
 use objc2_web_kit::{WKNavigation, WKNavigationDelegate, WKWebView};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::webview::PlatformWebview;
 
-use crate::browser::BrowserRegistry;
+use super::Host;
 
 thread_local! {
     static DELEGATES: RefCell<HashMap<String, InstalledDelegate>> =
@@ -32,10 +27,8 @@ struct InstalledDelegate {
 struct DelegateIvars {
     original: Weak<ProtocolObject<dyn WKNavigationDelegate>>,
     webview: usize,
-    label: String,
-    app: AppHandle,
+    host: Host,
     instance: Rc<()>,
-    committing: Cell<bool>,
 }
 
 define_class!(
@@ -69,11 +62,10 @@ define_class!(
     unsafe impl WKNavigationDelegate for HostNavigationDelegate {
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn did_start(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
-            if !self.is_current(webview) {
-                return;
+            if self.is_current(webview) {
+                // WebKit 仅对主框架调用此公开方法，子框架走独立的通知。
+                self.ivars().host.reset();
             }
-            // WebKit 仅对主框架调用此公开方法，子框架走独立的通知。
-            self.reset_ready();
             if let Some(inner) = self.ivars().original.load().filter(|delegate| {
                 delegate.respondsToSelector(sel!(webView:didStartProvisionalNavigation:))
             }) {
@@ -87,26 +79,22 @@ define_class!(
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn did_commit(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
-            if !self.is_current(webview) {
-                return;
+            if self.is_current(webview) {
+                self.ivars().host.page_committed(true);
             }
             if let Some(inner) = self.ivars().original.load() {
-                // Tauri 同步调用 PageLoad Started，但按 label 查找窗口。
-                let was_committing = self.ivars().committing.replace(true);
                 // SAFETY: 安装时确认原代理实现此方法。参数由 WebKit 交付。
                 unsafe {
                     let _: () = msg_send![&*inner, webView: webview, didCommitNavigation: navigation];
                 }
-                self.ivars().committing.set(was_committing);
             }
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn process_terminated(&self, webview: &WKWebView) {
-            if !self.is_current(webview) {
-                return;
+            if self.is_current(webview) {
+                self.ivars().host.document_lost();
             }
-            self.reset_ready();
             if let Some(inner) = self.ivars().original.load() {
                 // SAFETY: 安装时确认原代理实现此方法，保留 Tauri 全局退出钩子。
                 unsafe {
@@ -124,19 +112,13 @@ impl HostNavigationDelegate {
                 .try_with(|delegates| {
                     delegates
                         .borrow()
-                        .get(&self.ivars().label)
+                        .get(self.ivars().host.label())
                         .is_some_and(|current| {
                             Rc::ptr_eq(&current.instance, &self.ivars().instance)
                         })
                 })
                 .unwrap_or(false)
-    }
-
-    fn reset_ready(&self) {
-        self.ivars()
-            .app
-            .state::<BrowserRegistry>()
-            .reset_transfer_ready(&self.ivars().label);
+            && self.ivars().host.is_current()
     }
 }
 
@@ -146,51 +128,23 @@ impl Drop for HostNavigationDelegate {
             let mut delegates = delegates.borrow_mut();
             let ivars = self.ivars();
             if delegates
-                .get(&ivars.label)
+                .get(ivars.host.label())
                 .is_some_and(|current| Rc::ptr_eq(&current.instance, &ivars.instance))
             {
-                delegates.remove(&ivars.label);
+                delegates.remove(ivars.host.label());
             }
         });
     }
 }
 
-/// macOS 的 PageLoad Started 仅在此函数为真时允许文档执行迁移启动握手。
-pub(crate) fn is_guarded_commit(label: &str) -> bool {
-    DELEGATES
-        .try_with(|delegates| {
-            let delegate = delegates
-                .borrow()
-                .get(label)
-                .and_then(|current| current.delegate.load());
-            delegate.is_some_and(|delegate| delegate.ivars().committing.get())
-        })
-        .unwrap_or(false)
-}
-
 /// 在 BrowserRegistry 就绪后和宿主首次提交前，于 UI 线程调用。安装失败时禁止握手。
 /// Wry 销毁原导航代理时自动释放该实例的守卫。
-pub(crate) fn install(window: &WebviewWindow) -> Result<(), String> {
-    MainThreadMarker::new().ok_or("宿主生命周期守卫只能在 UI 线程安装")?;
-    let label = window.label().to_owned();
-    let app = window.app_handle().clone();
-    if app.try_state::<BrowserRegistry>().is_none() {
-        return Err("浏览器注册表尚未初始化".into());
-    }
-    let (send, recv) = mpsc::sync_channel(1);
-    window
-        .with_webview(move |platform| {
-            let _ = send.send(install_native(platform.inner().cast(), label, app));
-        })
-        .map_err(|err| err.to_string())?;
-    // 锁定版 Tauri/Wry 在 UI 线程同步执行 with_webview。视图已销毁时不会执行回调。
-    recv.try_recv().map_err(|_| "无法访问宿主 WKWebView")?
-}
-
-fn install_native(webview: *const WKWebView, label: String, app: AppHandle) -> Result<(), String> {
+pub(super) fn install(platform: PlatformWebview, host: Host) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("无法在后台线程访问 WKWebView")?;
     // SAFETY: Tauri 在 with_webview 回调期间持有此 WKWebView。
+    let webview = platform.inner().cast::<WKWebView>();
     let webview = unsafe { webview.as_ref() }.ok_or("宿主 WKWebView 不存在")?;
+    let label = host.label().to_owned();
     // SAFETY: 活跃的 WKWebView，当前处于 UI 线程。
     let original = unsafe { webview.navigationDelegate() }.ok_or("宿主导航代理不存在")?;
     let raw = Retained::as_ptr(&original).cast::<AnyObject>();
@@ -215,16 +169,15 @@ fn install_native(webview: *const WKWebView, label: String, app: AppHandle) -> R
         return Err("宿主导航代理缺少 Wry 生命周期方法".into());
     }
 
+    host.reset();
     let instance = Rc::new(());
     let pending = mtm
         .alloc::<HostNavigationDelegate>()
         .set_ivars(DelegateIvars {
             original: Weak::new(&*original),
             webview: webview as *const WKWebView as usize,
-            label: label.clone(),
-            app,
+            host,
             instance: instance.clone(),
-            committing: Cell::new(false),
         });
     // SAFETY: 基类 NSObject 仅做常规初始化。
     let delegate: Retained<HostNavigationDelegate> = unsafe { msg_send![super(pending), init] };

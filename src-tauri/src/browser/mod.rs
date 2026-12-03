@@ -82,6 +82,8 @@ pub mod handoff;
 #[cfg(feature = "tauri-runtime")]
 pub mod hooks;
 #[cfg(feature = "tauri-runtime")]
+pub(crate) mod host_lifecycle;
+#[cfg(feature = "tauri-runtime")]
 pub mod listener;
 #[cfg(feature = "tauri-runtime")]
 pub mod open_request;

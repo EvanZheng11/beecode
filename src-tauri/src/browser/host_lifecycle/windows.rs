@@ -1,7 +1,13 @@
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+};
 
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::webview::PlatformWebview;
 use webview2_com::{
+    ContentLoadingEventHandler,
     Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, COREWEBVIEW2_PROCESS_FAILED_KIND,
         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
@@ -18,7 +24,7 @@ use windows::Win32::{
     },
 };
 
-use crate::browser::BrowserRegistry;
+use super::Host;
 
 thread_local! {
     static OBSERVERS: RefCell<HashMap<String, Observers>> = RefCell::new(HashMap::new());
@@ -27,10 +33,11 @@ thread_local! {
 const HOST_LIFECYCLE_SUBCLASS: usize = 1;
 
 struct Observers {
-    host: Host,
+    host: WatchedHost,
     hwnd: HWND,
     webview: ICoreWebView2,
     navigation: Option<i64>,
+    content_loading: Option<i64>,
     process: Option<i64>,
     subclass_installed: bool,
 }
@@ -46,6 +53,9 @@ impl Drop for Observers {
             if let Some(token) = self.navigation {
                 let _ = self.webview.remove_NavigationStarting(token);
             }
+            if let Some(token) = self.content_loading {
+                let _ = self.webview.remove_ContentLoading(token);
+            }
             if let Some(token) = self.process {
                 let _ = self.webview.remove_ProcessFailed(token);
             }
@@ -54,29 +64,22 @@ impl Drop for Observers {
 }
 
 #[derive(Clone)]
-struct Host {
-    app: AppHandle,
-    label: String,
+struct WatchedHost {
+    host: Host,
     instance: Arc<()>,
 }
 
-impl Host {
-    fn reset_if_current(&self) {
+impl WatchedHost {
+    fn with_current(&self, action: impl FnOnce(&Host)) {
         let current = OBSERVERS.with(|observers| {
             observers
                 .borrow()
-                .get(&self.label)
+                .get(self.host.label())
                 .is_some_and(|observer| Arc::ptr_eq(&observer.host.instance, &self.instance))
         });
-        if current {
-            self.reset();
+        if current && self.host.is_current() {
+            action(&self.host);
         }
-    }
-
-    fn reset(&self) {
-        self.app
-            .state::<BrowserRegistry>()
-            .reset_transfer_ready(&self.label);
     }
 }
 
@@ -99,7 +102,9 @@ unsafe extern "system" fn window_proc(
                 .map(|(_, observer)| observer)
         });
         if let Some(observer) = removed {
-            observer.host.reset();
+            if observer.host.host.is_current() {
+                observer.host.host.reset();
+            }
         }
     }
     // SAFETY: 继续执行同一 HWND 的标准子类过程链。
@@ -111,55 +116,22 @@ fn lost_host_renderer(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> bool {
         kind,
         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
             | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
-            | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE
     )
 }
 
-/// 在宿主 UI 线程调用；只有成功安装后，调用方才可开放当前文档的启动门禁。
-/// 若返回错误，当前宿主的调用方须确保接收资格保持关闭。
 /// HWND 销毁时同步清理，无需按 label 手动解绑。
-pub(crate) fn install(window: &WebviewWindow) -> Result<(), String> {
-    window
-        .try_state::<BrowserRegistry>()
-        .ok_or("browser registry must be managed before observing the host")?;
-    let host = Host {
-        app: window.app_handle().clone(),
-        label: window.label().to_owned(),
-        instance: Arc::new(()),
-    };
-
-    // 锁定版本的 Tauri/Wry 在 UI 线程同步执行 with_webview。找不到
-    // 原生实例或从后台线程调用时，不能把派发成功当成安装成功。
-    let (send, receive) = std::sync::mpsc::channel();
-    let caller = std::thread::current().id();
-    let native_window = window.clone();
-    window
-        .with_webview(move |platform| {
-            if std::thread::current().id() != caller {
-                return;
-            }
-            let result = (|| {
-                let hwnd = native_window
-                    .hwnd()
-                    .map_err(|e| format!("cannot access host HWND: {e}"))?;
-                // SAFETY: with_webview 在拥有控制器的 UI 线程调用。
-                let core = unsafe { platform.controller().CoreWebView2() }
-                    .map_err(|e| format!("cannot access host ICoreWebView2: {e}"))?;
-                observe(core, hwnd, host)
-            })();
-            let _ = send.send(result);
-        })
-        .map_err(|e| format!("cannot access host WebView2: {e}"))?;
-    receive
-        .try_recv()
-        .map_err(|_| "host WebView2 is unavailable on the UI thread".to_owned())?
+pub(super) fn install(platform: PlatformWebview, host: Host) -> Result<(), String> {
+    let hwnd = host.window.hwnd().map_err(|e| e.to_string())?;
+    // SAFETY: with_webview 在拥有控制器的 UI 线程调用。
+    let core = unsafe { platform.controller().CoreWebView2() }.map_err(|e| e.to_string())?;
+    observe(core, hwnd, host)
 }
 
 fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
     let already_installed = OBSERVERS.with(|observers| {
         observers
             .borrow()
-            .get(&host.label)
+            .get(host.label())
             .is_some_and(|observer| observer.hwnd == hwnd && observer.webview == core)
     });
     if already_installed {
@@ -167,21 +139,36 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
     }
 
     host.reset();
-    let previous = OBSERVERS.with(|observers| observers.borrow_mut().remove(&host.label));
+    let label = host.label().to_owned();
+    let previous = OBSERVERS.with(|observers| observers.borrow_mut().remove(&label));
     drop(previous);
+    let host = WatchedHost {
+        host,
+        instance: Arc::new(()),
+    };
 
     let mut observer = Observers {
         host: host.clone(),
         hwnd,
         webview: core,
         navigation: None,
+        content_loading: None,
         process: None,
         subclass_installed: false,
     };
     let mut token = 0;
+    // 首次 NavigationStarting 可能早于宿主构建返回。此时仍可接受同一
+    // 原生实例的 ContentLoading。观察到新导航后，只接受最新的 ID。
+    let pending = Rc::new(Cell::new(Ok(None)));
     let navigation_host = host.clone();
-    let navigation = NavigationStartingEventHandler::create(Box::new(move |_, _| {
-        navigation_host.reset_if_current();
+    let navigation_pending = pending.clone();
+    let navigation = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+        navigation_host.with_current(|host| {
+            let mut id = 0;
+            let id_read = args.is_some_and(|args| unsafe { args.NavigationId(&mut id) }.is_ok());
+            navigation_pending.set(if id_read { Ok(Some(id)) } else { Err(()) });
+            host.reset();
+        });
         Ok(())
     }));
     // WebView2 将子帧导航单独派发给 FrameNavigationStarting。此处仅观察，
@@ -194,14 +181,44 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
     .map_err(|e| format!("cannot observe host navigation: {e}"))?;
     observer.navigation = Some(token);
 
+    let commit_host = host.clone();
+    let commit_pending = pending.clone();
+    let commit = ContentLoadingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        commit_host.with_current(|host| {
+            let mut id = 0;
+            // Wry 的 Started 回调丢弃了原生事件的错误页标记和导航 ID。
+            if unsafe { args.NavigationId(&mut id) }.is_err()
+                || !commit_pending
+                    .get()
+                    .is_ok_and(|pending_id| pending_id.is_none_or(|pending| pending == id))
+            {
+                return;
+            }
+            let mut is_error = windows::core::BOOL::default();
+            host.page_committed(
+                unsafe { args.IsErrorPage(&mut is_error) }.is_ok() && !is_error.as_bool(),
+            );
+        });
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe { observer.webview.add_ContentLoading(&commit, &mut token) }
+        .map_err(|e| format!("cannot observe host document commit: {e}"))?;
+    observer.content_loading = Some(token);
+
     let process_host = host.clone();
     let process = ProcessFailedEventHandler::create(Box::new(move |_, args| {
         let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-        // 无法识别故障来源时保守撤销接收资格。
-        if args.is_none_or(|args| {
-            unsafe { args.ProcessFailedKind(&mut kind) }.is_err() || lost_host_renderer(kind)
-        }) {
-            process_host.reset_if_current();
+        if args.is_none_or(|args| unsafe { args.ProcessFailedKind(&mut kind) }.is_err()) {
+            process_host.with_current(Host::reset);
+        } else if lost_host_renderer(kind) {
+            process_host.with_current(|host| {
+                pending.set(Err(()));
+                host.document_lost();
+            });
+        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
+            process_host.with_current(Host::reset);
         }
         Ok(())
     }));
@@ -217,7 +234,7 @@ fn observe(core: ICoreWebView2, hwnd: HWND, host: Host) -> Result<(), String> {
     }
     observer.subclass_installed = true;
     OBSERVERS.with(|observers| {
-        observers.borrow_mut().insert(host.label, observer);
+        observers.borrow_mut().insert(label, observer);
     });
     Ok(())
 }
@@ -231,14 +248,14 @@ mod tests {
     };
 
     #[test]
-    fn only_host_process_failures_revoke_ready() {
+    fn only_host_process_exit_loses_the_document() {
         assert!(lost_host_renderer(
             COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
         ));
         assert!(lost_host_renderer(
             COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
         ));
-        assert!(lost_host_renderer(
+        assert!(!lost_host_renderer(
             COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE
         ));
         assert!(!lost_host_renderer(
