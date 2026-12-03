@@ -23,6 +23,7 @@ import {
   useState,
 } from "react"
 import type { ImperativePanelGroupHandle } from "react-resizable-panels"
+import { useSearchParams } from "next/navigation"
 import { FolderTitleBar } from "@/components/layout/folder-title-bar"
 import { Sidebar } from "@/components/layout/sidebar"
 import { WorkspaceDocumentTitle } from "@/components/layout/workspace-document-title"
@@ -90,6 +91,7 @@ import { WorkspaceChromeController } from "@/components/layout/workspace-chrome-
 import { MobileWorkspacePanes } from "@/components/layout/mobile-workspace-panes"
 import { WindowControls } from "@/components/layout/window-controls"
 import { FileWorkspaceTabBar } from "@/components/files/file-workspace-tab-bar"
+import { DetachedTabsWindow } from "@/components/files/detached-tabs-window"
 import { FileWorkspaceHeader } from "@/components/files/file-workspace-header"
 import { FileWorkspacePanel } from "@/components/files/file-workspace-panel"
 import { ExternalConflictDialog } from "@/components/files/external-conflict-dialog"
@@ -1492,7 +1494,20 @@ function FolderLayoutShell({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** 独立窗口不加载或保存主窗口的会话页签。 */
+function MainWorkspaceTabs({
+  enabled,
+  children,
+}: {
+  enabled: boolean
+  children: React.ReactNode
+}) {
+  return enabled ? <TabProvider>{children}</TabProvider> : null
+}
+
 function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
+  const detached = useSearchParams().get("detached") === "1"
+
   return (
     <AppWorkspaceProvider>
       <AlertProvider>
@@ -1500,19 +1515,29 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
           <TaskProvider>
             <AcpConnectionsProvider>
               <DelegationProvider>
-                <ConversationStatusEventBridge />
+                {!detached && <ConversationStatusEventBridge />}
                 {/* Tag definitions (names, colours) for every chip in this
                     window; which tags a conversation carries rides on its
                     summary instead. */}
-                <ConversationTagsSync />
-                <AssistantsSync />
+                {!detached && <ConversationTagsSync />}
+                {!detached && <AssistantsSync />}
                 {/* The tag manager, opened from tag pickers, folder menus and
                     the sidebar's tag filter — all popovers or menus that
                     unmount as they close, so none can host it. */}
-                <ConversationTagsManagerHost />
+                {!detached && <ConversationTagsManagerHost />}
                 <ConversationRuntimeProvider>
                   <WorkspaceProvider>
-                    <TabProvider>
+                    {detached && (
+                      <>
+                        <BrowserEventsBridge />
+                        <BrowserEvalConfirm />
+                        <BrowserTabsPersistence />
+                        <BrowserTabsSuspender />
+                        <ExternalConflictDialog />
+                        <DetachedTabsWindow />
+                      </>
+                    )}
+                    <MainWorkspaceTabs enabled={!detached}>
                       <TabKeysSync />
                       <BrowserEventsBridge />
                       {/* Beside the events bridge and not inside it: that one
@@ -1606,7 +1631,7 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                           </TerminalProvider>
                         </AuxPanelProvider>
                       </SidebarProvider>
-                    </TabProvider>
+                    </MainWorkspaceTabs>
                   </WorkspaceProvider>
                 </ConversationRuntimeProvider>
               </DelegationProvider>

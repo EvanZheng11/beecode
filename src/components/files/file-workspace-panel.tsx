@@ -767,16 +767,20 @@ function DiffFileList({
  * office previews `KeptOfficePreviews` keeps mounted over the same box so that
  * switching tabs never restarts one.
  */
-export function FileWorkspacePanel() {
+export function FileWorkspacePanel({
+  standalone = false,
+}: {
+  standalone?: boolean
+}) {
   return (
     <div className="relative h-full min-h-0">
-      <FileWorkspacePanelBody />
+      <FileWorkspacePanelBody standalone={standalone} />
       <KeptOfficePreviews />
     </div>
   )
 }
 
-function FileWorkspacePanelBody() {
+function FileWorkspacePanelBody({ standalone }: { standalone: boolean }) {
   const t = useTranslations("Folder.fileWorkspacePanel")
   const { activeFileTab, pendingFileReveal, previewFileTabIds } =
     useWorkspaceFileTabs()
@@ -922,7 +926,10 @@ function FileWorkspacePanelBody() {
   // resolvable absolute path AND a conversation to receive it. The same Monaco
   // instance also renders some diff tabs, so this guard is required.
   const isAttachable =
-    isFileTab && Boolean(activeAbsPath) && Boolean(activeSessionTabId)
+    !standalone &&
+    isFileTab &&
+    Boolean(activeAbsPath) &&
+    Boolean(activeSessionTabId)
 
   // Read the live selection and emit it to the composer as a ranged file badge.
   // Reads only refs so it stays stable for the once-registered Monaco action.

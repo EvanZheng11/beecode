@@ -58,7 +58,11 @@ import {
 // Rendered only inside the desktop file-column title strip (embedded). The old
 // standalone mobile variant is gone — mobile shows the FileWorkspaceHeader
 // (folder › file breadcrumb) instead and opens files from the file tree.
-export function FileWorkspaceTabBar() {
+export function FileWorkspaceTabBar({
+  standalone = false,
+}: {
+  standalone?: boolean
+}) {
   const t = useTranslations("Folder.fileWorkspace")
   const { mode, filesMaximized } = useWorkspaceView()
   const { fileTabs, activeFileTabId, previewFileTabIds } =
@@ -190,7 +194,7 @@ export function FileWorkspaceTabBar() {
             and squeeze this region, a grabbable window-drag gap always remains
             between the last tab and the maximize button. */}
         <div data-tauri-drag-region className="h-full min-w-10 flex-1" />
-        {mode === "fusion" && (
+        {mode === "fusion" && !standalone && (
           <button
             type="button"
             onClick={toggleFilesMaximized}
