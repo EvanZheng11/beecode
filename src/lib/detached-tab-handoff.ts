@@ -4,7 +4,11 @@ export type DetachedTabHandoffPhase =
   | "offered"
   | "claimed"
   | "accepted"
+  | "finalizing"
   | "finished"
+  | "retired"
+  | "published"
+  | "abandoned"
   | "canceled"
   | "expired"
   | "sourceClosed"
@@ -17,6 +21,7 @@ export function beginDetachedTabHandoff(params: {
   tabId: string
   transferId: string
   snapshot: unknown
+  requiresLiveBrowser?: boolean
 }): Promise<string> {
   return getShellTransport().call<string>("begin_detached_tab_handoff", params)
 }
@@ -51,6 +56,48 @@ export function finishDetachedTabHandoff(
   return getShellTransport().call<DetachedTabHandoffPhase>(
     "finish_detached_tab_handoff",
     { transferId }
+  )
+}
+
+export function finalizeDetachedTabHandoff(
+  transferId: string
+): Promise<DetachedTabHandoffPhase> {
+  return getShellTransport().call<DetachedTabHandoffPhase>(
+    "finalize_detached_tab_handoff",
+    { transferId }
+  )
+}
+
+export function abandonDetachedTabHandoff(
+  transferId: string
+): Promise<DetachedTabHandoffPhase> {
+  return getShellTransport().call<DetachedTabHandoffPhase>(
+    "abandon_detached_tab_handoff",
+    { transferId }
+  )
+}
+
+export function retireDetachedTabHandoff(
+  transferId: string
+): Promise<DetachedTabHandoffPhase> {
+  return getShellTransport().call<DetachedTabHandoffPhase>(
+    "retire_detached_tab_handoff",
+    { transferId }
+  )
+}
+
+export function publishDetachedTabHandoff(
+  transferId: string
+): Promise<DetachedTabHandoffPhase> {
+  return getShellTransport().call<DetachedTabHandoffPhase>(
+    "publish_detached_tab_handoff",
+    { transferId }
+  )
+}
+
+export function listIncomingDetachedTabHandoffs(): Promise<string[]> {
+  return getShellTransport().call<string[]>(
+    "list_incoming_detached_tab_handoffs"
   )
 }
 

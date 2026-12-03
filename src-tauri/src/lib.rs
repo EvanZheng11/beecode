@@ -1677,6 +1677,7 @@ mod tauri_app {
                         windows::workspace_window_traffic_light_position(),
                     );
                     if let Ok(w) = builder.build() {
+                        windows::install_tabs_host(&w);
                         windows::post_window_setup(&w);
                         // The window-state plugin shows a window it remembers as
                         // visible while the window is being built, whatever the
@@ -1755,6 +1756,19 @@ mod tauri_app {
             })
             .on_window_event(|window, event| {
                 let label = window.label().to_string();
+
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if crate::commands::detached_tab_hit::is_tab_window(&label)
+                        && !APP_QUITTING.load(Ordering::Relaxed)
+                        && window
+                            .app_handle()
+                            .try_state::<crate::commands::detached_tab_handoff::DetachedTabHandoff>()
+                            .is_some_and(|handoff| handoff.blocks_window_close(window))
+                    {
+                        api.prevent_close();
+                        return;
+                    }
+                }
 
                 // Which workspace windows are open, for the next launch to
                 // reopen.
@@ -1913,11 +1927,18 @@ mod tauri_app {
                 browser_commands::browser_capabilities,
                 browser_commands::browser_open_tab,
                 browser_commands::browser_close,
+                browser_commands::browser_begin_transfer_startup,
+                browser_commands::browser_mark_transfer_ready,
                 crate::commands::detached_tab_handoff::begin_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::claim_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::ack_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::status_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::finish_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::finalize_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::retire_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::publish_detached_tab_handoff,
+                crate::commands::detached_tab_handoff::list_incoming_detached_tab_handoffs,
+                crate::commands::detached_tab_handoff::abandon_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::cancel_detached_tab_handoff,
                 crate::commands::detached_tab_hit::detached_tab_hit_test,
                 browser_commands::browser_set_bounds,
@@ -2198,6 +2219,7 @@ mod tauri_app {
                 windows::open_push_window,
                 windows::open_project_boot_window,
                 windows::open_import_sessions_window,
+                windows::open_detached_tabs_window,
                 windows::open_local_workspace,
                 remote_workspace_commands::list_remote_workspace_connections,
                 remote_workspace_commands::create_remote_workspace_connection,

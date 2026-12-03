@@ -569,7 +569,7 @@ async fn reopen_remote_windows(
         // The saved connection already passed validation when it was created.
         // Build its window without a network preflight; its transport owns
         // recovery and authentication, including an offline cold start.
-        if let Err(error) = reopen_remote_window(app, &connection) {
+        if let Err(error) = reopen_remote_window(app, &connection).await {
             let window = WorkspaceWindow::Remote {
                 connection_id: connection.id,
             };
@@ -595,7 +595,7 @@ async fn reopen_remote_windows(
     finish_restore(app, front, failures);
 }
 
-fn reopen_remote_window(
+async fn reopen_remote_window(
     app: &AppHandle,
     connection: &RemoteWorkspaceConnectionInfo,
 ) -> Result<(), AppCommandError> {
@@ -614,7 +614,7 @@ fn reopen_remote_window(
     if app.get_webview_window(&window.label()).is_some() {
         return Ok(());
     }
-    crate::commands::remote_workspace::build_remote_workspace_window(app, connection, false)
+    crate::commands::remote_workspace::build_remote_workspace_window(app, connection, false).await
 }
 
 fn finish_restore(app: &AppHandle, front: WorkspaceWindow, failures: Vec<WorkspaceRestoreFailure>) {

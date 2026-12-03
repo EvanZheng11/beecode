@@ -1,13 +1,38 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useLayoutEffect, useRef } from "react"
 
+import {
+  useWorkspaceActions,
+  useWorkspaceFileTabs,
+  type WorkspaceHandoffPrepareResult,
+} from "@/contexts/workspace-context"
+import { browserListTabs } from "@/lib/browser/browser-api"
+import { getBrowserTabState } from "@/lib/browser/browser-tab-store"
 import {
   openDetachedTabChannel,
   type DetachedTabHandler,
+  type DetachedTabOperation,
 } from "@/lib/detached-tab-channel"
+import { DETACHED_TAB_DRAG_END_EVENT } from "@/lib/detached-tab-gesture"
+import {
+  abandonDetachedTabHandoff,
+  ackDetachedTabHandoff,
+  beginDetachedTabHandoff,
+  cancelDetachedTabHandoff,
+  claimDetachedTabHandoff,
+  finalizeDetachedTabHandoff,
+  finishDetachedTabHandoff,
+  listIncomingDetachedTabHandoffs,
+  publishDetachedTabHandoff,
+  retireDetachedTabHandoff,
+  statusDetachedTabHandoff,
+  type DetachedTabHandoffPhase,
+} from "@/lib/detached-tab-handoff"
 import { inspectDetachedTabDrop } from "@/lib/detached-tab-hit-test"
 import { getCurrentWindowLabel } from "@/lib/browser/window-label"
+import { browserTabBackendId } from "@/lib/file-tab-id"
+import { closeCurrentWindow } from "@/lib/platform"
 import {
   getActiveRemoteConnectionId,
   getShellTransport,
@@ -15,6 +40,34 @@ import {
 } from "@/lib/transport"
 
 type Channel = Awaited<ReturnType<typeof openDetachedTabChannel>>
+type Prepared = Extract<WorkspaceHandoffPrepareResult, { ok: true }>["prepared"]
+
+interface HandoffSnapshot {
+  prepared: Prepared
+  sourceWindowId: string
+  index?: number
+  requiresLiveBrowser: boolean
+}
+
+interface OutgoingHandoff {
+  target: string
+  prepared: Prepared
+  removed: boolean
+}
+
+interface IncomingHandoff {
+  snapshot: HandoffSnapshot
+  stagingToken: string
+  committed: boolean
+}
+
+const canceledPhases = new Set<DetachedTabHandoffPhase>([
+  "abandoned",
+  "canceled",
+  "expired",
+  "targetClosed",
+])
+const BROWSER_BRIDGE_READY_EVENT = "detached-tabs:browser-bridge-ready"
 
 // 每个窗口的前端运行在独立文档中，这里只记录本窗口的监听状态。
 let channel: Channel | null = null
@@ -22,6 +75,9 @@ let browserBridgeReady = false
 
 export function setDetachedBrowserBridgeReady(ready: boolean): void {
   browserBridgeReady = ready
+  if (ready && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(BROWSER_BRIDGE_READY_EVENT))
+  }
 }
 
 function isWorkspaceWindow(label: string): boolean {
@@ -32,7 +88,7 @@ function isWorkspaceWindow(label: string): boolean {
   )
 }
 
-const handleControl: DetachedTabHandler = async (operation, payload) => {
+const inspectControl: DetachedTabHandler = async (operation, payload) => {
   if (operation === "ready") {
     return {
       accepted: browserBridgeReady,
@@ -81,6 +137,9 @@ export async function resolveDetachedTabDrop() {
     y: result.y,
     remoteConnectionId: getActiveRemoteConnectionId(),
   })
+  if (answer.remoteConnectionId !== getActiveRemoteConnectionId()) {
+    throw new Error("目标窗口不属于当前工作区")
+  }
   if (answer.accepted === false) return null
   if (
     answer.accepted !== true ||
@@ -93,13 +152,346 @@ export async function resolveDetachedTabDrop() {
   return { label: result.label, index: answer.index }
 }
 
-/** 接收窗口只测量自己的页签栏；实际交接仍须由原生通道校验身份。 */
+function readSnapshot(value: unknown): HandoffSnapshot {
+  const snapshot = value as Partial<HandoffSnapshot> | null
+  const prepared = snapshot?.prepared
+  const tab = prepared?.snapshot?.tab
+  if (
+    !snapshot ||
+    typeof snapshot.sourceWindowId !== "string" ||
+    typeof snapshot.requiresLiveBrowser !== "boolean" ||
+    typeof prepared?.transferId !== "string" ||
+    !tab ||
+    tab.id !== prepared.tabId ||
+    (tab.kind !== "file" && tab.kind !== "browser")
+  ) {
+    throw new Error("页签快照无效")
+  }
+  return {
+    sourceWindowId: snapshot.sourceWindowId,
+    requiresLiveBrowser: snapshot.requiresLiveBrowser,
+    prepared,
+    index: snapshot.index,
+  }
+}
+
+async function readyWindow(connection: Channel, label: string) {
+  // 新窗口启动时可能还未注册事件监听。事件超时后再确认是否就绪。
+  const expires = performance.now() + 10_000
+  while (performance.now() < expires) {
+    const answer = await connection
+      .request(label, "ready", {}, 2500)
+      .catch(() => null)
+    if (
+      answer?.accepted &&
+      answer.remoteConnectionId === getActiveRemoteConnectionId()
+    )
+      return
+    if (answer && answer.remoteConnectionId !== getActiveRemoteConnectionId())
+      break
+    if (answer) await new Promise((resolve) => window.setTimeout(resolve, 250))
+  }
+  throw new Error("目标页签窗口尚未就绪")
+}
+
 export function DetachedTabCoordinator() {
+  const actions = useWorkspaceActions()
+  const { allFileTabs, fileTabs } = useWorkspaceFileTabs()
+  const workspace = useRef({ actions, tabs: allFileTabs ?? fileTabs })
+  useLayoutEffect(() => {
+    workspace.current = { actions, tabs: allFileTabs ?? fileTabs }
+  }, [actions, allFileTabs, fileTabs])
+
   useEffect(() => {
     if (!isDesktop()) return
+    const label = getCurrentWindowLabel()
+    if (!isWorkspaceWindow(label)) return
     let disposed = false
     let owned: Channel | null = null
-    void openDetachedTabChannel(getCurrentWindowLabel(), handleControl)
+    const dragging = new Set<string>()
+    const outgoing = new Map<string, OutgoingHandoff>()
+    const incoming = new Map<string, IncomingHandoff>()
+    const receiving = new Map<string, Promise<void>>()
+    let retry: number | undefined
+    let reconciling = false
+    const query = (id: string) => statusDetachedTabHandoff(id).catch(() => null)
+
+    function discardIncoming(id: string) {
+      const previous = incoming.get(id)
+      if (previous && !previous.committed) {
+        workspace.current.actions.abortIncomingWorkspaceTab(
+          previous.stagingToken
+        )
+      }
+      incoming.delete(id)
+    }
+
+    async function advanceTarget(id: string) {
+      let phase = await query(id)
+      if (disposed || !phase) return
+      if (canceledPhases.has(phase) || phase === "published") {
+        discardIncoming(id)
+        return
+      }
+
+      let transfer = incoming.get(id)
+      if (!transfer) {
+        // 文档重载后，原生代理会轮换目标令牌；快照中的源交接 ID 保持不变。
+        const snapshot = readSnapshot(await claimDetachedTabHandoff(id))
+        if (disposed) return
+        const staged = workspace.current.actions.stageIncomingWorkspaceTab({
+          windowId: label,
+          sourceWindowId: snapshot.sourceWindowId,
+          prepared: snapshot.prepared,
+          index: snapshot.index,
+        })
+        if (!staged.ok) {
+          if (
+            phase === "offered" ||
+            phase === "claimed" ||
+            phase === "accepted" ||
+            phase === "finalizing"
+          ) {
+            await abandonDetachedTabHandoff(id)
+          }
+          return
+        }
+        transfer = {
+          snapshot,
+          stagingToken: staged.stagingToken,
+          committed: false,
+        }
+        incoming.set(id, transfer)
+      }
+
+      if (phase === "offered" || phase === "claimed") {
+        phase = await ackDetachedTabHandoff(id).catch(() => query(id))
+      }
+      if (disposed) return
+      if (
+        phase === "finalizing" ||
+        phase === "sourceClosed" ||
+        phase === "sourceClosedAfterAcceptance"
+      ) {
+        phase = await finalizeDetachedTabHandoff(id).catch(async () => {
+          const actual = await query(id)
+          if (actual !== "finalizing") return actual
+          // 仍在提交前的状态，撤销也必须由后端裁决。保留暂存直到取得终态。
+          return abandonDetachedTabHandoff(id).catch(() => query(id))
+        })
+      }
+      if (!disposed && phase && canceledPhases.has(phase)) discardIncoming(id)
+      if (disposed || phase !== "retired") return
+
+      const { snapshot, stagingToken } = transfer
+      if (!transfer.committed) {
+        const backendId = browserTabBackendId(snapshot.prepared.tabId)
+        if (backendId) {
+          const live = (await browserListTabs()).find(
+            (tab) => tab.tabId === backendId
+          )
+          if (disposed || (!live && snapshot.requiresLiveBrowser)) return
+          const hydrated = workspace.current.actions.hydrateBrowserHandoff({
+            stagingToken,
+            state: live ?? null,
+          })
+          if (!hydrated.ok) return
+        }
+        const committed =
+          await workspace.current.actions.commitIncomingWorkspaceTab({
+            windowId: label,
+            stagingToken,
+          })
+        if (!committed.ok) return
+        transfer.committed = true
+        workspace.current.actions.switchFileTab(committed.tabId)
+      }
+      if (disposed) return
+      const published = await publishDetachedTabHandoff(id).catch(() =>
+        query(id)
+      )
+      if (published === "published") incoming.delete(id)
+    }
+
+    function receive(id: string) {
+      const inFlight = receiving.get(id)
+      if (inFlight) return inFlight
+      const next = advanceTarget(id).finally(() => receiving.delete(id))
+      receiving.set(id, next)
+      return next
+    }
+
+    const handleControl: DetachedTabHandler = async (
+      operation,
+      payload,
+      source
+    ) => {
+      if (operation === "ready" || operation === "inspect-drop") {
+        return inspectControl(operation, payload, source)
+      }
+      if (payload.transferId && !disposed) {
+        // 请求只用于唤醒目标。领取及每个阶段均以当前窗口身份调用本机代理。
+        await receive(payload.transferId)
+        if (!(await query(payload.transferId))) recoverIncoming()
+        return {}
+      }
+      throw new Error("无效的页签交接信号")
+    }
+
+    async function advanceSource(id: string, transfer: OutgoingHandoff) {
+      const { prepared, target } = transfer
+      const signal = (operation: DetachedTabOperation) =>
+        owned?.request(target, operation, { transferId: id }).catch(() => null)
+
+      let phase = await query(id)
+      if (disposed || !phase) return
+      if (phase === "offered" || phase === "claimed") {
+        await signal("prepare-transfer")
+        phase = await query(id)
+        if (phase === "offered" || phase === "claimed") {
+          phase = await cancelDetachedTabHandoff(id).catch(() => query(id))
+        }
+      }
+      if (disposed) return
+      if (phase === "accepted") {
+        phase = await finishDetachedTabHandoff(id).catch(() => query(id))
+      }
+      if (phase === "finalizing") {
+        await signal("accept-transfer")
+        phase = await query(id)
+      }
+      if (disposed) return
+      if (phase === "finished") {
+        if (!transfer.removed) {
+          const result =
+            await workspace.current.actions.finishWorkspaceTabHandoff({
+              windowId: label,
+              prepared,
+            })
+          if (!result.ok) return
+          transfer.removed = true
+        }
+        if (disposed) return
+        phase = await retireDetachedTabHandoff(id).catch(() => query(id))
+      }
+      if (phase === "retired") {
+        await signal("finish-transfer")
+        phase = await query(id)
+      }
+      if (disposed) return
+      if (phase && canceledPhases.has(phase)) {
+        workspace.current.actions.abortWorkspaceTabHandoff({
+          windowId: label,
+          transferId: id,
+        })
+        outgoing.delete(id)
+        void signal("cancel-transfer")
+      }
+      if (phase === "published") {
+        outgoing.delete(id)
+        if (
+          label.startsWith("detached-tabs-") &&
+          workspace.current.tabs.length === 0
+        ) {
+          await closeCurrentWindow()
+        }
+      }
+    }
+
+    function reconcile() {
+      if (disposed || reconciling || outgoing.size === 0) return
+      reconciling = true
+      void Promise.allSettled(
+        Array.from(outgoing, ([id, move]) => advanceSource(id, move))
+      ).then(() => {
+        reconciling = false
+        if (!disposed && outgoing.size > 0)
+          retry = window.setTimeout(reconcile, 1000)
+      })
+    }
+
+    function recoverIncoming() {
+      void listIncomingDetachedTabHandoffs()
+        .then((ids) => {
+          if (!disposed) {
+            return Promise.allSettled(
+              Array.from(new Set([...ids, ...incoming.keys()]), receive)
+            )
+          }
+        })
+        .catch(() => {})
+    }
+
+    async function dropTab(tabId: string) {
+      if (
+        !owned ||
+        dragging.has(tabId) ||
+        !workspace.current.tabs.some((tab) => tab.id === tabId)
+      )
+        return
+      dragging.add(tabId)
+      try {
+        const drop = await resolveDetachedTabDrop()
+        if (disposed || drop?.label === label) return
+        const target =
+          drop?.label ??
+          (await getShellTransport().call<string>("open_detached_tabs_window"))
+        if (!drop) await readyWindow(owned, target)
+        if (disposed) return
+        const result = workspace.current.actions.prepareWorkspaceTabHandoff({
+          windowId: label,
+          tabId,
+        })
+        if (!result.ok) return
+        const { prepared } = result
+        const requiresLiveBrowser =
+          prepared.snapshot.tab.kind === "browser" &&
+          Boolean(getBrowserTabState(tabId))
+        const snapshot: HandoffSnapshot = {
+          prepared,
+          sourceWindowId: label,
+          index: drop?.index,
+          requiresLiveBrowser,
+        }
+        const id = prepared.transferId
+        try {
+          await beginDetachedTabHandoff({
+            targetWindow: target,
+            tabId,
+            transferId: id,
+            snapshot,
+            requiresLiveBrowser,
+          })
+        } catch (error) {
+          // 结构化命令拒绝且没有记录，才确认本次 begin 没有交接对象。
+          const phase = await query(id)
+          if (!phase && error && typeof error === "object" && "code" in error) {
+            workspace.current.actions.abortWorkspaceTabHandoff({
+              windowId: label,
+              transferId: id,
+            })
+            return
+          }
+        }
+        if (!disposed) {
+          outgoing.set(id, { prepared, target, removed: false })
+          reconcile()
+        }
+      } finally {
+        dragging.delete(tabId)
+      }
+    }
+
+    function onDragEnd(event: Event) {
+      const id: unknown = (event as CustomEvent<unknown>).detail
+      if (typeof id === "string") {
+        void dropTab(id).catch((error: unknown) => {
+          console.warn("[detached-tabs] 页签拖拽未完成", error)
+        })
+      }
+    }
+
+    void openDetachedTabChannel(label, handleControl)
       .then((opened) => {
         if (disposed) {
           opened.close()
@@ -107,12 +499,20 @@ export function DetachedTabCoordinator() {
         }
         owned = opened
         channel = opened
+        window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
+        window.addEventListener("focus", recoverIncoming)
+        window.addEventListener(BROWSER_BRIDGE_READY_EVENT, recoverIncoming)
+        recoverIncoming()
       })
       .catch((error: unknown) => {
         console.error("[detached-tabs] 无法启动窗口通信:", error)
       })
     return () => {
       disposed = true
+      window.clearTimeout(retry)
+      window.removeEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
+      window.removeEventListener("focus", recoverIncoming)
+      window.removeEventListener(BROWSER_BRIDGE_READY_EVENT, recoverIncoming)
       if (channel === owned) channel = null
       owned?.close()
       browserBridgeReady = false

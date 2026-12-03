@@ -285,6 +285,15 @@ pub(crate) fn post_window_setup(window: &tauri::WebviewWindow) {
     ensure_windows_undecorated(window);
 }
 
+/// 在窗口创建的同一 UI 回合安装监听，保证能观察首次主文档提交。
+pub(crate) fn install_tabs_host(window: &tauri::WebviewWindow) {
+    crate::browser::host_lifecycle::install(window, |host| {
+        if let Some(handoff) = host.try_state::<super::detached_tab_handoff::DetachedTabHandoff>() {
+            handoff.window_document_lost(host);
+        }
+    });
+}
+
 impl SettingsWindowState {
     pub fn new() -> Self {
         Self {
@@ -917,46 +926,6 @@ fn next_detached_tabs_label(app: &AppHandle) -> Result<String, AppCommandError> 
     ))
 }
 
-/// 从**来源窗口**推导独立页签窗口的远程连接上下文。
-///
-/// 只认三类可信来源：`main`（本机工作区）、`remote-workspace-{id}`（某条远程连接）
-/// 和 `detached-tabs-*`（另一扇独立页签窗口，远程身份在它自己的 URL 上）。
-/// 其它窗口（设置、提交、桌宠……）不承载页签，一律拒绝。
-///
-/// 远程连接 id 必须来自来源窗口本身：命令不接受调用方给的连接 id 或任何路径 / 凭证，
-/// 否则一个本机窗口就能把“本机页签”变成访问某条远程连接数据的通道。
-fn detached_tabs_source_connection(
-    source_label: &str,
-    source_url: Option<&tauri::Url>,
-) -> Result<Option<i32>, AppCommandError> {
-    use crate::commands::workspace_windows::{WorkspaceWindow, LOCAL_WORKSPACE_LABEL};
-
-    if source_label == LOCAL_WORKSPACE_LABEL {
-        return Ok(None);
-    }
-    if let Some(WorkspaceWindow::Remote { connection_id }) =
-        WorkspaceWindow::from_label(source_label)
-    {
-        return Ok(Some(connection_id));
-    }
-    if source_label.starts_with(DETACHED_TABS_LABEL_PREFIX) {
-        // 独立页签窗口自己就是来源时，连接 id 在它的 URL 上；没有该参数说明
-        // 它属于本机工作区。
-        return Ok(source_url.and_then(remote_connection_id_from_url));
-    }
-    Err(AppCommandError::invalid_input(format!(
-        "Window {source_label} cannot detach tabs"
-    )))
-}
-
-/// URL 查询参数里的 `remoteConnectionId`，只接受正整数。
-fn remote_connection_id_from_url(url: &tauri::Url) -> Option<i32> {
-    url.query_pairs()
-        .find(|(key, _)| key == "remoteConnectionId")
-        .and_then(|(_, value)| value.parse::<i32>().ok())
-        .filter(|id| *id > 0)
-}
-
 /// 独立页签窗口的落点：物理屏幕坐标，允许负值（屏幕在主屏左 / 上方）。
 ///
 /// `None` 表示调用方没给坐标（例如从菜单或快捷键分离），窗口沿用默认居中。
@@ -1005,15 +974,38 @@ pub async fn open_detached_tabs_window(
     y: Option<f64>,
 ) -> Result<String, AppCommandError> {
     let origin = detached_tabs_physical_origin(x, y)?;
-    let source_url = window.url().ok();
-    let remote_connection_id =
-        detached_tabs_source_connection(window.label(), source_url.as_ref())?;
+    let (complete, result) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = complete.send(build_detached_tabs_window(&handle, &window, origin));
+    })
+    .map_err(|error| {
+        AppCommandError::window("Failed to schedule detached tabs window", error.to_string())
+    })?;
+    result.await.map_err(|error| {
+        AppCommandError::window(
+            "Detached tabs window creation was interrupted",
+            error.to_string(),
+        )
+    })?
+}
 
-    let label = next_detached_tabs_label(&app)?;
+fn build_detached_tabs_window(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    origin: Option<(i32, i32)>,
+) -> Result<String, AppCommandError> {
+    // 来源作用域由已登记的窗口实例决定，不能把无法读取的 URL 当作本机窗口。
+    let remote_connection_id = crate::commands::detached_tab_handoff::detached_tab_scope(window)?;
+
+    let label = next_detached_tabs_label(app)?;
+    let registry = app.state::<crate::browser::BrowserRegistry>();
+    // 在文档有机会启动前登记作用域，供页面加载回调和就绪令牌使用。
+    registry.register_detached_owner(window.label(), &label)?;
     let (route, remote_window_id) =
         route_with_new_remote_window("workspace?detached=1".to_string(), remote_connection_id);
     let url = WebviewUrl::App(route.into());
-    let builder = WebviewWindowBuilder::new(&app, &label, url)
+    let builder = WebviewWindowBuilder::new(app, &label, url)
         .title("BeeCode")
         .inner_size(DETACHED_TABS_SIZE.0, DETACHED_TABS_SIZE.1)
         .min_inner_size(DETACHED_TABS_MIN_SIZE.0, DETACHED_TABS_MIN_SIZE.1)
@@ -1022,11 +1014,26 @@ pub async fn open_detached_tabs_window(
     // 与远程工作区窗口一致：`/workspace` 路由的页签条更高，红绿灯要跟着下移。
     #[cfg(target_os = "macos")]
     let builder = builder.traffic_light_position(workspace_window_traffic_light_position());
-    let detached = builder.build().map_err(|e| {
-        AppCommandError::window("Failed to open detached tabs window", e.to_string())
-    })?;
+    let detached = match builder.build() {
+        Ok(detached) => detached,
+        Err(error) => {
+            crate::commands::browser::close_all_for_owner(app, &label);
+            return Err(AppCommandError::window(
+                "Failed to open detached tabs window",
+                error.to_string(),
+            ));
+        }
+    };
 
-    register_remote_window_cleanup(&app, &detached, remote_window_id.as_deref());
+    register_remote_window_cleanup(app, &detached, remote_window_id.as_deref());
+    if let Err(error) =
+        crate::commands::detached_tab_handoff::register_detached_tab_window(window, &detached)
+    {
+        crate::commands::browser::close_all_for_owner(app, &label);
+        let _ = detached.destroy();
+        return Err(error);
+    }
+    install_tabs_host(&detached);
     post_window_setup(&detached);
     if let Some((x, y)) = origin {
         // 落点必须能被某块显示器接住，否则窗口会消失在屏幕外。不在这时失败：
@@ -1043,9 +1050,9 @@ pub async fn open_detached_tabs_window(
             Err(e) => tracing::warn!("[detached-tabs] monitor lookup failed: {e}"),
         }
     }
-    detached.set_focus().map_err(|e| {
-        AppCommandError::window("Failed to focus detached tabs window", e.to_string())
-    })?;
+    if let Err(error) = detached.set_focus() {
+        tracing::warn!("[detached-tabs] could not focus the new window: {error}");
+    }
 
     Ok(label)
 }
@@ -3258,67 +3265,7 @@ pub async fn set_tray_locale(
 
 #[cfg(test)]
 mod detached_tabs_tests {
-    use super::{detached_tabs_physical_origin, detached_tabs_source_connection};
-
-    fn url(query: &str) -> tauri::Url {
-        tauri::Url::parse(&format!("http://localhost/workspace{query}")).unwrap()
-    }
-
-    // 来源窗口决定远程上下文：本机 main 只能开本机窗口，远程工作区窗口只能开
-    // 同一连接的窗口，其它窗口没有页签可分离。
-    #[test]
-    fn source_window_decides_the_remote_context() {
-        assert_eq!(detached_tabs_source_connection("main", None).unwrap(), None);
-        assert_eq!(
-            detached_tabs_source_connection("remote-workspace-7", None).unwrap(),
-            Some(7)
-        );
-        assert!(detached_tabs_source_connection("remote-workspace-7", Some(&url("?remoteConnectionId=9")))
-            .is_ok());
-        assert_eq!(
-            detached_tabs_source_connection("remote-workspace-7", Some(&url("?remoteConnectionId=9")))
-                .unwrap(),
-            Some(7),
-            "来源窗口自己的连接 id 优先于 URL"
-        );
-    }
-
-    // 独立页签窗口链式分离：远程身份在它自己的 URL 上，没有参数就是本机窗口。
-    #[test]
-    fn detached_source_carries_its_own_connection() {
-        let detached = "detached-tabs-0123456789abcdef";
-        assert_eq!(detached_tabs_source_connection(detached, None).unwrap(), None);
-        assert_eq!(
-            detached_tabs_source_connection(detached, Some(&url("?detached=1&remoteConnectionId=3")))
-                .unwrap(),
-            Some(3)
-        );
-        for bad in ["?remoteConnectionId=abc", "?remoteConnectionId=0", "?remoteConnectionId=-2"] {
-            assert_eq!(
-                detached_tabs_source_connection(detached, Some(&url(bad))).unwrap(),
-                None,
-                "{bad} 不是可用连接 id"
-            );
-        }
-    }
-
-    // 没有页签的窗口（设置 / 提交 / 桌宠 / 会话）不能开页签窗口，也不能靠伪造 label
-    // 拿到某条远程连接的数据。
-    #[test]
-    fn windows_without_tabs_are_refused() {
-        for label in [
-            "settings",
-            "remote-settings-3",
-            "commit-1",
-            "remote-commit-3-1",
-            "pet",
-            "remote-workspace-x",
-            "detached-tabs",
-        ] {
-            let result = detached_tabs_source_connection(label, Some(&url("?remoteConnectionId=3")));
-            assert!(result.is_err(), "{label} 不承载页签");
-        }
-    }
+    use super::detached_tabs_physical_origin;
 
     // 物理落点：允许负坐标（屏幕在主屏左 / 上方），两个坐标必须成对，
     // 非有限值 / 超出 i32 的坐标在创建窗口前就被拒。

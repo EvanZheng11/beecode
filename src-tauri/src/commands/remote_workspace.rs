@@ -233,25 +233,19 @@ pub async fn open_remote_workspace(
 
     validate_remote_health(&connection.base_url, &connection.token, &connection.headers).await?;
 
-    // An overlapping open / restore may have built it during the health check.
-    if app.get_webview_window(&label).is_some() {
-        focus_remote_conversation(&app, &label, conversation_id)?;
-        crate::commands::windows::show_and_focus_window(&app, &label);
-        return Ok(());
-    }
-    build_remote_workspace_window_with_target(&app, &connection, true, conversation_id)
+    build_remote_workspace_window_with_target(&app, &connection, true, conversation_id).await
 }
 
 /// Build a workspace for a saved connection. Manual opens validate health;
 /// startup restoration also opens offline connections and lets the transport
 /// recover. Restored windows stay in the background until the session is back.
 #[cfg(feature = "tauri-runtime")]
-pub(crate) fn build_remote_workspace_window(
+pub(crate) async fn build_remote_workspace_window(
     app: &AppHandle,
     connection: &RemoteWorkspaceConnectionInfo,
     focus: bool,
 ) -> Result<(), AppCommandError> {
-    build_remote_workspace_window_with_target(app, connection, focus, None)
+    build_remote_workspace_window_with_target(app, connection, focus, None).await
 }
 
 #[cfg(feature = "tauri-runtime")]
@@ -269,22 +263,57 @@ fn focus_remote_conversation(
 }
 
 #[cfg(feature = "tauri-runtime")]
-fn build_remote_workspace_window_with_target(
+async fn build_remote_workspace_window_with_target(
     app: &AppHandle,
     connection: &RemoteWorkspaceConnectionInfo,
     focus: bool,
     conversation_id: Option<i32>,
 ) -> Result<(), AppCommandError> {
-    let id = connection.id;
+    let (completed, result) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    let (id, name) = (connection.id, connection.name.clone());
+    app.run_on_main_thread(move || {
+        let _ = completed.send(build_remote_workspace_window_on_main(
+            &handle,
+            id,
+            &name,
+            focus,
+            conversation_id,
+        ));
+    })
+    .map_err(|error| {
+        AppCommandError::window("Failed to schedule remote workspace", error.to_string())
+    })?;
+    result.await.map_err(|error| {
+        AppCommandError::window("Remote workspace creation was interrupted", error.to_string())
+    })?
+}
+
+#[cfg(feature = "tauri-runtime")]
+fn build_remote_workspace_window_on_main(
+    app: &AppHandle,
+    id: i32,
+    name: &str,
+    focus: bool,
+    conversation_id: Option<i32>,
+) -> Result<(), AppCommandError> {
     let window = WorkspaceWindow::Remote { connection_id: id };
     let label = window.label();
+    // 创建与检查同在 UI 线程，手动打开与后台恢复不会建立同名窗口。
+    if app.get_webview_window(&label).is_some() {
+        if focus {
+            focus_remote_conversation(app, &label, conversation_id)?;
+            crate::commands::windows::show_and_focus_window(app, &label);
+        }
+        return Ok(());
+    }
     let window_instance_id = new_remote_window_instance_id();
     let target = conversation_id.map(|id| format!("&conversationId={id}")).unwrap_or_default();
     let url = WebviewUrl::App(
         format!("workspace?remoteConnectionId={id}&remoteWindowId={window_instance_id}{target}").into(),
     );
     let builder = WebviewWindowBuilder::new(app, &label, url)
-        .title(format!("BeeCode - {}", connection.name))
+        .title(format!("BeeCode - {name}"))
         .inner_size(1260.0, 860.0)
         .min_inner_size(400.0, 600.0)
         .focused(focus)
@@ -300,6 +329,7 @@ fn build_remote_workspace_window_with_target(
     let built = builder
         .build()
         .map_err(|e| AppCommandError::window("Failed to open remote workspace", e.to_string()))?;
+    crate::commands::windows::install_tabs_host(&built);
     if let Some(proxy) =
         app.try_state::<std::sync::Arc<crate::commands::remote_proxy::RemoteProxyState>>()
     {

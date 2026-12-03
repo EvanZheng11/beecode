@@ -18,7 +18,7 @@ pub enum CursorHit {
     Unsupported,
 }
 
-pub(super) fn is_tab_window(label: &str) -> bool {
+pub(crate) fn is_tab_window(label: &str) -> bool {
     super::workspace_windows::WorkspaceWindow::from_label(label).is_some()
         || label
             .strip_prefix("detached-tabs-")

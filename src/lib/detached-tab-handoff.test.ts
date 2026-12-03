@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
+  abandonDetachedTabHandoff,
   ackDetachedTabHandoff,
   beginDetachedTabHandoff,
   cancelDetachedTabHandoff,
   claimDetachedTabHandoff,
+  finalizeDetachedTabHandoff,
   finishDetachedTabHandoff,
+  listIncomingDetachedTabHandoffs,
+  publishDetachedTabHandoff,
+  retireDetachedTabHandoff,
   statusDetachedTabHandoff,
 } from "./detached-tab-handoff"
 
@@ -34,18 +39,28 @@ describe("detached tab handoff IPC", () => {
     )
   })
 
-  it("分别调用领取、确认、查询、完成与取消接口", async () => {
+  it("通过本机 IPC 查询和推进交接状态", async () => {
     await claimDetachedTabHandoff("id")
     await ackDetachedTabHandoff("id")
     await statusDetachedTabHandoff("id")
     await finishDetachedTabHandoff("id")
+    await finalizeDetachedTabHandoff("id")
+    await retireDetachedTabHandoff("id")
+    await publishDetachedTabHandoff("id")
+    await listIncomingDetachedTabHandoffs()
+    await abandonDetachedTabHandoff("id")
     await cancelDetachedTabHandoff("id")
-    expect(state.call.mock.calls.map(([command]) => command)).toEqual([
-      "claim_detached_tab_handoff",
-      "ack_detached_tab_handoff",
-      "status_detached_tab_handoff",
-      "finish_detached_tab_handoff",
-      "cancel_detached_tab_handoff",
+    expect(state.call.mock.calls).toEqual([
+      ["claim_detached_tab_handoff", { transferId: "id" }],
+      ["ack_detached_tab_handoff", { transferId: "id" }],
+      ["status_detached_tab_handoff", { transferId: "id" }],
+      ["finish_detached_tab_handoff", { transferId: "id" }],
+      ["finalize_detached_tab_handoff", { transferId: "id" }],
+      ["retire_detached_tab_handoff", { transferId: "id" }],
+      ["publish_detached_tab_handoff", { transferId: "id" }],
+      ["list_incoming_detached_tab_handoffs"],
+      ["abandon_detached_tab_handoff", { transferId: "id" }],
+      ["cancel_detached_tab_handoff", { transferId: "id" }],
     ])
   })
 })

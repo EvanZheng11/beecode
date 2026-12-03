@@ -160,17 +160,6 @@ export function browserMarkTransferReady(token: string): Promise<void> {
   })
 }
 
-/** 原生层移动同一个 WebView，失败时调用方必须保留源页签。 */
-export function browserTransferTab(
-  tabId: string,
-  targetWindow: string
-): Promise<BrowserTabState> {
-  return getShellTransport().call<BrowserTabState>("browser_transfer_tab", {
-    tabId,
-    targetWindow,
-  })
-}
-
 export interface OpenDocGuestParams {
   tabId: string
   /** Absolute path of the HTML file. */

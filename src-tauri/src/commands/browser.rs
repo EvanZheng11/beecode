@@ -3974,6 +3974,13 @@ pub async fn browser_close(
     tab_id: String,
     request_id: Option<String>,
 ) -> Result<(), AppCommandError> {
+    if app
+        .try_state::<super::detached_tab_handoff::DetachedTabHandoff>()
+        .is_some_and(|handoff| handoff.protects_browser_tab(window.label(), &tab_id))
+    {
+        // 新文档的启动清扫不关闭正在恢复的原生页签。
+        return Ok(());
+    }
     close_core_if(&app, &registry, &tab_id, request_id.as_deref(), |tab| {
         tab.state.owner_window == window.label() || tab.surface.label() == window.label()
     })
@@ -3996,28 +4003,31 @@ pub fn browser_mark_transfer_ready(
     registry.mark_transfer_ready(window.label(), &token)
 }
 
-/// 成功后目标页签先保持隐藏，等待目标窗口应用自己的布局并显示。
-#[tauri::command]
-pub async fn browser_transfer_tab(
-    app: AppHandle,
-    window: WebviewWindow,
-    tab_id: String,
-    target_window: String,
-) -> Result<BrowserTabState, AppCommandError> {
+/// 由交接代理在 UI 线程提交。移动成功后保留原生页面并隐藏，等目标文档发布。
+pub(crate) fn transfer_detached_browser_tab_on_main(
+    app: &AppHandle,
+    source_window: &str,
+    tab_id: &str,
+    target_window: &str,
+    requires_live: bool,
+) -> Result<(), AppCommandError> {
     #[cfg(all(
         feature = "browser-child",
         any(target_os = "macos", target_os = "windows", target_os = "linux")
     ))]
     {
-        transfer_tab_core(&app, window.label(), &tab_id, &target_window).await
+        move_browser_tab_on_main(app, source_window, tab_id, target_window, requires_live)?;
+        Ok(())
     }
     #[cfg(not(all(
         feature = "browser-child",
         any(target_os = "macos", target_os = "windows", target_os = "linux")
     )))]
     {
-        let _ = (app, window, tab_id, target_window);
-        Err(AppCommandError::invalid_input("This build has no transferable browser surfaces"))
+        let _ = (app, source_window, tab_id, target_window, requires_live);
+        Err(AppCommandError::invalid_input(
+            "This build has no transferable browser surfaces",
+        ))
     }
 }
 
@@ -4025,34 +4035,62 @@ pub async fn browser_transfer_tab(
     feature = "browser-child",
     any(target_os = "macos", target_os = "windows", target_os = "linux")
 ))]
+fn move_browser_tab_on_main(
+    app: &AppHandle,
+    source_window: &str,
+    tab_id: &str,
+    target_window: &str,
+    requires_live: bool,
+) -> Result<Option<BrowserTabState>, AppCommandError> {
+    if app.get_webview_window(source_window).is_none() {
+        return Err(AppCommandError::not_found("Browser source window has closed"));
+    }
+    let target = app
+        .get_webview_window(target_window)
+        .ok_or_else(|| AppCommandError::not_found("Browser target window has closed"))?;
+    let registry = app.state::<BrowserRegistry>();
+    // 进行中的可见性操作可能要回到 UI 线程，不能在这里等待它。
+    let visibility = registry.visibility_lock(tab_id);
+    let _visibility = visibility
+        .try_lock()
+        .map_err(|_| AppCommandError::invalid_input("Browser tab is still changing visibility"))?;
+    let Some(generation) = registry.read(tab_id, |tab| tab.generation) else {
+        if requires_live {
+            return Err(AppCommandError::not_found("Browser tab is no longer live"));
+        }
+        // 同时排除已经开始创建的页签。只有尚无原生页面时才交接元数据。
+        let _reservation = registry.reserve(tab_id)?;
+        return Ok(None);
+    };
+    registry
+        .transfer_owner(
+            tab_id,
+            generation,
+            source_window,
+            target_window,
+            |surface, visible| {
+                surface
+                    .transfer_to(&target, visible)
+                    .map_err(|err| window_err("Failed to move browser webview", err))
+            },
+        )
+        .map(Some)
+}
+
+#[cfg(all(test, feature = "browser-child", target_os = "linux"))]
 pub(crate) async fn transfer_tab_core(
     app: &AppHandle,
     source_window: &str,
     tab_id: &str,
     target_window: &str,
 ) -> Result<BrowserTabState, AppCommandError> {
-    let registry = app.state::<BrowserRegistry>();
-    let generation = registry
-        .read(tab_id, |tab| (tab.state.owner_window == source_window).then_some(tab.generation))
-        .flatten()
-        .ok_or_else(|| AppCommandError::not_found("Browser tab not found in the source window"))?;
-    let visibility = registry.visibility_lock(tab_id);
-    let _visibility = visibility.lock().await;
-    let (source, id, target) = (source_window.to_string(), tab_id.to_string(), target_window.to_string());
+    let source = source_window.to_owned();
+    let id = tab_id.to_owned();
+    let target = target_window.to_owned();
     let handle = app.clone();
     crate::browser::surface_child::run_on_main(app, move || {
-        if handle.get_webview_window(&source).is_none() {
-            return Err(AppCommandError::not_found("Browser source window has closed"));
-        }
-        let target_window = handle
-            .get_webview_window(&target)
-            .ok_or_else(|| AppCommandError::not_found("Browser target window has closed"))?;
-        let registry = handle.state::<BrowserRegistry>();
-        registry.transfer_owner(&id, generation, &source, &target, |surface, visible| {
-            surface
-                .transfer_to(&target_window, visible)
-                .map_err(|err| window_err("Failed to move browser webview", err))
-        })
+        move_browser_tab_on_main(&handle, &source, &id, &target, true)?
+            .ok_or_else(|| AppCommandError::not_found("Browser tab is no longer live"))
     })
     .map_err(|err| window_err("Failed to dispatch browser transfer", err))?
 }

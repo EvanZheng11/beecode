@@ -7,15 +7,28 @@ import {
   setDetachedBrowserBridgeReady,
 } from "./detached-tab-coordinator"
 import type { DetachedTabHandler } from "@/lib/detached-tab-channel"
+import { notifyDetachedTabDragEnd } from "@/lib/detached-tab-gesture"
 
 const state = vi.hoisted(() => ({
   handler: undefined as DetachedTabHandler | undefined,
   label: "",
+  currentLabel: "main",
   remote: null as number | null,
+  tabs: [] as Array<{ id: string }>,
   request: vi.fn(),
   call: vi.fn(),
   close: vi.fn(),
   inspect: vi.fn(),
+  actions: {
+    prepareWorkspaceTabHandoff: vi.fn(),
+    stageIncomingWorkspaceTab: vi.fn(),
+    hydrateBrowserHandoff: vi.fn(),
+    commitIncomingWorkspaceTab: vi.fn(),
+    abortIncomingWorkspaceTab: vi.fn(),
+    finishWorkspaceTabHandoff: vi.fn(),
+    abortWorkspaceTabHandoff: vi.fn(),
+    switchFileTab: vi.fn(),
+  },
 }))
 
 vi.mock("@/lib/detached-tab-channel", () => ({
@@ -33,7 +46,11 @@ vi.mock("@/lib/detached-tab-hit-test", async (importOriginal) => ({
   inspectDetachedTabDrop: state.inspect,
 }))
 vi.mock("@/lib/browser/window-label", () => ({
-  getCurrentWindowLabel: () => "main",
+  getCurrentWindowLabel: () => state.currentLabel,
+}))
+vi.mock("@/contexts/workspace-context", () => ({
+  useWorkspaceActions: () => state.actions,
+  useWorkspaceFileTabs: () => ({ fileTabs: state.tabs }),
 }))
 vi.mock("@/lib/transport", () => ({
   getActiveRemoteConnectionId: () => state.remote,
@@ -41,13 +58,32 @@ vi.mock("@/lib/transport", () => ({
   isDesktop: () => true,
 }))
 
+const transferId = "802f01f9-2fe6-48fd-be4c-4b856673e3e3"
+const prepared = {
+  transferId,
+  tabId: "file:%2Fnotes.txt",
+  epoch: 1,
+  snapshot: {
+    tab: { id: "file:%2Fnotes.txt", kind: "file", content: "未保存" },
+    preview: false,
+  },
+  index: 0,
+}
+
 describe("DetachedTabCoordinator", () => {
   beforeEach(() => {
     state.handler = undefined
     state.label = ""
+    state.currentLabel = "main"
     state.remote = null
+    state.tabs = []
+    for (const action of Object.values(state.actions)) action.mockReset()
     state.request.mockReset()
     state.call.mockReset()
+    state.call.mockImplementation(async (command: string) => {
+      if (command === "list_incoming_detached_tab_handoffs") return []
+      throw new Error(command)
+    })
     state.close.mockReset()
     state.inspect.mockReset()
     setDetachedBrowserBridgeReady(false)
@@ -99,7 +135,11 @@ describe("DetachedTabCoordinator", () => {
       x: 30,
       y: 40,
     })
-    state.request.mockResolvedValue({ accepted: true, index: 1 })
+    state.request.mockResolvedValue({
+      accepted: true,
+      index: 1,
+      remoteConnectionId: null,
+    })
     render(<DetachedTabCoordinator />)
     await waitFor(() => expect(state.handler).toBeDefined())
 
@@ -130,5 +170,133 @@ describe("DetachedTabCoordinator", () => {
     state.call.mockResolvedValue({ kind: "unsupported" })
     await expect(resolveDetachedTabDrop()).rejects.toThrow("不能安全判断")
     expect(state.request).not.toHaveBeenCalled()
+  })
+
+  it("目标暂存快照，等源退役后才展示并确认发布", async () => {
+    state.currentLabel = "detached-tabs-a"
+    state.actions.stageIncomingWorkspaceTab.mockReturnValue({
+      ok: true,
+      stagingToken: "staged",
+    })
+    let phase = "offered"
+    let finishReactCommit!: () => void
+    state.actions.commitIncomingWorkspaceTab.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        finishReactCommit = resolve
+      })
+      return { ok: true, tabId: prepared.tabId }
+    })
+    const publish = vi.fn()
+    state.call.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "list_incoming_detached_tab_handoffs":
+          return []
+        case "status_detached_tab_handoff":
+          return phase
+        case "claim_detached_tab_handoff":
+          return {
+            prepared,
+            index: 2,
+            sourceWindowId: "main",
+            requiresLiveBrowser: false,
+          }
+        case "ack_detached_tab_handoff":
+          return (phase = "accepted")
+        case "finalize_detached_tab_handoff":
+          return (phase = "finished")
+        case "publish_detached_tab_handoff":
+          publish()
+          return (phase = "published")
+      }
+      throw new Error(command)
+    })
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.handler).toBeDefined())
+    await state.handler!("prepare-transfer", { transferId }, "main")
+    expect(state.actions.stageIncomingWorkspaceTab).toHaveBeenCalledWith({
+      prepared,
+      index: 2,
+      sourceWindowId: "main",
+      windowId: "detached-tabs-a",
+    })
+    expect(state.actions.commitIncomingWorkspaceTab).not.toHaveBeenCalled()
+
+    phase = "finalizing"
+    await state.handler!("accept-transfer", { transferId }, "main")
+    expect(phase).toBe("finished")
+    expect(state.actions.commitIncomingWorkspaceTab).not.toHaveBeenCalled()
+
+    phase = "retired"
+    const published = state.handler!("finish-transfer", { transferId }, "main")
+    await waitFor(() => expect(finishReactCommit).toBeTypeOf("function"))
+    expect(publish).not.toHaveBeenCalled()
+    finishReactCommit()
+    await published
+    expect(publish).toHaveBeenCalledTimes(1)
+    expect(state.actions.switchFileTab).toHaveBeenCalledWith(prepared.tabId)
+  })
+
+  it("源通过本机状态确认目标提交，即使窗口回复丢失", async () => {
+    state.tabs = [prepared.snapshot.tab]
+    state.actions.prepareWorkspaceTabHandoff.mockReturnValue({
+      ok: true,
+      prepared,
+    })
+    let phase = "offered"
+    let finishReactRemoval!: () => void
+    state.actions.finishWorkspaceTabHandoff.mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        finishReactRemoval = resolve
+      })
+      return { ok: true, tabId: prepared.tabId }
+    })
+    const retired = vi.fn()
+    state.call.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "list_incoming_detached_tab_handoffs":
+          return []
+        case "detached_tab_hit_test":
+          return { kind: "window", label: "detached-tabs-a", x: 5, y: 5 }
+        case "begin_detached_tab_handoff":
+          return transferId
+        case "status_detached_tab_handoff":
+          return phase
+        case "finish_detached_tab_handoff":
+          return (phase = "finalizing")
+        case "retire_detached_tab_handoff":
+          retired()
+          return (phase = "retired")
+      }
+      throw new Error(command)
+    })
+    state.request.mockImplementation(
+      async (_target: string, operation: string) => {
+        if (operation === "inspect-drop") {
+          return { accepted: true, index: 0, remoteConnectionId: null }
+        }
+        if (operation === "prepare-transfer") phase = "accepted"
+        if (operation === "accept-transfer") phase = "finished"
+        if (operation === "finish-transfer") phase = "published"
+        throw new Error("窗口回复丢失")
+      }
+    )
+    render(<DetachedTabCoordinator />)
+    await waitFor(() =>
+      expect(state.call).toHaveBeenCalledWith(
+        "list_incoming_detached_tab_handoffs"
+      )
+    )
+    notifyDetachedTabDragEnd(prepared.tabId)
+    await waitFor(() => expect(finishReactRemoval).toBeTypeOf("function"))
+    expect(retired).not.toHaveBeenCalled()
+    finishReactRemoval()
+    await waitFor(() => expect(phase).toBe("published"))
+    expect(retired).toHaveBeenCalledTimes(1)
+    expect(state.actions.abortWorkspaceTabHandoff).not.toHaveBeenCalled()
+    expect(state.request.mock.calls.slice(1).map((call) => call[2])).toEqual([
+      { transferId },
+      { transferId },
+      { transferId },
+    ])
   })
 })

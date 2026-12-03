@@ -1536,7 +1536,6 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                       <>
                         <BrowserEventsBridge />
                         <BrowserEvalConfirm />
-                        <BrowserTabsPersistence />
                         <BrowserTabsSuspender />
                         <ExternalConflictDialog />
                         <DetachedTabsWindow />
