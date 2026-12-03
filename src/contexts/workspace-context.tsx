@@ -105,18 +105,38 @@ import { randomUUID } from "@/lib/utils"
 
 export type WorkspaceMode = "conversation" | "fusion"
 
+/** Where a browser tab's page has got to, read from the live state while it
+ *  still exists. A tab that never loaded (or was suspended) says what it was
+ *  asked for. */
+function shownBrowserPage(tab: BrowserWorkspaceTab): {
+  url: string
+  title: string
+} {
+  const state = getBrowserTabState(tab.id)
+  return {
+    url: state?.url || state?.requestedUrl || tab.browser.initialUrl,
+    title: state?.title || tab.title,
+  }
+}
+
 /** The closed-stack entry for a browser tab: the page it was showing, read
  *  from the live state while that still exists (it is released right after).
  *  `index` is the strip slot to reopen into — for a batch close, the slot
  *  `batchCloseSlots` assigned, not the position in the pre-close strip. */
 function closedBrowserTab(tab: BrowserWorkspaceTab, index: number) {
-  const state = getBrowserTabState(tab.id)
-  return snapshotBrowserTab(
-    tab,
-    state?.url || state?.requestedUrl || tab.browser.initialUrl,
-    state?.title || tab.title,
-    index
-  )
+  const { url, title } = shownBrowserPage(tab)
+  return snapshotBrowserTab(tab, url, title, index)
+}
+
+/** The record a browser tab travels as when its live surface stays behind
+ *  (a handover to another window): the page it is showing becomes the address
+ *  it carries, so the target builds its surface there instead of at the URL
+ *  the tab was opened with. The surface itself is never released here — the
+ *  native hand-over (reparent) and its ownership are the window layer's. */
+function browserPageKept(tab: BrowserWorkspaceTab): BrowserWorkspaceTab {
+  const { url, title } = shownBrowserPage(tab)
+  if (url === tab.browser.initialUrl && title === tab.title) return tab
+  return { ...tab, title, browser: { ...tab.browser, initialUrl: url } }
 }
 
 export type WorkspacePane = "conversation" | "files"
@@ -379,6 +399,47 @@ export interface WorkspaceActionsValue {
     tabId: string,
     device: "desktop" | EmulatedBrowserDevice
   ) => void
+  // ── 跨窗口页签交接（仅状态；原生重挂载、IPC 与拖拽由调用方负责）──
+  //
+  // 三步都同步，顺序固定：
+  //
+  //   1. 源 `harvestWorkspaceTab` → `{ harvestId, index, snapshot }`
+  //   2. 目标 `receiveWorkspaceTab({ harvestId, snapshot, index? })` → ok / 拒绝
+  //   3. 仅在第 2 步 ok 后，源 `releaseWorkspaceTab({ harvestId, receipt })`，
+  //      receipt 就是第 2 步返回的那张
+  //
+  // 第 2 步失败（冲突/非法内容）时源什么都不做；第 3 步会再核一次本窗口数据是否
+  // 仍等于派发出去的那份，不等（中途编辑/保存/重载/导航了）就拒绝并保留，
+  // 由上层重新 harvest 再来一次。
+  //
+  // `windowId` 是本窗口标识：release 用 receipt 里的目标窗口拒绝“交接给
+  // 自己”。没有 windowId 时三个动作都拒绝，不退化成隐式覆盖。
+  harvestWorkspaceTab: (params: {
+    windowId: string
+    tabId: string
+  }) => WorkspaceTabHarvestResult
+  // 接收一份快照。`tab.id` 已被本窗口占用时拒绝（`collision`，附当前记录），
+  // 绝不覆盖本窗口已有的缓冲/未保存内容；也不去重（同一 URL 的浏览器页签在
+  // 两个窗口是两份会话）。接收后不切栏、不抢选中的文件列。`index` 是放入的
+  // 页签栏槽位（clamped）；省略 = 追加。
+  receiveWorkspaceTab: (params: {
+    windowId: string
+    /** 发出快照的窗口，随确认回传，release 用它归属目标。 */
+    sourceWindowId: string
+    harvestId: string
+    snapshot: WorkspaceTabTransfer
+    index?: number
+  }) => WorkspaceTabReceiveResult
+  // 目标已确认接收后，从本窗口移除那份快照。与 `closeFileTab` 不同：不写
+  // 已关闭页签栈、不 `releaseBrowserTab`（不关活网页）、不弹未保存确认、不留
+  // 幽灵引用；原数据已变、快照不是本窗口发的、或页签不在这里时拒绝并保留。
+  // `receipt` 是目标 `receiveWorkspaceTab` 返回的那一份：目标拒收或根本没
+  // 回应时，源拿不到它，也就移除不了自己的缓冲。
+  releaseWorkspaceTab: (params: {
+    windowId: string
+    harvestId: string
+    receipt: string
+  }) => WorkspaceTabReleaseResult
 }
 
 /** What a browser tab needs to come back after a restart (see
@@ -508,6 +569,127 @@ function pickScopeSelection(
 
 function isDirtyFileTab(tab: FileWorkspaceTab): boolean {
   return tab.kind === "file" && Boolean(tab.isDirty)
+}
+
+/** The record a tab travels as (see `WorkspaceTabTransfer`). A browser tab
+ *  carries the page it is SHOWING — the target builds its surface there — and
+ *  nothing else changes shape. `release` compares through this same function,
+ *  so "unchanged since the snapshot" is judged on what was actually sent. */
+function transferredRecord(tab: FileWorkspaceTab): FileWorkspaceTab {
+  return tab.kind === "browser" ? browserPageKept(tab) : tab
+}
+
+/** A tab's complete state as one window hands it to another (see
+ *  `harvestWorkspaceTab`): the record itself — which carries every buffer,
+ *  `savedContent` (what dirtiness is computed against), etag/mtime/readonly,
+ *  the image-diff sides, and a browser tab's seed with its profile, device and
+ *  remote flag — plus the strip-only facts that do not live on the record. */
+export interface WorkspaceTabTransfer {
+  tab: FileWorkspaceTab
+  /** The tab sat in the strip's preview slot (italic title, replaced by the
+   *  next single-click open in that window). */
+  preview: boolean
+}
+
+export type WorkspaceTabHarvestResult =
+  /** `snapshot` is exactly this tab's state at `harvestId`. */
+  | {
+      ok: true
+      harvestId: string
+      /** Strip slot in THIS window, for the target to place it in the same
+       *  order. */
+      index: number
+      snapshot: WorkspaceTabTransfer
+    }
+  /** 拿不到可交接的快照：`unknown` = 无此页签（已关、已交出去），或没给
+   *  窗口标识。 */
+  | { ok: false; reason: "unknown" }
+
+export type WorkspaceTabReceiveResult =
+  /** Nothing was written. `conflict` is what already sat at that id. */
+  | {
+      ok: false
+      reason: "collision" | "invalid"
+      conflict?: FileWorkspaceTab
+    }
+  /** The snapshot is in this window's `fileTabs` at `index`. `receipt` is this
+   *  window's acceptance of exactly this `harvestId` — the source's
+   *  `releaseWorkspaceTab` will not run without it. */
+  | {
+      ok: true
+      tabId: string
+      index: number
+      harvestId: string
+      receipt: string
+    }
+
+/** `<windowId>\0<harvestId>`: proof that a receiving window answered ok for
+ *  that handover. Not a secret — a coordination token, so a source that was
+ *  refused (or never answered) cannot remove its copy by mistake. */
+function handoffReceipt(windowId: string, harvestId: string): string {
+  return `${windowId}\u0000${harvestId}`
+}
+
+function parseHandoffReceipt(
+  receipt: unknown
+): { windowId: string; harvestId: string } | null {
+  if (typeof receipt !== "string") return null
+  const at = receipt.indexOf("\u0000")
+  if (at <= 0) return null
+  return { windowId: receipt.slice(0, at), harvestId: receipt.slice(at + 1) }
+}
+
+export type WorkspaceTabReleaseResult =
+  | { ok: true; tabId: string }
+  /** 移除被拒，源保留自己的缓冲：`changed` = 本窗口的缓冲在这份快照之后变
+   *  过（编辑/保存/重载/导航），需重新 harvest；`unconfirmed` = 这个
+   *  harvestId 不是本窗口发出的（或已用过）；`missing` = 页签已不在本窗口；
+   *  `sameWindow` = 目标就是自己，不是交接。 */
+  | {
+      ok: false
+      reason: "changed" | "unconfirmed" | "missing" | "sameWindow"
+    }
+
+/** Structural equality, not field-by-field: a field left out of the check is
+ *  a buffer silently replaced by an older one across a window boundary, so
+ *  the comparison errs towards "changed". Both operands come from the same
+ *  record chain, so key order matches and the result is stable. */
+function sameTransferredTab(a: FileWorkspaceTab, b: FileWorkspaceTab): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/** A record a window may take over: the shapes this provider itself builds.
+ *  Anything else is refused before it can enter `fileTabs` and be rendered. */
+function isTransferableRecord(
+  record: FileWorkspaceTab | null | undefined
+): record is FileWorkspaceTab {
+  if (!record || typeof record !== "object") return false
+  if (typeof record.id !== "string" || record.id.length === 0) return false
+  if (record.kind === "browser") {
+    return (
+      typeof record.browser?.initialUrl === "string" &&
+      typeof record.browser.profile === "string"
+    )
+  }
+  return (
+    record.kind === "file" ||
+    record.kind === "diff" ||
+    record.kind === "rich-diff"
+  )
+}
+
+/** The action surface refuses (instead of throwing) when no window identity
+ *  was supplied: a bare window cannot say where a tab went, and a handover it
+ *  cannot attribute is one it must not perform. */
+function hasWindowId(windowId: unknown): windowId is string {
+  return typeof windowId === "string" && windowId.length > 0
+}
+
+// Consecutive harvests of one unchanged record may share a harvest id.
+let nextHarvestSeq = 0
+function newHarvestId(): string {
+  nextHarvestSeq += 1
+  return `harvest-${nextHarvestSeq}-${Date.now().toString(36)}`
 }
 
 // Share one string instance when the git base equals the working copy —
@@ -745,6 +927,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   const [previewFileTabIds, setPreviewFileTabIds] = useState<Set<string>>(
     new Set()
   )
+  // 交接快照要读最新的预览标记（harvest 是稳定回调，不能捕获渲染值）。
+  const previewFileTabIdsRef = useRef<Set<string>>(new Set())
   // The column maximized over the other one, if either: the files overlay the
   // conversation, or the conversation overlays the files. One slot, so the
   // two can never both be on.
@@ -795,6 +979,10 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   useEffect(() => {
     fileTabsRef.current = fileTabs
   }, [fileTabs])
+
+  useEffect(() => {
+    previewFileTabIdsRef.current = previewFileTabIds
+  }, [previewFileTabIds])
 
   useEffect(() => {
     activeFileTabIdRef.current = activeFileTabId
@@ -3518,6 +3706,166 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     })
   }, [])
 
+  // ── 跨窗口页签交接 ─────────────────────────────────────────
+  //
+  // 三个动作都是同步的，不经 Promise：交接要么现在就完成，要么现在就被拒，
+  // 中间不存在“源以为交出去了、目标其实没收下”的窗口——那个窗口一去一个
+  // 窗口就真丢数据。harvest 因此给出带 `harvestId` 的快照，release 用这个
+  // id 找回本次行囊。
+  //
+  // 行囊里存的是派发出去的那一份。release 时再拿窗口当前记录走同一个
+  // `transferredRecord` 算一遍，与行囊逐字段相等才允许移除：这期间用户编辑/
+  // 保存/重载/导航过就拒绝并保留缓冲。比较的是值而不是指针，与 React
+  // 重新渲染无关。
+  const harvestsRef = useRef<
+    Map<string, { tabId: string; snapshot: WorkspaceTabTransfer }>
+  >(new Map())
+
+  const harvestWorkspaceTab = useCallback(
+    (params: {
+      windowId: string
+      tabId: string
+    }): WorkspaceTabHarvestResult => {
+      if (!hasWindowId(params?.windowId))
+        return { ok: false, reason: "unknown" }
+      const tab = fileTabsRef.current.find((t) => t.id === params.tabId)
+      if (!tab) return { ok: false, reason: "unknown" }
+      const index = fileTabsRef.current.indexOf(tab)
+      // 浏览器页签带着“它现在在哪”走（不是打开时的 URL），否则目标窗口新建
+      // 的页面是另一页。surface 本身不动——不 release，也不清本窗口的 live
+      // 状态，处置由上层在原生重挂载后决定。
+      const snapshot: WorkspaceTabTransfer = {
+        tab: transferredRecord(tab),
+        preview: previewFileTabIdsRef.current.has(tab.id),
+      }
+      const harvestId = newHarvestId()
+      harvestsRef.current.set(harvestId, { tabId: tab.id, snapshot })
+      return { ok: true, harvestId, index, snapshot }
+    },
+    []
+  )
+
+  const receiveWorkspaceTab = useCallback(
+    (params: {
+      windowId: string
+      harvestId: string
+      snapshot: WorkspaceTabTransfer
+      index?: number
+    }): WorkspaceTabReceiveResult => {
+      if (!hasWindowId(params?.windowId) || !hasWindowId(params.harvestId)) {
+        return { ok: false, reason: "invalid" }
+      }
+      const record = params.snapshot?.tab
+      if (!isTransferableRecord(record)) return { ok: false, reason: "invalid" }
+      if (params.index != null && !Number.isInteger(params.index)) {
+        return { ok: false, reason: "invalid" }
+      }
+      const existing = fileTabsRef.current.find((tab) => tab.id === record.id)
+      const receipt = handoffReceipt(params.windowId, params.harvestId)
+      if (existing) {
+        // 内容逐字段相等 = 这份快照已经收过了（确认消息丢了、重试），不重复
+        // 插入，只重新给出一张 receipt；不等 = 本窗口自己有一份同 id 的活动
+        // 缓冲（可能有未保存编辑），拒绝并把它交回去，绝不覆盖。
+        return sameTransferredTab(existing, record)
+          ? {
+              ok: true,
+              tabId: existing.id,
+              index: fileTabsRef.current.indexOf(existing),
+              harvestId: params.harvestId,
+              receipt,
+            }
+          : { ok: false, reason: "collision", conflict: existing }
+      }
+      const at =
+        params.index == null
+          ? fileTabsRef.current.length
+          : Math.max(0, Math.min(params.index, fileTabsRef.current.length))
+      // 记录在 updater 外定下，重复调用（StrictMode / 丢弃重放）插入的是同一
+      // 份数据而不是第二份。
+      setFileTabs((prev) => {
+        if (prev.some((tab) => tab.id === record.id)) return prev
+        return [...prev.slice(0, at), record, ...prev.slice(at)]
+      })
+      if (params.snapshot.preview) {
+        setPreviewFileTabIds((prev) => {
+          if (prev.has(record.id)) return prev
+          const next = new Set(prev)
+          next.add(record.id)
+          return next
+        })
+      }
+      // 登记它属于哪个 scope（与其它开启入口一致），`select=false`：收下的页
+      // 签不抢接过窗口的选中页签，也不切栏。
+      useFolderTabsStore
+        .getState()
+        .addFile(record.id, openingScope(record.folderId), false)
+      return {
+        ok: true,
+        tabId: record.id,
+        index: at,
+        harvestId: params.harvestId,
+        receipt,
+      }
+    },
+    []
+  )
+
+  const releaseWorkspaceTab = useCallback(
+    (params: {
+      windowId: string
+      harvestId: string
+      receipt: string
+    }): WorkspaceTabReleaseResult => {
+      // 没有目标窗口的接收凭证：目标拒收了（冲突）、根本没回应，或这本来
+      // 就不是一次交接。源必须保住自己的缓冲。
+      const accepted = parseHandoffReceipt(params?.receipt)
+      if (!accepted || accepted.harvestId !== params.harvestId) {
+        return { ok: false, reason: "unconfirmed" }
+      }
+      // 落点仍是自己：这不是交接，页签不能因此消失。
+      if (accepted.windowId === params.windowId) {
+        return { ok: false, reason: "sameWindow" }
+      }
+      const harvest = harvestsRef.current.get(params?.harvestId)
+      // 没有这份快照的票根：不是本窗口发出的交接，或已经移除过。
+      if (!harvest) return { ok: false, reason: "unconfirmed" }
+      const current = fileTabsRef.current.find(
+        (tab) => tab.id === harvest.tabId
+      )
+      if (!current) {
+        harvestsRef.current.delete(params.harvestId)
+        return { ok: false, reason: "missing" }
+      }
+      // 派发快照之后用户又编辑/保存/重载/导航过：目标手里那份已不是最新状态，
+      // 源必须保留自己的缓冲。过期快照的票根一并作废（想再试就重新 harvest）。
+      if (
+        !sameTransferredTab(transferredRecord(current), harvest.snapshot.tab)
+      ) {
+        harvestsRef.current.delete(params.harvestId)
+        return { ok: false, reason: "changed" }
+      }
+      harvestsRef.current.delete(params.harvestId)
+      const tabId = current.id
+      // 与 closeFileTab 的区别：不 pushClosedTab（不计入已关闭页签）、不
+      // releaseBrowserTab（不关活网页）、不弹未保存确认。
+      pendingForgetRef.current.add(tabId)
+      inFlightLoadsRef.current.delete(tabId)
+      setFileTabs((prev) =>
+        prev.some((tab) => tab.id === tabId)
+          ? prev.filter((tab) => tab.id !== tabId)
+          : prev
+      )
+      setPreviewFileTabIds((prev) => {
+        if (!prev.has(tabId)) return prev
+        const next = new Set(prev)
+        next.delete(tabId)
+        return next
+      })
+      return { ok: true, tabId }
+    },
+    []
+  )
+
   // Stable for the provider's lifetime: every callback reads mutable state
   // through refs or functional updaters, never through render-scoped
   // closures, so this memo's inputs only change if a callback identity
@@ -3556,6 +3904,9 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       restoreBrowserTabs,
       suspendBrowserTab,
       setBrowserTabDevice,
+      harvestWorkspaceTab,
+      receiveWorkspaceTab,
+      releaseWorkspaceTab,
     }),
     [
       setActivePane,
@@ -3590,6 +3941,9 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       restoreBrowserTabs,
       suspendBrowserTab,
       setBrowserTabDevice,
+      harvestWorkspaceTab,
+      receiveWorkspaceTab,
+      releaseWorkspaceTab,
     ]
   )
 
