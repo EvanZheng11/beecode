@@ -5816,13 +5816,29 @@ describe("跨窗口页签交接状态接口", () => {
     | "harvestWorkspaceTab"
     | "receiveWorkspaceTab"
     | "releaseWorkspaceTab"
+    | "prepareWorkspaceTabHandoff"
+    | "stageIncomingWorkspaceTab"
+    | "hydrateBrowserHandoff"
+    | "commitIncomingWorkspaceTab"
+    | "abortIncomingWorkspaceTab"
+    | "finishWorkspaceTabHandoff"
+    | "abortWorkspaceTabHandoff"
     | "openFilePreview"
     | "openBrowserTab"
     | "updateActiveFileContent"
+    | "saveActiveFile"
+    | "setFileTabComposing"
+    | "reloadActiveFile"
     | "closeFileTab"
     | "toggleFileTabPreview"
     | "switchFileTab"
-  >
+    | "transferLocks"
+  > & {
+    tabs: FileWorkspaceTab[]
+    previews: Set<string>
+    activeTabId: string | null
+    activePane: "conversation" | "files"
+  }
 
   type HandoffState = {
     tabs: FileWorkspaceTab[]
@@ -5846,9 +5862,20 @@ describe("跨窗口页签交接状态接口", () => {
         harvestWorkspaceTab: workspace.harvestWorkspaceTab,
         receiveWorkspaceTab: workspace.receiveWorkspaceTab,
         releaseWorkspaceTab: workspace.releaseWorkspaceTab,
+        prepareWorkspaceTabHandoff: workspace.prepareWorkspaceTabHandoff,
+        stageIncomingWorkspaceTab: workspace.stageIncomingWorkspaceTab,
+        hydrateBrowserHandoff: workspace.hydrateBrowserHandoff,
+        commitIncomingWorkspaceTab: workspace.commitIncomingWorkspaceTab,
+        abortIncomingWorkspaceTab: workspace.abortIncomingWorkspaceTab,
+        finishWorkspaceTabHandoff: workspace.finishWorkspaceTabHandoff,
+        abortWorkspaceTabHandoff: workspace.abortWorkspaceTabHandoff,
+        transferLocks: workspace.transferLocks,
         openFilePreview: workspace.openFilePreview,
         openBrowserTab: workspace.openBrowserTab,
         updateActiveFileContent: workspace.updateActiveFileContent,
+        saveActiveFile: workspace.saveActiveFile,
+        setFileTabComposing: workspace.setFileTabComposing,
+        reloadActiveFile: workspace.reloadActiveFile,
         closeFileTab: workspace.closeFileTab,
         toggleFileTabPreview: workspace.toggleFileTabPreview,
         switchFileTab: workspace.switchFileTab,
@@ -5887,25 +5914,30 @@ describe("跨窗口页签交接状态接口", () => {
     )
   })
 
-  /** 上层协调器的三步，返回源端 release 的结果。 */
+  /** 正式五步接线。commit 之前目标不可见，finish 之前源不消失。 */
   function handOver(tabId: string, index?: number) {
-    const harvested = source.harvestWorkspaceTab({
+    const prepared = source.prepareWorkspaceTabHandoff({
       windowId: "win-a",
       tabId,
     })
-    if (!harvested.ok) throw new Error(`harvest refused: ${harvested.reason}`)
-    const received = target.receiveWorkspaceTab({
+    if (!prepared.ok) throw new Error(`prepare refused: ${prepared.reason}`)
+    const staged = target.stageIncomingWorkspaceTab({
       windowId: "win-b",
       sourceWindowId: "win-a",
-      harvestId: harvested.harvestId,
-      snapshot: harvested.snapshot,
-      index: index ?? harvested.index,
+      prepared: prepared.prepared,
+      index: index ?? prepared.prepared.index,
     })
-    if (!received.ok) throw new Error(`receive refused: ${received.reason}`)
-    return source.releaseWorkspaceTab({
+    if (!staged.ok) throw new Error(`stage refused: ${staged.reason}`)
+    const committed = target.commitIncomingWorkspaceTab({
+      windowId: "win-b",
+      stagingToken: (staged as Extract<typeof staged, { ok: true }>)
+        .stagingToken,
+    })
+    if (!committed.ok) throw new Error(`commit refused: ${committed.reason}`)
+    return source.finishWorkspaceTabHandoff({
       windowId: "win-a",
-      harvestId: received.harvestId,
-      receipt: received.receipt,
+      prepared: prepared.prepared,
+      receipt: (committed as Extract<typeof committed, { ok: true }>).receipt,
     })
   }
 
@@ -5927,7 +5959,6 @@ describe("跨窗口页签交接状态接口", () => {
       expect(handOver(tabId)).toEqual({ ok: true, tabId })
     })
 
-    // 源窗口让位；目标窗口拿到逐字段一致的记录（含 savedContent 基线）。
     expect(source.tabs).toEqual([])
     expect(source.previews.has(tabId)).toBe(false)
     expect(target.tabs).toHaveLength(1)
@@ -5945,7 +5976,6 @@ describe("跨窗口页签交接状态接口", () => {
     })
     expect(target.previews.has(tabId)).toBe(true)
 
-    // 收下的缓冲还能直接编辑，且不需要重新读盘。
     act(() => target.switchFileTab(tabId))
     act(() => target.updateActiveFileContent("edited again"))
     expect(target.tabs[0]).toMatchObject({
@@ -5965,80 +5995,319 @@ describe("跨窗口页签交接状态接口", () => {
     act(() => target.updateActiveFileContent("target's own unsaved"))
     const tabId = source.tabs[0].id
 
-    const harvested = source.harvestWorkspaceTab({
+    const prepared = source.prepareWorkspaceTabHandoff({
       windowId: "win-a",
       tabId,
     })
-    expect(harvested.ok).toBe(true)
-    const received = target.receiveWorkspaceTab({
+    if (!prepared.ok) throw new Error("prepare refused")
+    const received = target.stageIncomingWorkspaceTab({
       windowId: "win-b",
       sourceWindowId: "win-a",
-      harvestId: harvested.ok ? harvested.harvestId : "",
-      snapshot: harvested.ok ? harvested.snapshot : ({} as never),
+      prepared: prepared.prepared,
     })
-    expect(received).toMatchObject({ ok: false, reason: "collision" })
-    // 冲突现场交回去：调用方可以提示，不能装作成功。
-    expect((received as { conflict?: FileWorkspaceTab }).conflict).toBe(
-      target.tabs[0]
-    )
+    expect(received).toEqual({ ok: false, reason: "collision" })
     expect(target.tabs[0]).toMatchObject({ content: "target's own unsaved" })
     expect(source.tabs).toHaveLength(1)
-
-    // 源拿不到 receipt，release 不可能移除自己的缓冲。
-    const released = source.releaseWorkspaceTab({
-      windowId: "win-a",
-      harvestId: harvested.ok ? harvested.harvestId : "",
-      receipt: "",
+    // 目标拒绝：源解锁，原件还在。
+    act(() => {
+      expect(
+        source.abortWorkspaceTabHandoff({
+          windowId: "win-a",
+          transferId: prepared.prepared.transferId,
+        })
+      ).toBe(true)
     })
-    expect(released).toEqual({ ok: false, reason: "unconfirmed" })
-    expect(source.tabs).toHaveLength(1)
+    expect(source.transferLocks).toEqual([])
   })
 
-  it("发快照后源又编辑过：release 拒绝并保留源缓冲，目标已收下的那份也不丢", async () => {
+  it("加载、保存、IME 组合期间拒绝交接", async () => {
     await act(async () => {
       await source.openFilePreview("/repo/a.ts")
     })
     const tabId = source.tabs[0].id
-    const harvested = source.harvestWorkspaceTab({ windowId: "win-a", tabId })
-    if (!harvested.ok) throw new Error("harvest refused")
-    const received = target.receiveWorkspaceTab({
-      windowId: "win-b",
-      sourceWindowId: "win-a",
-      harvestId: harvested.harvestId,
-      snapshot: harvested.snapshot,
-    })
-    if (!received.ok) throw new Error("receive refused")
-
-    act(() => source.updateActiveFileContent("typed during handover"))
-    const released = source.releaseWorkspaceTab({
-      windowId: "win-a",
-      harvestId: harvested.harvestId,
-      receipt: received.receipt,
-    })
-
-    expect(released).toEqual({ ok: false, reason: "changed" })
-    expect(source.tabs[0]).toMatchObject({
-      content: "typed during handover",
-      isDirty: true,
-    })
-    expect(target.tabs[0]).toMatchObject({ content: "disk-a" })
-    // 过期快照作废：同一 harvestId 不能再用第二次。
+    act(() => source.setFileTabComposing(tabId, true))
     expect(
-      source.releaseWorkspaceTab({
-        windowId: "win-a",
-        harvestId: harvested.harvestId,
-        receipt: received.receipt,
+      source.prepareWorkspaceTabHandoff({ windowId: "win-a", tabId })
+    ).toEqual({ ok: false, reason: "busy" })
+    act(() => source.setFileTabComposing(tabId, false))
+
+    // 排队中的保存尚未提交：拒绝交接，不能用 freeze 掩盖在途写入。
+    let resolveSave!: (value: boolean) => void
+    mockedApi.saveFileContent.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        resolveSave = resolve
       })
-    ).toEqual({ ok: false, reason: "unconfirmed" })
+    )
+    act(() => source.updateActiveFileContent("typing"))
+    let saving!: Promise<boolean>
+    act(() => {
+      saving = source.saveActiveFile()
+    })
+    expect(
+      source.prepareWorkspaceTabHandoff({ windowId: "win-a", tabId })
+    ).toEqual({ ok: false, reason: "busy" })
+    await act(async () => resolveSave(true))
+    await act(async () => saving)
   })
 
-  it("浏览器页签带 live 页面/profile/device 走，且源不 release 活网页、不计已关闭页签", () => {
+  it("prepare 后源冻结：编辑/关闭/保存不能改动原件", async () => {
+    await act(async () => {
+      await source.openFilePreview("/repo/a.ts")
+    })
+    const tabId = source.tabs[0].id
+    let prepared!: ReturnType<typeof source.prepareWorkspaceTabHandoff>
+    act(() => {
+      prepared = source.prepareWorkspaceTabHandoff({
+        windowId: "win-a",
+        tabId,
+      })
+    })
+    if (!prepared.ok) throw new Error("prepare refused")
+    act(() => {})
+    expect(source.transferLocks).toMatchObject([
+      { tabId, transferId: prepared.prepared.transferId },
+    ])
+    act(() => source.updateActiveFileContent("typed after freeze"))
+    act(() => source.closeFileTab(tabId))
+    expect(source.tabs[0].content).toBe("disk-a")
+    expect(source.tabs).toHaveLength(1)
+    expect(
+      source.prepareWorkspaceTabHandoff({ windowId: "win-a", tabId })
+    ).toEqual({ ok: false, reason: "busy" })
+  })
+
+  it("目标 stage 期间不可见不可编辑；commit 才公开并返回 receipt", async () => {
+    await act(async () => {
+      await source.openFilePreview("/repo/a.ts")
+    })
+    const tabId = source.tabs[0].id
+    const prepared = source.prepareWorkspaceTabHandoff({
+      windowId: "win-a",
+      tabId,
+    })
+    if (!prepared.ok) throw new Error("prepare refused")
+    let staged!: ReturnType<typeof target.stageIncomingWorkspaceTab>
+    act(() => {
+      staged = target.stageIncomingWorkspaceTab({
+        windowId: "win-b",
+        sourceWindowId: "win-a",
+        prepared: prepared.prepared,
+      })
+    })
+    expect(staged.ok).toBe(true)
+    expect(target.tabs).toEqual([])
+
+    // 同一 transferId 重试幂等：不产生第二份暂存，也不改变内容。
+    let retried!: ReturnType<typeof target.stageIncomingWorkspaceTab>
+    act(() => {
+      retried = target.stageIncomingWorkspaceTab({
+        windowId: "win-b",
+        sourceWindowId: "win-a",
+        prepared: prepared.prepared,
+      })
+    })
+    expect(retried).toEqual(staged)
+    expect(target.tabs).toEqual([])
+
+    let committed!: ReturnType<typeof target.commitIncomingWorkspaceTab>
+    act(() => {
+      committed = target.commitIncomingWorkspaceTab({
+        windowId: "win-b",
+        stagingToken: (staged as { stagingToken?: string }).stagingToken ?? "",
+      })
+    })
+    expect(committed.ok).toBe(true)
+    expect(target.tabs.map((tab) => tab.id)).toEqual([tabId])
+    act(() => {
+      expect(
+        source.finishWorkspaceTabHandoff({
+          windowId: "win-a",
+          prepared: prepared.prepared,
+          receipt: (committed as { receipt?: string }).receipt ?? "",
+        })
+      ).toEqual({ ok: true, tabId })
+    })
+    expect(source.tabs).toEqual([])
+  })
+
+  it("同 id 不同 transfer 严格冲突：A→B→A 延迟回执不误删最后一份", async () => {
+    await act(async () => {
+      await source.openFilePreview("/repo/a.ts")
+    })
+    const tabId = source.tabs[0].id
+    const first = source.prepareWorkspaceTabHandoff({
+      windowId: "win-a",
+      tabId,
+    })
+    if (!first.ok) throw new Error("prepare refused")
+    let stagedFirst!: ReturnType<typeof target.stageIncomingWorkspaceTab>
+    act(() => {
+      stagedFirst = target.stageIncomingWorkspaceTab({
+        windowId: "win-b",
+        sourceWindowId: "win-a",
+        prepared: first.prepared,
+      })
+    })
+    expect(stagedFirst.ok).toBe(true)
+    // 同内容、同 tab id、不同 transferId：另一窗口已公开同 id 页签时必须
+    // 冲突，不能把两份状态当作同一次接收。
+    await act(async () => {
+      await target.openFilePreview("/repo/own.ts")
+    })
+    const occupiedId = target.tabs[0].id
+    expect(
+      target.stageIncomingWorkspaceTab({
+        windowId: "win-b",
+        sourceWindowId: "win-a",
+        prepared: {
+          ...first.prepared,
+          tabId: occupiedId,
+          transferId: "transfer-other",
+          epoch: 1,
+          snapshot: {
+            ...first.prepared.snapshot,
+            tab: { ...first.prepared.snapshot.tab, id: occupiedId },
+          },
+        },
+      })
+    ).toEqual({ ok: false, reason: "collision" })
+
+    // 第一笔延迟提交成功、源 finish 后，另一笔延迟 receipt 不能删掉目标。
+    let committed!: ReturnType<typeof target.commitIncomingWorkspaceTab>
+    act(() => {
+      committed = target.commitIncomingWorkspaceTab({
+        windowId: "win-b",
+        stagingToken: stagedFirst.ok ? stagedFirst.stagingToken : "",
+      })
+    })
+    if (!committed.ok) throw new Error("commit refused")
+    act(() => {
+      expect(
+        source.finishWorkspaceTabHandoff({
+          windowId: "win-a",
+          prepared: first.prepared,
+          receipt: (committed as Extract<typeof committed, { ok: true }>)
+            .receipt,
+        })
+      ).toEqual({ ok: true, tabId })
+    })
+    expect(target.tabs.map((tab) => tab.id)).toContain(tabId)
+    expect(target.tabs).toHaveLength(2)
+    // 伪造另一笔 receipt 的 finish：票根不匹配，源也没有这份 prepared。
+    expect(
+      source.finishWorkspaceTabHandoff({
+        windowId: "win-a",
+        prepared: { ...first.prepared, transferId: "transfer-other" },
+        receipt: (committed as Extract<typeof committed, { ok: true }>).receipt,
+      })
+    ).toEqual({ ok: false, reason: "unconfirmed" })
+    expect(target.tabs).toHaveLength(2)
+  })
+
+  it("abort 清掉暂存且源解锁；重复 harvest 不产生幽灵副本", async () => {
+    await act(async () => {
+      await source.openFilePreview("/repo/a.ts")
+    })
+    const tabId = source.tabs[0].id
+    const prepared = source.prepareWorkspaceTabHandoff({
+      windowId: "win-a",
+      tabId,
+    })
+    if (!prepared.ok) throw new Error("prepare refused")
+    let staged!: ReturnType<typeof target.stageIncomingWorkspaceTab>
+    act(() => {
+      staged = target.stageIncomingWorkspaceTab({
+        windowId: "win-b",
+        sourceWindowId: "win-a",
+        prepared: prepared.prepared,
+      })
+    })
+    if (!staged.ok) throw new Error("stage refused")
+    act(() => {
+      expect(
+        target.abortIncomingWorkspaceTab(
+          (staged as Extract<typeof staged, { ok: true }>).stagingToken
+        )
+      ).toBe(true)
+    })
+    expect(target.tabs).toEqual([])
+    // 已 abort 的暂存不能提交：没有虚假 receipt。
+    expect(
+      target.commitIncomingWorkspaceTab({
+        windowId: "win-b",
+        stagingToken: (staged as Extract<typeof staged, { ok: true }>)
+          .stagingToken,
+      })
+    ).toEqual({ ok: false, reason: "missing" })
+    act(() => {
+      expect(
+        source.abortWorkspaceTabHandoff({
+          windowId: "win-a",
+          transferId: prepared.prepared.transferId,
+        })
+      ).toBe(true)
+    })
+    expect(source.transferLocks).toEqual([])
+    expect(source.tabs).toHaveLength(1)
+    // 解锁后重新 harvest 走的是新 transferId。
+    const again = source.prepareWorkspaceTabHandoff({
+      windowId: "win-a",
+      tabId,
+    })
+    if (!again.ok) throw new Error("reprepare refused")
+    expect(again.prepared.transferId).not.toBe(prepared.prepared.transferId)
+  })
+
+  it("prepare 后的编辑被冻结拒绝，源快照不变可安全完成", async () => {
+    await act(async () => {
+      await source.openFilePreview("/repo/a.ts")
+    })
+    const tabId = source.tabs[0].id
+    const prepared = source.prepareWorkspaceTabHandoff({
+      windowId: "win-a",
+      tabId,
+    })
+    if (!prepared.ok) throw new Error("prepare refused")
+    let staged!: ReturnType<typeof target.stageIncomingWorkspaceTab>
+    act(() => {
+      staged = target.stageIncomingWorkspaceTab({
+        windowId: "win-b",
+        sourceWindowId: "win-a",
+        prepared: prepared.prepared,
+      })
+    })
+    if (!staged.ok) throw new Error("stage refused")
+    let committed!: ReturnType<typeof target.commitIncomingWorkspaceTab>
+    act(() => {
+      committed = target.commitIncomingWorkspaceTab({
+        windowId: "win-b",
+        stagingToken: (staged as Extract<typeof staged, { ok: true }>)
+          .stagingToken,
+      })
+    })
+    if (!committed.ok) throw new Error("commit refused")
+    // prepare 之后的编辑会被冻结拒绝，源快照仍等于派发出去的那份。
+    act(() => source.updateActiveFileContent("queued edit"))
+    expect(source.tabs[0].content).toBe("disk-a")
+    expect(
+      source.finishWorkspaceTabHandoff({
+        windowId: "win-a",
+        prepared: prepared.prepared,
+        receipt: (committed as Extract<typeof committed, { ok: true }>).receipt,
+      })
+    ).toEqual({ ok: true, tabId })
+    expect(source.tabs).toEqual([])
+  })
+
+  it("浏览器页签带 live 页面/profile/device 走；目标 hydrate 前拒绝提交", async () => {
     act(() => {
       source.openBrowserTab("https://example.com/docs", { device: "tablet" })
     })
+    await act(async () => {
+      await Promise.resolve()
+    })
     const browser = source.tabs[0]
     expect(browser.kind).toBe("browser")
-    // 页面导航过：快照必须带“现在在哪”，不是打开时的 URL。
     act(() =>
       setBrowserTabState({
         tabId: browser.id.slice("browser:".length),
@@ -6064,16 +6333,67 @@ describe("跨窗口页签交接状态接口", () => {
       })
     )
 
+    const prepared = source.prepareWorkspaceTabHandoff({
+      windowId: "win-a",
+      tabId: browser.id,
+    })
+    if (!prepared.ok) throw new Error("prepare refused")
+    let staged!: ReturnType<typeof target.stageIncomingWorkspaceTab>
     act(() => {
-      expect(handOver(browser.id)).toEqual({ ok: true, tabId: browser.id })
+      staged = target.stageIncomingWorkspaceTab({
+        windowId: "win-b",
+        sourceWindowId: "win-a",
+        prepared: prepared.prepared,
+      })
+    })
+    if (!staged.ok) throw new Error("stage refused")
+    expect(
+      target.commitIncomingWorkspaceTab({
+        windowId: "win-b",
+        stagingToken: (staged as Extract<typeof staged, { ok: true }>)
+          .stagingToken,
+      })
+    ).toEqual({ ok: false, reason: "browserNotHydrated" })
+    expect(target.tabs).toEqual([])
+
+    // 主会话先完成 reparent，再用目标窗口的 state 预置 live state/claim。
+    const state = getBrowserTabState(browser.id)!
+    let hydrated!: ReturnType<typeof target.hydrateBrowserHandoff>
+    act(() => {
+      hydrated = target.hydrateBrowserHandoff({
+        stagingToken: (staged as Extract<typeof staged, { ok: true }>)
+          .stagingToken,
+        state: { ...state, ownerWindow: "child" },
+      })
+    })
+    expect(hydrated.ok).toBe(true)
+    let committed!: ReturnType<typeof target.commitIncomingWorkspaceTab>
+    act(() => {
+      committed = target.commitIncomingWorkspaceTab({
+        windowId: "win-b",
+        stagingToken: (staged as Extract<typeof staged, { ok: true }>)
+          .stagingToken,
+      })
+    })
+    if (!committed.ok) throw new Error("commit refused")
+    act(() => {
+      expect(
+        source.finishWorkspaceTabHandoff({
+          windowId: "win-a",
+          prepared: prepared.prepared,
+          receipt: (committed as Extract<typeof committed, { ok: true }>)
+            .receipt,
+        })
+      ).toEqual({ ok: true, tabId: browser.id })
     })
 
     expect(source.tabs).toEqual([])
-    // live surface 仍在：交接没有走 closeFileTab 的关闭副作用。
-    expect(getBrowserTabState(browser.id)).not.toBeNull()
-    // 也没有进已关闭页签栈。
+    // 没有 releaseBrowserTab / browserClose：live state 仍在，closed stack 空。
+    expect(getBrowserTabState(browser.id)?.url).toBe(
+      "https://example.com/docs/deep"
+    )
     expect(peekClosedTab()).not.toMatchObject({ key: browser.id })
-    // 目标拿到同一身份、同一 profile/device，地址是当前页。
+    expect(claimSurfaceCreation(browser.id.slice("browser:".length))).toBeNull()
     expect(target.tabs[0]).toMatchObject({
       id: browser.id,
       kind: "browser",
@@ -6087,9 +6407,6 @@ describe("跨窗口页签交接状态接口", () => {
   })
 
   it("多 folder scope：交接后缓冲被两个 worktree 共享，不复制不重读", async () => {
-    // 两个 provider 在测试里共用一个 folder-tabs store（真实窗口各有各的），
-    // 所以这里断言的是交接后同一份缓冲在多个 worktree 之间的行为，而不是
-    // 各窗口 store 的引用计数本身。
     useAppWorkspaceStore.setState({ activeFolderId: 1 })
     await act(async () => {
       useFolderTabsStore.getState().setEnabled(true)
@@ -6101,16 +6418,13 @@ describe("跨窗口页签交接状态接口", () => {
     const tabId = source.tabs[0].id
     act(() => source.updateActiveFileContent("unsaved across windows"))
 
-    const forget = vi.spyOn(useFolderTabsStore.getState(), "forgetFile")
     await act(async () => {
       expect(handOver(tabId)).toEqual({ ok: true, tabId })
     })
     expect(source.tabs).toEqual([])
-    // 源窗口提交移除后按 id 清掉每个 scope 的引用，不留幽灵。
-    expect(forget).toHaveBeenCalledWith(tabId)
-    forget.mockRestore()
+    // 两个 provider 共用 store：目标提交时重新引用同一条缓冲，源移除的
+    // 是自己的 fileTabs，不复制、不重读。
 
-    // 目标窗口的第二个 worktree 打同一份缓冲：复用收下的记录，不复制、不重读。
     await act(async () => {
       useFolderTabsStore.getState().activateScope(2)
     })
@@ -6125,7 +6439,6 @@ describe("跨窗口页签交接状态接口", () => {
     })
     expect(mockedApi.readFileForEdit).toHaveBeenCalledTimes(1)
 
-    // 来回切 scope 都是同一份缓冲：不掉内容，也不多出第二份。
     for (const scope of [2, 1, 2]) {
       await act(async () => {
         useFolderTabsStore.getState().activateScope(scope)
@@ -6178,8 +6491,6 @@ describe("跨窗口页签交接状态接口", () => {
       await source.openFilePreview("/repo/a.ts")
     })
     const tabId = source.tabs[0].id
-
-    // 没有 windowId：不做无法归属的交接。
     expect(source.harvestWorkspaceTab({ windowId: "", tabId })).toEqual({
       ok: false,
       reason: "unknown",
@@ -6187,8 +6498,6 @@ describe("跨窗口页签交接状态接口", () => {
 
     const harvested = source.harvestWorkspaceTab({ windowId: "win-a", tabId })
     if (!harvested.ok) throw new Error("harvest refused")
-
-    // 凭空编一份凭证（例如目标其实没接收）不能换来移除。
     expect(
       source.releaseWorkspaceTab({
         windowId: "win-a",
@@ -6198,7 +6507,6 @@ describe("跨窗口页签交接状态接口", () => {
     ).toEqual({ ok: false, reason: "unconfirmed" })
     expect(source.tabs).toHaveLength(1)
 
-    // 落到自己窗口上的“交接”不算交接。
     const selfReceipt = target.receiveWorkspaceTab({
       windowId: "win-a",
       sourceWindowId: "win-a",
@@ -6214,47 +6522,6 @@ describe("跨窗口页签交接状态接口", () => {
       })
     ).toEqual({ ok: false, reason: "sameWindow" })
     expect(source.tabs).toHaveLength(1)
-  })
-
-  it("重复 receive 同一份快照幂等（确认丢失后重试只插入一次）", async () => {
-    await act(async () => {
-      await source.openFilePreview("/repo/a.ts")
-    })
-    const tabId = source.tabs[0].id
-    const harvested = source.harvestWorkspaceTab({ windowId: "win-a", tabId })
-    if (!harvested.ok) throw new Error("harvest refused")
-
-    let first!: ReturnType<typeof target.receiveWorkspaceTab>
-    act(() => {
-      first = target.receiveWorkspaceTab({
-        windowId: "win-b",
-        sourceWindowId: "win-a",
-        harvestId: harvested.harvestId,
-        snapshot: harvested.snapshot,
-      })
-    })
-    let second!: ReturnType<typeof target.receiveWorkspaceTab>
-    act(() => {
-      second = target.receiveWorkspaceTab({
-        windowId: "win-b",
-        sourceWindowId: "win-a",
-        harvestId: harvested.harvestId,
-        snapshot: harvested.snapshot,
-      })
-    })
-    expect(first.ok).toBe(true)
-    expect(second.ok).toBe(true)
-    expect(target.tabs).toHaveLength(1)
-    act(() => {
-      expect(
-        source.releaseWorkspaceTab({
-          windowId: "win-a",
-          harvestId: harvested.harvestId,
-          receipt: (second as { receipt: string }).receipt,
-        })
-      ).toEqual({ ok: true, tabId })
-    })
-    expect(source.tabs).toEqual([])
   })
 
   it("StrictMode 双挂载下包装层不丢标签身份，交接后仍只有一份", async () => {
@@ -6292,7 +6559,6 @@ describe("跨窗口页签交接状态接口", () => {
     })
     expect(target.tabs[0]).toMatchObject({ content: "kept", isDirty: true })
 
-    // 普通关闭仍然写已关闭页签栈、仍然询问未保存（默认 confirm 返回 true）。
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
     act(() => target.closeFileTab(tabId))
     expect(confirm).toHaveBeenCalled()

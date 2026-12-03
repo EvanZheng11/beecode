@@ -7,6 +7,7 @@ import {
   type TabScope,
 } from "@/stores/folder-tabs-store"
 
+import { flushSync } from "react-dom"
 import {
   createContext,
   useCallback,
@@ -77,15 +78,24 @@ import {
 } from "@/hooks/use-open-file-tabs-watch"
 import {
   browserTabHiddenAt,
+  claimSurfaceCreation,
   getBrowserTabState,
   hasSurfaceClaim,
   releaseBrowserTab,
+  setBrowserTabState,
 } from "@/lib/browser/browser-tab-store"
 import {
   BLANK_PAGE_URL,
   displayHostPort,
   normalizeUrlForDedupe,
 } from "@/lib/browser/browser-url"
+import {
+  IncomingStaging,
+  newStagingToken,
+  newTransferId,
+  sameValue,
+  type PreparedTransfer,
+} from "@/contexts/workspace-tab-handoff"
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   browserProfileExists,
@@ -399,42 +409,74 @@ export interface WorkspaceActionsValue {
     tabId: string,
     device: "desktop" | EmulatedBrowserDevice
   ) => void
-  // ── 跨窗口页签交接（仅状态；原生重挂载、IPC 与拖拽由调用方负责）──
+  // ── 跨窗口页签交接（状态；原生 reparent / IPC / 拖拽由调用方负责）──
   //
-  // 三步都同步，顺序固定：
+  // 唯一的正确顺序（每一步都可能失败，失败时只回滚这一步）：
   //
-  //   1. 源 `harvestWorkspaceTab` → `{ harvestId, index, snapshot }`
-  //   2. 目标 `receiveWorkspaceTab({ harvestId, snapshot, index? })` → ok / 拒绝
-  //   3. 仅在第 2 步 ok 后，源 `releaseWorkspaceTab({ harvestId, receipt })`，
-  //      receipt 就是第 2 步返回的那张
+  //   1. 源 prepareWorkspaceTabHandoff({ windowId, tabId }) → prepared
+  //      源页签当场冻结：不可编辑/保存/关闭/再次 harvest。
+  //   2. 目标 stageIncomingWorkspaceTab({ ...prepared, sourceWindowId })
+  //      → stagingToken。快照只在隐藏暂存表里，目标页签栏和编辑器都看不到，
+  //      也还不可编辑；同一 transferId 重试幂等，不同交接撞同 id 严格冲突。
+  //   3. 上层完成原生 reparent；浏览器目标还必须调用
+  //      hydrateBrowserHandoff({ stagingToken, state }) 预置 live state 和
+  //      surface claim（不创建页面、不 browserClose），否则拒绝提交。
+  //   4. 目标 commitIncomingWorkspaceTab({ stagingToken, windowId }) →
+  //      receipt。只有到这一步目标才真正插入并开放编辑，receipt 才有效。
+  //   5. 源 finishWorkspaceTabHandoff({ prepared, receipt, windowId }) →
+  //      在最新 React state updater 里校验 transferId/epoch/快照后移除原件。
   //
-  // 第 2 步失败（冲突/非法内容）时源什么都不做；第 3 步会再核一次本窗口数据是否
-  // 仍等于派发出去的那份，不等（中途编辑/保存/重载/导航了）就拒绝并保留，
-  // 由上层重新 harvest 再来一次。
+  // commit / finish 用 flushSync 强制 React 当场提交，再按真实提交结果返回；
+  // 因此这两个动作必须在事件/IPC 回调中调用，不能在 render 或 commit 阶段调用。
   //
-  // `windowId` 是本窗口标识：release 用 receipt 里的目标窗口拒绝“交接给
-  // 自己”。没有 windowId 时三个动作都拒绝，不退化成隐式覆盖。
+  // 取消、目标关闭、broker 过期等任意失败路径：目标
+  // abortIncomingWorkspaceTab(stagingToken) 清掉暂存；源
+  // abortWorkspaceTabHandoff({ windowId, transferId }) 解冻原件。
+  // 整个过程中不调用 releaseBrowserTab / browserClose，也不写 closed stack。
+  //
+  // `transferLocks` 是当前冻结中的页签（供 UI 禁用编辑/关闭/二次 harvest）。
+  transferLocks: readonly WorkspaceTabTransferLock[]
+  prepareWorkspaceTabHandoff: (params: {
+    windowId: string
+    tabId: string
+  }) => WorkspaceHandoffPrepareResult
+  stageIncomingWorkspaceTab: (params: {
+    windowId: string
+    sourceWindowId: string
+    prepared: PreparedTransfer<FileWorkspaceTab>
+    index?: number
+  }) => WorkspaceTabStageResult
+  hydrateBrowserHandoff: (params: {
+    stagingToken: string
+    state: import("@/lib/browser/types").BrowserTabState
+  }) => WorkspaceTabHydrateResult
+  commitIncomingWorkspaceTab: (params: {
+    windowId: string
+    stagingToken: string
+  }) => WorkspaceTabCommitResult
+  abortIncomingWorkspaceTab: (stagingToken: string) => boolean
+  finishWorkspaceTabHandoff: (params: {
+    windowId: string
+    prepared: PreparedTransfer<FileWorkspaceTab>
+    receipt: string
+  }) => WorkspaceTabReleaseResult
+  abortWorkspaceTabHandoff: (params: {
+    windowId: string
+    transferId: string
+  }) => boolean
+  // 旧三步接口保留为薄的同步兼容包装：receive 只 stage（未开放编辑），
+  // release 只能在目标实际 commit 后成功；不要用于需要回滚的正式接线。
   harvestWorkspaceTab: (params: {
     windowId: string
     tabId: string
   }) => WorkspaceTabHarvestResult
-  // 接收一份快照。`tab.id` 已被本窗口占用时拒绝（`collision`，附当前记录），
-  // 绝不覆盖本窗口已有的缓冲/未保存内容；也不去重（同一 URL 的浏览器页签在
-  // 两个窗口是两份会话）。接收后不切栏、不抢选中的文件列。`index` 是放入的
-  // 页签栏槽位（clamped）；省略 = 追加。
   receiveWorkspaceTab: (params: {
     windowId: string
-    /** 发出快照的窗口，随确认回传，release 用它归属目标。 */
     sourceWindowId: string
     harvestId: string
     snapshot: WorkspaceTabTransfer
     index?: number
   }) => WorkspaceTabReceiveResult
-  // 目标已确认接收后，从本窗口移除那份快照。与 `closeFileTab` 不同：不写
-  // 已关闭页签栈、不 `releaseBrowserTab`（不关活网页）、不弹未保存确认、不留
-  // 幽灵引用；原数据已变、快照不是本窗口发的、或页签不在这里时拒绝并保留。
-  // `receipt` 是目标 `receiveWorkspaceTab` 返回的那一份：目标拒收或根本没
-  // 回应时，源拿不到它，也就移除不了自己的缓冲。
   releaseWorkspaceTab: (params: {
     windowId: string
     harvestId: string
@@ -591,6 +633,33 @@ export interface WorkspaceTabTransfer {
   preview: boolean
 }
 
+/** 源窗口里正在冻结的页签，供 UI 禁用编辑/保存/关闭/再次交接。 */
+export interface WorkspaceTabTransferLock {
+  tabId: string
+  transferId: string
+  epoch: number
+  sourceWindowId: string
+}
+
+export type WorkspaceHandoffPrepareResult =
+  | { ok: true; prepared: PreparedTransfer<FileWorkspaceTab> }
+  | { ok: false; reason: "unknown" | "busy" }
+
+export type WorkspaceTabStageResult =
+  | { ok: true; stagingToken: string }
+  | { ok: false; reason: "invalid" | "collision" }
+
+export type WorkspaceTabHydrateResult =
+  | { ok: true }
+  | { ok: false; reason: "invalid" | "missing" }
+
+export type WorkspaceTabCommitResult =
+  | { ok: true; receipt: string; tabId: string; index: number }
+  | {
+      ok: false
+      reason: "invalid" | "missing" | "collision" | "browserNotHydrated"
+    }
+
 export type WorkspaceTabHarvestResult =
   /** `snapshot` is exactly this tab's state at `harvestId`. */
   | {
@@ -650,14 +719,6 @@ export type WorkspaceTabReleaseResult =
       reason: "changed" | "unconfirmed" | "missing" | "sameWindow"
     }
 
-/** Structural equality, not field-by-field: a field left out of the check is
- *  a buffer silently replaced by an older one across a window boundary, so
- *  the comparison errs towards "changed". Both operands come from the same
- *  record chain, so key order matches and the result is stable. */
-function sameTransferredTab(a: FileWorkspaceTab, b: FileWorkspaceTab): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
-}
-
 /** A record a window may take over: the shapes this provider itself builds.
  *  Anything else is refused before it can enter `fileTabs` and be rendered. */
 function isTransferableRecord(
@@ -683,13 +744,6 @@ function isTransferableRecord(
  *  cannot attribute is one it must not perform. */
 function hasWindowId(windowId: unknown): windowId is string {
   return typeof windowId === "string" && windowId.length > 0
-}
-
-// Consecutive harvests of one unchanged record may share a harvest id.
-let nextHarvestSeq = 0
-function newHarvestId(): string {
-  nextHarvestSeq += 1
-  return `harvest-${nextHarvestSeq}-${Date.now().toString(36)}`
 }
 
 // Share one string instance when the git base equals the working copy —
@@ -927,6 +981,15 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   const [previewFileTabIds, setPreviewFileTabIds] = useState<Set<string>>(
     new Set()
   )
+  // 交接中的源页签锁：reactive，供 UI 禁用编辑/保存/关闭；同时也是稳定
+  // 回调里检查“加载/保存/IME 中不能转移”的镜像。
+  const [transferLocks, setTransferLocks] = useState<
+    WorkspaceTabTransferLock[]
+  >([])
+  const transferLocksRef = useRef<WorkspaceTabTransferLock[]>([])
+  const isTransferLocked = useCallback((tabId: string) => {
+    return transferLocksRef.current.some((lock) => lock.tabId === tabId)
+  }, [])
   // 交接快照要读最新的预览标记（harvest 是稳定回调，不能捕获渲染值）。
   const previewFileTabIdsRef = useRef<Set<string>>(new Set())
   // The column maximized over the other one, if either: the files overlay the
@@ -1616,6 +1679,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
 
   const suspendBrowserTab = useCallback(
     (tabId: string) => {
+      if (isTransferLocked(tabId)) return false
       const tab = fileTabsRef.current.find((t) => t.id === tabId)
       if (!tab || tab.kind !== "browser") return false
       const state = getBrowserTabState(tabId)
@@ -1689,11 +1753,12 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       releaseBrowserTab(tabId, { suspending: true })
       return true
     },
-    [setActiveFileTabId]
+    [setActiveFileTabId, isTransferLocked]
   )
 
   const setBrowserTabDevice = useCallback(
     (tabId: string, device: "desktop" | EmulatedBrowserDevice) => {
+      if (isTransferLocked(tabId)) return
       const next =
         device === "desktop" ? undefined : parseEmulatedBrowserDevice(device)
       // Not a device after all (a size out of range): nothing to switch to,
@@ -1712,7 +1777,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return prev.map((t) => (t.id === tabId ? { ...tab, browser } : t))
       })
     },
-    []
+    [isTransferLocked]
   )
 
   // Mark an existing tab as refreshing. Preserves content / originalContent /
@@ -2130,7 +2195,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       // setFileTabs updater below, where prev reflects every earlier
       // queued updater (including the keystroke).
       const existing = fileTabsRef.current.find((t) => t.id === tabId)
-      if (!existing || existing.kind !== "file") return
+      if (!existing || existing.kind !== "file" || isTransferLocked(tabId))
+        return
 
       const gen = beginFetchGeneration(tabId)
       const fetchedEtag = fetched.etag
@@ -2203,7 +2269,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         }
       })()
     },
-    [beginFetchGeneration, fetchGitBase, settleFetch, t]
+    [beginFetchGeneration, fetchGitBase, settleFetch, t, isTransferLocked]
   )
 
   // Mark a clean open tab as load-failed. Used by the change-detection
@@ -2219,7 +2285,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       // Outer existence check only; the dirty guard is atomic inside the
       // updater (see applyExternalReload for the same race shape).
       const existing = fileTabsRef.current.find((t) => t.id === tabId)
-      if (!existing || existing.kind !== "file") return
+      if (!existing || existing.kind !== "file" || isTransferLocked(tabId))
+        return
 
       // Bump generation so any concurrent fetch's settle is invalidated
       // and cannot overwrite the error message we are about to write.
@@ -2244,7 +2311,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       )
       settleFetch(tabId, gen)
     },
-    [beginFetchGeneration, settleFetch, t]
+    [beginFetchGeneration, settleFetch, t, isTransferLocked]
   )
 
   const openFilePreview = useCallback(
@@ -3038,26 +3105,30 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     dequeueExternalConflict()
   }, [dequeueExternalConflict])
 
-  const updateFileTabContent = useCallback((tabId: string, content: string) => {
-    const updateTabs = (tabs: FileWorkspaceTab[]): FileWorkspaceTab[] =>
-      tabs.map((tab) => {
-        if (tab.id !== tabId || tab.kind !== "file") return tab
-        if (tab.loading || tab.readonly) return tab
-        if (tab.content === content) return tab
+  const updateFileTabContent = useCallback(
+    (tabId: string, content: string) => {
+      if (isTransferLocked(tabId)) return
+      const updateTabs = (tabs: FileWorkspaceTab[]): FileWorkspaceTab[] =>
+        tabs.map((tab) => {
+          if (tab.id !== tabId || tab.kind !== "file") return tab
+          if (tab.loading || tab.readonly) return tab
+          if (tab.content === content) return tab
 
-        const savedContent = tab.savedContent ?? ""
-        return {
-          ...tab,
-          content,
-          isDirty: content !== savedContent,
-          saveState: tab.saveState === "saving" ? "saving" : "idle",
-          saveError: null,
-        }
-      })
+          const savedContent = tab.savedContent ?? ""
+          return {
+            ...tab,
+            content,
+            isDirty: content !== savedContent,
+            saveState: tab.saveState === "saving" ? "saving" : "idle",
+            saveError: null,
+          }
+        })
 
-    fileTabsRef.current = updateTabs(fileTabsRef.current)
-    setFileTabs(updateTabs)
-  }, [])
+      fileTabsRef.current = updateTabs(fileTabsRef.current)
+      setFileTabs(updateTabs)
+    },
+    [isTransferLocked]
+  )
 
   const updateActiveFileContent = useCallback(
     (content: string) => {
@@ -3081,6 +3152,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         (candidate) => candidate.id === tabId
       )
       if (!tab || tab.kind !== "file") return false
+      if (isTransferLocked(tabId)) return false
       if (tab.loading || tab.readonly) return false
       if (!tab.path) return false
       if (!tab.isDirty) return true
@@ -3206,7 +3278,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return false
       }
     },
-    [enqueueExternalConflict, recordSelfWriteEcho, t]
+    [enqueueExternalConflict, recordSelfWriteEcho, t, isTransferLocked]
   )
 
   useEffect(() => {
@@ -3246,6 +3318,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         (candidate) => candidate.id === tabId
       )
       if (!tab || tab.kind !== "file" || !tab.path) return
+      if (isTransferLocked(tabId)) return
       const tabPath = tab.path
       const io = splitAbsPath(tabPath)
       if (!io) return
@@ -3312,7 +3385,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         )
       }
     },
-    [fetchGitBase, t]
+    [fetchGitBase, t, isTransferLocked]
   )
 
   const reloadActiveFile = useCallback(async () => {
@@ -3339,6 +3412,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
 
   const closeFileTab = useCallback(
     (tabId: string, options?: { allScopes?: boolean }) => {
+      // 冻结中的页签只等交接结果，不能被普通关闭拿走。
+      if (isTransferLocked(tabId)) return
       const folderTabs = useFolderTabsStore.getState()
       if (
         folderTabs.enabled &&
@@ -3432,7 +3507,13 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return next
       })
     },
-    [setActiveFileTabId, activateConversationPane, activateFilePane, t]
+    [
+      setActiveFileTabId,
+      activateConversationPane,
+      activateFilePane,
+      t,
+      isTransferLocked,
+    ]
   )
 
   // Folder-tabs "close others" / "close all": ONE operation over the active
@@ -3445,7 +3526,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       const folderTabs = useFolderTabsStore.getState()
       const scope = folderTabs.scope
       const ids = (folderTabs.fileRefs[scope] ?? []).filter(
-        (id) => id !== keepId
+        (id) => id !== keepId && !isTransferLocked(id)
       )
       if (ids.length === 0) return
       const elsewhere = (id: string) =>
@@ -3502,7 +3583,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return updated
       })
     },
-    [activateConversationPane, activateFilePane, t]
+    [activateConversationPane, activateFilePane, t, isTransferLocked]
   )
 
   const closeOtherFileTabs = useCallback(
@@ -3555,6 +3636,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       }
 
       for (const [tab, slot] of batchCloseSlots(prev)) {
+        if (isTransferLocked(tab.id)) return prev
         const closed = snapshotFileTab(tab, slot)
         if (closed) pushClosedTab(closed)
         if (tab.kind === "browser") {
@@ -3570,7 +3652,13 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       activateConversationPane()
       return []
     })
-  }, [setActiveFileTabId, activateConversationPane, closeScopeFileTabs, t])
+  }, [
+    setActiveFileTabId,
+    activateConversationPane,
+    closeScopeFileTabs,
+    t,
+    isTransferLocked,
+  ])
 
   const reorderFileTabs = useCallback((tabs: FileWorkspaceTab[]) => {
     const folderTabs = useFolderTabsStore.getState()
@@ -3708,85 +3796,194 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
 
   // ── 跨窗口页签交接 ─────────────────────────────────────────
   //
-  // 三个动作都是同步的，不经 Promise：交接要么现在就完成，要么现在就被拒，
-  // 中间不存在“源以为交出去了、目标其实没收下”的窗口——那个窗口一去一个
-  // 窗口就真丢数据。harvest 因此给出带 `harvestId` 的快照，release 用这个
-  // id 找回本次行囊。
-  //
-  // 行囊里存的是派发出去的那一份。release 时再拿窗口当前记录走同一个
-  // `transferredRecord` 算一遍，与行囊逐字段相等才允许移除：这期间用户编辑/
-  // 保存/重载/导航过就拒绝并保留缓冲。比较的是值而不是指针，与 React
-  // 重新渲染无关。
-  const harvestsRef = useRef<
-    Map<string, { tabId: string; snapshot: WorkspaceTabTransfer }>
+  // 源先冻结、目标只暂存、原生 reparent 后目标才提交、源最后才移除原件。
+  // 每个动作同步返回是否成功；任何一步失败都只回滚这一步，源原页签始终
+  // 留着。冻结期间所有写路径（编辑/保存/重载/关闭/加载回填）都被拒绝。
+  type PreparedTransferOf = PreparedTransfer<FileWorkspaceTab>
+  type PreparedState = {
+    tabId: string
+    transferId: string
+    epoch: number
+    snapshot: WorkspaceTabTransfer
+    index: number
+    sourceWindowId: string
+  }
+  const preparedRef = useRef<Map<string, PreparedState>>(new Map())
+  const stagingRef = useRef(new IncomingStaging<FileWorkspaceTab>())
+  // 每个 stagingToken 的目标浏览器预置信息：只有在原生 reparent 成功、
+  // state 和 claim 都已经写入目标后，commit 才允许放出这个页签。
+  const hydratedRef = useRef<
+    Map<string, import("@/lib/browser/types").BrowserTabState>
   >(new Map())
+  const epochsRef = useRef<Map<string, number>>(new Map())
 
-  const harvestWorkspaceTab = useCallback(
+  const addTransferLock = useCallback((lock: WorkspaceTabTransferLock) => {
+    flushSync(() => {
+      transferLocksRef.current = [...transferLocksRef.current, lock]
+      setTransferLocks(transferLocksRef.current)
+    })
+  }, [])
+  const removeTransferLock = useCallback((transferId: string) => {
+    flushSync(() => {
+      transferLocksRef.current = transferLocksRef.current.filter(
+        (lock) => lock.transferId !== transferId
+      )
+      setTransferLocks(transferLocksRef.current)
+    })
+  }, [])
+
+  const prepareWorkspaceTabHandoff = useCallback(
     (params: {
       windowId: string
       tabId: string
-    }): WorkspaceTabHarvestResult => {
+    }): WorkspaceHandoffPrepareResult => {
       if (!hasWindowId(params?.windowId))
         return { ok: false, reason: "unknown" }
       const tab = fileTabsRef.current.find((t) => t.id === params.tabId)
-      if (!tab) return { ok: false, reason: "unknown" }
-      const index = fileTabsRef.current.indexOf(tab)
-      // 浏览器页签带着“它现在在哪”走（不是打开时的 URL），否则目标窗口新建
-      // 的页面是另一页。surface 本身不动——不 release，也不清本窗口的 live
-      // 状态，处置由上层在原生重挂载后决定。
+      if (!tab || isTransferLocked(tab.id)) {
+        return { ok: false, reason: tab ? "busy" : "unknown" }
+      }
+      // 加载、保存、输入法组合期间不能转移：这些写操作已经在路上，冻结
+      // 也拦不住它们完成后的回填。
+      // 浏览器页签的 `loading` 是记录创建时的占位标记（页面加载由 live
+      // state 管理），不是未完成的 React 写入；只有文件类页签才拦。
+      if (
+        tab.kind !== "browser" &&
+        (tab.loading ||
+          tab.saveState === "saving" ||
+          composingFileTabIdsRef.current.has(tab.id))
+      ) {
+        return { ok: false, reason: "busy" }
+      }
+      const epoch = (epochsRef.current.get(tab.id) ?? 0) + 1
+      const transferId = newTransferId()
       const snapshot: WorkspaceTabTransfer = {
         tab: transferredRecord(tab),
         preview: previewFileTabIdsRef.current.has(tab.id),
       }
-      const harvestId = newHarvestId()
-      harvestsRef.current.set(harvestId, { tabId: tab.id, snapshot })
-      return { ok: true, harvestId, index, snapshot }
+      const index = fileTabsRef.current.indexOf(tab)
+      const prepared: PreparedTransferOf = {
+        transferId,
+        tabId: tab.id,
+        epoch,
+        snapshot,
+        index,
+      }
+      preparedRef.current.set(transferId, {
+        ...prepared,
+        sourceWindowId: params.windowId,
+      })
+      epochsRef.current.set(tab.id, epoch)
+      addTransferLock({
+        tabId: tab.id,
+        transferId,
+        epoch,
+        sourceWindowId: params.windowId,
+      })
+      return { ok: true, prepared }
+    },
+    [addTransferLock, isTransferLocked]
+  )
+
+  const stageIncomingWorkspaceTab = useCallback(
+    (params: {
+      windowId: string
+      sourceWindowId: string
+      prepared: PreparedTransferOf
+      index?: number
+    }): WorkspaceTabStageResult => {
+      const prepared = params?.prepared
+      if (
+        !hasWindowId(params?.windowId) ||
+        !hasWindowId(params?.sourceWindowId) ||
+        !prepared ||
+        !hasWindowId(prepared.transferId) ||
+        !isTransferableRecord(prepared.snapshot?.tab) ||
+        (params.index != null && !Number.isInteger(params.index))
+      ) {
+        return { ok: false, reason: "invalid" }
+      }
+      const stagingToken = newStagingToken()
+      const result = stagingRef.current.stage({
+        stagingToken,
+        transferId: prepared.transferId,
+        sourceWindowId: params.sourceWindowId,
+        sourceEpoch: prepared.epoch,
+        snapshot: prepared.snapshot,
+        index: params.index,
+        occupiedTabIds: new Set(fileTabsRef.current.map((tab) => tab.id)),
+      })
+      return result
     },
     []
   )
 
-  const receiveWorkspaceTab = useCallback(
+  const hydrateBrowserHandoff = useCallback(
+    (params: {
+      stagingToken: string
+      state: import("@/lib/browser/types").BrowserTabState
+    }): WorkspaceTabHydrateResult => {
+      const staged = stagingRef.current.get(params?.stagingToken)
+      if (!staged || !params?.state) return { ok: false, reason: "invalid" }
+      const record = staged.snapshot.tab
+      if (record.kind !== "browser") return { ok: false, reason: "invalid" }
+      const backendId = browserTabBackendId(record.id)
+      if (!backendId || params.state.tabId !== backendId) {
+        return { ok: false, reason: "invalid" }
+      }
+      // 只预置状态/claim，不创建 native page、不 browserClose。目标宿主看到
+      // 已有 state 就不会重复 open_tab；claim 防止 StrictMode 二次创建。
+      setBrowserTabState(params.state)
+      if (!hasSurfaceClaim(backendId)) claimSurfaceCreation(backendId)
+      hydratedRef.current.set(params.stagingToken, params.state)
+      return { ok: true }
+    },
+    []
+  )
+
+  const commitIncomingWorkspaceTab = useCallback(
     (params: {
       windowId: string
-      harvestId: string
-      snapshot: WorkspaceTabTransfer
-      index?: number
-    }): WorkspaceTabReceiveResult => {
-      if (!hasWindowId(params?.windowId) || !hasWindowId(params.harvestId)) {
+      stagingToken: string
+    }): WorkspaceTabCommitResult => {
+      if (!hasWindowId(params?.windowId))
         return { ok: false, reason: "invalid" }
-      }
-      const record = params.snapshot?.tab
+      const staged = stagingRef.current.get(params?.stagingToken)
+      if (!staged) return { ok: false, reason: "missing" }
+      const record = staged.snapshot.tab
       if (!isTransferableRecord(record)) return { ok: false, reason: "invalid" }
-      if (params.index != null && !Number.isInteger(params.index)) {
-        return { ok: false, reason: "invalid" }
+      if (fileTabsRef.current.some((tab) => tab.id === record.id)) {
+        return { ok: false, reason: "collision" }
       }
-      const existing = fileTabsRef.current.find((tab) => tab.id === record.id)
-      const receipt = handoffReceipt(params.windowId, params.harvestId)
-      if (existing) {
-        // 内容逐字段相等 = 这份快照已经收过了（确认消息丢了、重试），不重复
-        // 插入，只重新给出一张 receipt；不等 = 本窗口自己有一份同 id 的活动
-        // 缓冲（可能有未保存编辑），拒绝并把它交回去，绝不覆盖。
-        return sameTransferredTab(existing, record)
-          ? {
-              ok: true,
-              tabId: existing.id,
-              index: fileTabsRef.current.indexOf(existing),
-              harvestId: params.harvestId,
-              receipt,
-            }
-          : { ok: false, reason: "collision", conflict: existing }
+      if (
+        record.kind === "browser" &&
+        !hydratedRef.current.has(params.stagingToken)
+      ) {
+        // 没有预置 live state/claim 时提交，只会让目标按 URL 重建页面，
+        // 丢掉表单、JS 状态和 history。
+        return { ok: false, reason: "browserNotHydrated" }
       }
       const at =
-        params.index == null
+        staged.index == null
           ? fileTabsRef.current.length
-          : Math.max(0, Math.min(params.index, fileTabsRef.current.length))
-      // 记录在 updater 外定下，重复调用（StrictMode / 丢弃重放）插入的是同一
-      // 份数据而不是第二份。
-      setFileTabs((prev) => {
-        if (prev.some((tab) => tab.id === record.id)) return prev
-        return [...prev.slice(0, at), record, ...prev.slice(at)]
+          : Math.max(0, Math.min(staged.index, fileTabsRef.current.length))
+      // 在同一批 updater 里判定占用：StrictMode 或排队重放不会插入第二份。
+      // 用返回值记录是否真的提交成功，绝不返回虚假 receipt。
+      let committed = false
+      let conflict = false
+      flushSync(() => {
+        setFileTabs((prev) => {
+          if (prev.some((tab) => tab.id === record.id)) {
+            conflict = true
+            return prev
+          }
+          committed = true
+          return [...prev.slice(0, at), record, ...prev.slice(at)]
+        })
       })
-      if (params.snapshot.preview) {
+      if (!committed)
+        return { ok: false, reason: conflict ? "collision" : "invalid" }
+      if (staged.snapshot.preview) {
         setPreviewFileTabIds((prev) => {
           if (prev.has(record.id)) return prev
           const next = new Set(prev)
@@ -3794,67 +3991,98 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
           return next
         })
       }
-      // 登记它属于哪个 scope（与其它开启入口一致），`select=false`：收下的页
-      // 签不抢接过窗口的选中页签，也不切栏。
       useFolderTabsStore
         .getState()
         .addFile(record.id, openingScope(record.folderId), false)
+      // 目标提交成功后暂存与预置记录都退役：重放的 commit 不再产出 receipt。
+      stagingRef.current.delete(params.stagingToken)
+      hydratedRef.current.delete(params.stagingToken)
       return {
         ok: true,
+        receipt: handoffReceipt(params.windowId, staged.transferId),
         tabId: record.id,
         index: at,
-        harvestId: params.harvestId,
-        receipt,
       }
     },
     []
   )
 
-  const releaseWorkspaceTab = useCallback(
+  const abortIncomingWorkspaceTab = useCallback((stagingToken: string) => {
+    const had = stagingRef.current.get(stagingToken) !== undefined
+    stagingRef.current.delete(stagingToken)
+    hydratedRef.current.delete(stagingToken)
+    return had
+  }, [])
+
+  const finishWorkspaceTabHandoff = useCallback(
     (params: {
       windowId: string
-      harvestId: string
+      prepared: PreparedTransferOf
       receipt: string
     }): WorkspaceTabReleaseResult => {
-      // 没有目标窗口的接收凭证：目标拒收了（冲突）、根本没回应，或这本来
-      // 就不是一次交接。源必须保住自己的缓冲。
       const accepted = parseHandoffReceipt(params?.receipt)
-      if (!accepted || accepted.harvestId !== params.harvestId) {
+      const prepared = params?.prepared
+      if (
+        !accepted ||
+        !prepared ||
+        accepted.harvestId !== prepared.transferId ||
+        !hasWindowId(params?.windowId)
+      ) {
         return { ok: false, reason: "unconfirmed" }
       }
-      // 落点仍是自己：这不是交接，页签不能因此消失。
       if (accepted.windowId === params.windowId) {
         return { ok: false, reason: "sameWindow" }
       }
-      const harvest = harvestsRef.current.get(params?.harvestId)
-      // 没有这份快照的票根：不是本窗口发出的交接，或已经移除过。
-      if (!harvest) return { ok: false, reason: "unconfirmed" }
-      const current = fileTabsRef.current.find(
-        (tab) => tab.id === harvest.tabId
-      )
-      if (!current) {
-        harvestsRef.current.delete(params.harvestId)
-        return { ok: false, reason: "missing" }
-      }
-      // 派发快照之后用户又编辑/保存/重载/导航过：目标手里那份已不是最新状态，
-      // 源必须保留自己的缓冲。过期快照的票根一并作废（想再试就重新 harvest）。
+      const ticket = preparedRef.current.get(prepared.transferId)
       if (
-        !sameTransferredTab(transferredRecord(current), harvest.snapshot.tab)
+        !ticket ||
+        ticket.sourceWindowId !== params.windowId ||
+        ticket.epoch !== prepared.epoch ||
+        ticket.tabId !== prepared.tabId ||
+        !sameValue(ticket.snapshot, prepared.snapshot)
       ) {
-        harvestsRef.current.delete(params.harvestId)
-        return { ok: false, reason: "changed" }
+        return { ok: false, reason: "unconfirmed" }
       }
-      harvestsRef.current.delete(params.harvestId)
-      const tabId = current.id
-      // 与 closeFileTab 的区别：不 pushClosedTab（不计入已关闭页签）、不
-      // releaseBrowserTab（不关活网页）、不弹未保存确认。
+      const lock = transferLocksRef.current.find(
+        (item) => item.transferId === prepared.transferId
+      )
+      if (!lock || lock.epoch !== prepared.epoch) {
+        return { ok: false, reason: "unconfirmed" }
+      }
+      // 真正的删除与身份/epoch/值校验必须在同一个 React updater 的 prev
+      // 上完成：这里没有 ref 快照可供绕过，排队的保存/重载更新都会被看到。
+      let removed = false
+      let rejected = false
+      const tabId = prepared.tabId
+      flushSync(() => {
+        setFileTabs((prev) => {
+          if (!prev.some((tab) => tab.id === tabId)) {
+            rejected = true
+            return prev
+          }
+          const current = prev.find((tab) => tab.id === tabId)!
+          const epoch = epochsRef.current.get(tabId) ?? 0
+          if (
+            epoch !== prepared.epoch ||
+            !sameValue(transferredRecord(current), prepared.snapshot.tab)
+          ) {
+            rejected = true
+            return prev
+          }
+          removed = true
+          return prev.filter((tab) => tab.id !== tabId)
+        })
+      })
+      if (!removed) {
+        // 失败保留原件并解锁，上层可以重新 harvest；过期票根作废。
+        preparedRef.current.delete(prepared.transferId)
+        removeTransferLock(prepared.transferId)
+        return { ok: false, reason: rejected ? "changed" : "missing" }
+      }
+      preparedRef.current.delete(prepared.transferId)
+      removeTransferLock(prepared.transferId)
       pendingForgetRef.current.add(tabId)
       inFlightLoadsRef.current.delete(tabId)
-      setFileTabs((prev) =>
-        prev.some((tab) => tab.id === tabId)
-          ? prev.filter((tab) => tab.id !== tabId)
-          : prev
-      )
       setPreviewFileTabIds((prev) => {
         if (!prev.has(tabId)) return prev
         const next = new Set(prev)
@@ -3863,7 +4091,111 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       })
       return { ok: true, tabId }
     },
-    []
+    [removeTransferLock]
+  )
+
+  const abortWorkspaceTabHandoff = useCallback(
+    (params: { windowId: string; transferId: string }) => {
+      const ticket = preparedRef.current.get(params?.transferId)
+      if (!ticket || ticket.sourceWindowId !== params?.windowId) return false
+      preparedRef.current.delete(params.transferId)
+      removeTransferLock(params.transferId)
+      return true
+    },
+    [removeTransferLock]
+  )
+
+  // 旧三步接口：只作为不能改调用方时的薄包装。receive 等价于 stage，返回
+  // 的 receipt 此时还不能用；正式接线必须换用新的显式 commit/finish 流程。
+  const harvestWorkspaceTab = useCallback(
+    (params: {
+      windowId: string
+      tabId: string
+    }): WorkspaceTabHarvestResult => {
+      const result = prepareWorkspaceTabHandoff(params)
+      if (!result.ok) {
+        return {
+          ok: false,
+          reason: result.reason === "busy" ? "unknown" : "unknown",
+        }
+      }
+      const { prepared } = result
+      return {
+        ok: true,
+        harvestId: prepared.transferId,
+        index: prepared.index,
+        snapshot: prepared.snapshot,
+      }
+    },
+    [prepareWorkspaceTabHandoff]
+  )
+
+  const receiveWorkspaceTab = useCallback(
+    (params: {
+      windowId: string
+      sourceWindowId: string
+      harvestId: string
+      snapshot: WorkspaceTabTransfer
+      index?: number
+    }): WorkspaceTabReceiveResult => {
+      if (!isTransferableRecord(params?.snapshot?.tab)) {
+        return { ok: false, reason: "invalid" }
+      }
+      const staged = stageIncomingWorkspaceTab({
+        windowId: params.windowId,
+        sourceWindowId: params.sourceWindowId,
+        prepared: {
+          transferId: params.harvestId,
+          tabId: params.snapshot?.tab?.id ?? "",
+          epoch: 0,
+          snapshot: params.snapshot,
+          index: params.index ?? 0,
+        },
+        index: params.index,
+      })
+      if (!staged.ok) {
+        return {
+          ok: false,
+          reason: staged.reason === "collision" ? "collision" : "invalid",
+          conflict: fileTabsRef.current.find(
+            (tab) => tab.id === params.snapshot?.tab?.id
+          ),
+        }
+      }
+      return {
+        ok: true,
+        tabId: params.snapshot.tab.id,
+        index: params.index ?? 0,
+        harvestId: params.harvestId,
+        receipt: handoffReceipt(params.windowId, params.harvestId),
+      }
+    },
+    [stageIncomingWorkspaceTab]
+  )
+
+  const releaseWorkspaceTab = useCallback(
+    (params: {
+      windowId: string
+      harvestId: string
+      receipt: string
+    }): WorkspaceTabReleaseResult => {
+      const ticket = preparedRef.current.get(params?.harvestId)
+      if (!ticket) return { ok: false, reason: "unconfirmed" }
+      // 兼容包装没有 prepared 对象，按票根重建；epoch 校验仍在最新
+      // React state updater 内完成。
+      return finishWorkspaceTabHandoff({
+        windowId: params.windowId,
+        prepared: {
+          transferId: params.harvestId,
+          tabId: ticket.tabId,
+          epoch: ticket.epoch,
+          snapshot: ticket.snapshot,
+          index: ticket.index,
+        },
+        receipt: params.receipt,
+      })
+    },
+    [finishWorkspaceTabHandoff]
   )
 
   // Stable for the provider's lifetime: every callback reads mutable state
@@ -3904,6 +4236,14 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       restoreBrowserTabs,
       suspendBrowserTab,
       setBrowserTabDevice,
+      transferLocks,
+      prepareWorkspaceTabHandoff,
+      stageIncomingWorkspaceTab,
+      hydrateBrowserHandoff,
+      commitIncomingWorkspaceTab,
+      abortIncomingWorkspaceTab,
+      finishWorkspaceTabHandoff,
+      abortWorkspaceTabHandoff,
       harvestWorkspaceTab,
       receiveWorkspaceTab,
       releaseWorkspaceTab,
@@ -3941,6 +4281,14 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       restoreBrowserTabs,
       suspendBrowserTab,
       setBrowserTabDevice,
+      transferLocks,
+      prepareWorkspaceTabHandoff,
+      stageIncomingWorkspaceTab,
+      hydrateBrowserHandoff,
+      commitIncomingWorkspaceTab,
+      abortIncomingWorkspaceTab,
+      finishWorkspaceTabHandoff,
+      abortWorkspaceTabHandoff,
       harvestWorkspaceTab,
       receiveWorkspaceTab,
       releaseWorkspaceTab,
