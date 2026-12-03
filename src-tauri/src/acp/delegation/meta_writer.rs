@@ -691,6 +691,7 @@ mod tests {
         // TurnComplete clears `active_tool_calls`; a later write must not
         // resurrect the id.
         state.write().await.apply_event(&AcpEvent::TurnComplete {
+            origin: Default::default(),
             session_id: "ext".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),
@@ -890,6 +891,7 @@ mod tests {
             )
             .await;
         state.write().await.apply_event(&AcpEvent::TurnComplete {
+            origin: crate::acp::types::TurnCompletionOrigin::Prompt,
             session_id: "ext".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),

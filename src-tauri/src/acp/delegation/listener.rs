@@ -4269,7 +4269,10 @@ mod tests {
         drop(client);
         tokio::time::timeout(Duration::from_secs(5), serving).await.unwrap().unwrap().unwrap();
         state.write().await.apply_event(&crate::acp::types::AcpEvent::TurnComplete {
-            session_id: "s".into(), stop_reason: "end_turn".into(), agent_type: "codex".into(),
+            origin: crate::acp::types::TurnCompletionOrigin::Prompt,
+            session_id: "s".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "codex".into(),
         });
         assert_eq!(manager.sweep_idle(Duration::ZERO).await, 0);
         assert_eq!(state.read().await.pending_question.as_ref().unwrap().question_id, question_id);
@@ -4431,6 +4434,13 @@ mod tests {
     async fn start_ask_round_trip(
         config: QuestionConfig,
     ) -> (Arc<DelegationListener>, Arc<StubQuestion>, tokio::io::DuplexStream) {
+        start_ask_round_trip_with_message(config, ask_msg("tok")).await
+    }
+
+    async fn start_ask_round_trip_with_message(
+        config: QuestionConfig,
+        message: BrokerMessage,
+    ) -> (Arc<DelegationListener>, Arc<StubQuestion>, tokio::io::DuplexStream) {
         let questions = Arc::new(StubQuestion::default());
         let tokens = Arc::new(TokenRegistry::default());
         tokens
@@ -4455,7 +4465,7 @@ mod tests {
         tokio::spawn(async move {
             listener_for_task.serve_one(&mut server).await.unwrap();
         });
-        write_frame(&mut client, &ask_msg("tok")).await.unwrap();
+        write_frame(&mut client, &message).await.unwrap();
         (listener, questions, client)
     }
 
@@ -4670,11 +4680,32 @@ mod tests {
     #[tokio::test]
     async fn ask_without_auto_select_accepts_answer_during_retry() {
         tokio::time::pause();
-        let (listener, questions, mut client) = start_ask_round_trip(QuestionConfig {
-            retry_count: 1,
-            auto_select_first_on_timeout: false,
-            ..default_config()
-        })
+        let BrokerMessage::Ask(mut request) = ask_msg("tok") else {
+            unreachable!("ask fixture must build an Ask message");
+        };
+        request.questions.push(crate::acp::question::QuestionSpec {
+            id: "qq-2".into(),
+            question: "Which checks?".into(),
+            header: "Checks".into(),
+            multi_select: true,
+            options: ["Unit", "Integration"]
+                .into_iter()
+                .map(|label| crate::acp::question::QuestionOption {
+                    label: label.into(),
+                    description: String::new(),
+                })
+                .collect(),
+            is_secret: false,
+            allow_other: false,
+        });
+        let (listener, questions, mut client) = start_ask_round_trip_with_message(
+            QuestionConfig {
+                retry_count: 1,
+                auto_select_first_on_timeout: false,
+                ..default_config()
+            },
+            BrokerMessage::Ask(request),
+        )
         .await;
         wait_for_question_registration(&questions, 1).await;
         tokio::task::yield_now().await;
@@ -4712,10 +4743,21 @@ mod tests {
         );
         assert!(questions.cleared.lock().await.is_empty());
         assert!(questions.stopped.lock().await.is_empty());
-        questions.answer("q-2", user_answer_outcome()).await;
+        let mut answer = user_answer_outcome();
+        answer.answers.push(QuestionAnsweredItem {
+            question: "Which checks?".into(),
+            header: "Checks".into(),
+            multi_select: true,
+            selected: vec!["Unit".into(), "Integration".into()],
+        });
+        questions.answer("q-2", answer).await;
         let response = read_paused_response(&mut client).await;
         drop(listener);
         assert_eq!(response.outcome["answers"][0]["selected"][0], "Rewrite");
+        assert_eq!(
+            response.outcome["answers"][1]["selected"],
+            serde_json::json!(["Unit", "Integration"])
+        );
     }
 
     #[tokio::test]

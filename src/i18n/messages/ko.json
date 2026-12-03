@@ -2587,7 +2587,12 @@
       "search": "검색",
       "openSettings": "설정 열기",
       "backToConversations": "대화로 돌아가기",
-      "withShortcut": "{label} ({shortcut} 단축키)"
+      "withShortcut": "{label} ({shortcut} 단축키)",
+      "openConversations": "열린 대화",
+      "openFiles": "열린 파일",
+      "noOpenConversations": "열린 대화가 없습니다",
+      "noOpenFiles": "열린 파일이 없습니다",
+      "closeTab": "탭 닫기"
     },
     "statusBar": {
       "connection": {
@@ -11337,7 +11342,7 @@
         },
         "rule_repeat": {
           "title": "반복되는 요청",
-          "hint": "30일 안에 비슷한 요청이 이 횟수가 되면 루틴으로 만들자고 제안해요.",
+          "hint": "30일 안에 비슷한 요청이 서로 다른 날로 이만큼 있으면 루틴으로 만들자고 제안해요.",
           "on": "켜기",
           "off": "끄기"
         },
@@ -11384,8 +11389,8 @@
           "hint": "진행 없는 항목 카드까지 일수"
         },
         "rule_repeat_count": {
-          "title": "루틴 제안까지 요청 수",
-          "hint": "루틴 제안까지 요청 수"
+          "title": "루틴 제안까지 요청한 날 수",
+          "hint": "루틴 제안까지 요청한 날 수"
         },
         "brief": {
           "title": "아침 브리핑",
@@ -11827,7 +11832,11 @@
       "more": "{count}건 더",
       "doneWhen": "검수 기준",
       "check": "검수 확인",
-      "checkRound": "검수 확인 · {round}차"
+      "checkRound": "검수 확인 · {round}차",
+      "ownerWords": "소유자의 말",
+      "notes": "보충 설명",
+      "handoffPending": "요구사항 업데이트됨 · 전달 대기",
+      "staleResult": "이전 요구사항으로 완료됨"
     },
     "event": {
       "acceptanceEvidence": "검수 근거",
@@ -11836,8 +11845,9 @@
       "more": "전체 보기",
       "less": "접기",
       "source": "출처",
-      "showText": "원문 보기",
-      "hideText": "원문 접기",
+      "report": "작업 보고",
+      "ignored": "무시함",
+      "showActions": "작업 표시",
       "fold": "접기",
       "makeRoutine": "루틴으로 만들기…",
       "note": {
@@ -12165,7 +12175,7 @@
         "suggested": "제안: 새 어시스턴트 만들기",
         "dismissed": "만들지 않음",
         "undone": "되돌림",
-        "open": "열기",
+        "open": "대화 열기",
         "undoOne": "되돌리기",
         "undoneOne": "되돌림",
         "quote": "말씀하신 내용: “{quote}”",
@@ -12181,14 +12191,19 @@
       },
       "delete": {
         "title": "{name}을(를) 삭제할까요?",
-        "description": "메모리와 대화도 함께 삭제됩니다. 메인 어시스턴트는 삭제할 수 없습니다.",
+        "description": "메모리와 대화도 함께 삭제됩니다.",
+        "primaryDescription": "대화도 함께 삭제됩니다. 삭제한 뒤 메인 어시스턴트를 다시 초기화할 수 있습니다.",
+        "workersFirst": "작업 어시스턴트가 아직 {count}명 있습니다. 먼저 모두 삭제해야 메인 어시스턴트를 삭제할 수 있습니다:",
+        "workersMore": "외 {count}명…",
         "running": "맡긴 작업 {count}건이 아직 실행 중입니다:",
+        "primaryRunning": "맡긴 작업 {count}건이 아직 실행 중이며 함께 중지됩니다:",
         "handOver": "메인 어시스턴트에게 넘겨 계속 챙기게 하기(권장)",
         "stop": "중지하기",
         "messages": "이 어시스턴트에게 온 메시지 {count}건에 아직 답하지 않았습니다. 보낸 쪽으로 돌려보냅니다.",
         "listJoiner": ", ",
         "dropWorkdir": "작업 디렉터리도 삭제",
         "workdirCustom": "직접 고른 디렉터리이므로 codeg는 건드리지 않습니다.",
+        "primaryWorkdirKept": "선택하지 않으면 디렉터리는 남고(메모리와 USER.md 포함), 다시 초기화한 메인 어시스턴트가 이어서 사용합니다.",
         "cancel": "취소",
         "confirm": "삭제",
         "plans": "계획 {count}개가 멈춰요: {titles}.",
@@ -12238,16 +12253,16 @@
       "compact": "컨텍스트 정리 중",
       "dispatch": "{target}에게 맡기는 중",
       "dispatchSome": "일을 맡기는 중",
-      "followup": "#{id} 후속 확인 중",
+      "followup": "{work} 후속 확인 중",
       "followupSome": "후속 확인 중",
-      "stop": "#{id} 멈추는 중",
+      "stop": "{work} 멈추는 중",
       "stopSome": "일을 멈추는 중",
       "message": "{target}에게 묻는 중",
       "messageSome": "다른 어시스턴트에게 묻는 중",
       "awaitingReply": "{name}의 답장 기다리는 중",
       "needsAnswer": "내 답변 필요",
       "needsApproval": "내 승인 필요",
-      "workPrefix": "#{id} {title}: {activity}",
+      "workPrefix": "{work}: {activity}",
       "notes": "정리 전에 오늘의 요점 메모"
     },
     "did": {
@@ -12271,12 +12286,12 @@
       "searchSome": "검색함",
       "commit": "커밋함: {target}",
       "commitPlain": "커밋함",
-      "dispatch": "{target}에게 맡김: #{id}",
-      "dispatchPlain": "#{id} 맡김",
+      "dispatch": "{target}에게 맡김: {work}",
+      "dispatchPlain": "{work} 맡김",
       "dispatchSome": "일을 맡김",
-      "followup": "#{id} 후속 확인함",
+      "followup": "{work} 후속 확인함",
       "followupSome": "후속 확인함",
-      "stop": "#{id} 멈춤",
+      "stop": "{work} 멈춤",
       "stopSome": "일을 멈춤",
       "message": "{target}에게 메시지 보냄",
       "messageSome": "메시지 보냄",
@@ -12391,7 +12406,7 @@
       "diff": "<add>+{added}</add> <del>−{removed}</del>, 파일 {files}개",
       "diffOnly": "<add>+{added}</add> <del>−{removed}</del>",
       "viewPr": "PR 보기",
-      "openSession": "대화 열기",
+      "openSession": "작업 세션 보기",
       "stop": "중지",
       "prOpened": "PR 생성됨",
       "prNotTracked": "codeg가 지켜보고 있지 않아요",
@@ -12435,7 +12450,7 @@
       },
       "suggestion": "{name}의 생각: {suggestion}",
       "reason": "근거: {reason}",
-      "openSession": "세션 열기",
+      "openSession": "작업 세션 보기",
       "answer": {
         "skipped": "건너뜀",
         "empty": "답 없음",
@@ -12876,7 +12891,7 @@
       "revise": "카드의 의견대로 되돌려 보내기",
       "accept": "통과로 처리",
       "recheck": "다시 확인",
-      "openTask": "작업 열기",
+      "openTask": "작업 세션 보기",
       "accepted": "통과됨",
       "revised": "되돌려 보냄",
       "void": "확인하는 동안 워크트리가 바뀌어 이번 차수는 무효예요",
@@ -12891,7 +12906,10 @@
       "historyAccepted": "{round}차: 통과",
       "historyAsked": "{round}차: 물어봄",
       "historyChanged": "{round}차: 통과 후 워크트리가 바뀜",
-      "historyOpen": "{round}차: 진행 중"
+      "historyOpen": "{round}차: 진행 중",
+      "acceptedUnverified": "검증 없이 수락됨",
+      "staleHandoff": "더 이상 유효하지 않음 — 요구사항이 업데이트됨",
+      "recheckPending": "소유자의 업데이트가 작업에 전달되는 중입니다. 전달되면 자동으로 다시 검사합니다."
     },
     "forge": {
       "heading": {
@@ -12937,6 +12955,7 @@
         "draft": "초안 상태",
         "after_acceptance": "PR에 인수 이후의 커밋이 있어요",
         "not_accepted": "아직 인수 검사를 통과하지 않음",
+        "requirement_updated": "인수 검사 후 요구 사항이 업데이트됨",
         "not_delivered": "인수된 버전은 codeg가 이 PR에 전달한 것이 아니에요",
         "checks_unreadable": "codeg가 검사를 읽을 수 없어요",
         "checks_partial": "일부 검사를 읽을 수 없었어요",
@@ -12952,7 +12971,10 @@
       "look": "확인",
       "again": "다시 하기",
       "letBe": "그대로 두기",
-      "open": "열기"
+      "open": "{site}에서 보기",
+      "ignored": "무시함",
+      "showActions": "버튼 펼치기",
+      "hideActions": "버튼 접기"
     },
     "pr": {
       "event": {
@@ -13177,7 +13199,7 @@
           "run_now": "지금 실행",
           "edit": "변경"
         },
-        "repeatBody": "30일 동안 비슷한 요청을 {count}번 했어요.",
+        "repeatBody": "30일 동안 서로 다른 {count}일에 비슷한 요청을 했어요.",
         "pausedWorkAgent": "작업에 쓰는 에이전트를 쓸 수 없어요. 설치되지 않았거나 꺼져 있어요.",
         "pausedFailures": "3번 연속 실패했어요.",
         "trial": "시험 실행을 시작했어요.",
@@ -13192,7 +13214,8 @@
         "open": "루틴 열기",
         "confirm": "확인할 루틴",
         "confirmChange": "확인할 루틴 변경",
-        "setWorkAgent": "작업에 쓸 에이전트 고르기"
+        "setWorkAgent": "작업에 쓸 에이전트 고르기",
+        "pausedUpgrade": "업그레이드 시 일시 중지됨: 어시스턴트 데이터가 지워졌습니다. 아직 필요하면 재개하세요."
       },
       "more": "추가 작업"
     },
@@ -13292,7 +13315,7 @@
           "hours": "시간",
           "minutes": "분",
           "days": "일",
-          "times": "번째"
+          "requestDays": "일"
         },
         "failed": {
           "title": "실패했는데 아무도 처리하지 않음",
@@ -13324,7 +13347,7 @@
         },
         "repeat": {
           "title": "반복되는 요청",
-          "hint": "30일 안에 비슷한 요청이 이 횟수가 되면 루틴으로 만들자고 제안해요."
+          "hint": "30일 안에 비슷한 요청이 서로 다른 날로 이만큼 있으면 루틴으로 만들자고 제안해요."
         },
         "suggest": {
           "title": "어시스턴트의 제안",

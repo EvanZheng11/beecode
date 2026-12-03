@@ -139,6 +139,7 @@ import { usePersonalAgentUi } from "@/stores/personal-agent-ui-store"
 import { BotAvatar } from "./bot-avatar"
 import { ExchangeSheet } from "./exchange-sheet"
 import { useMatterError } from "./matter-text"
+import { MessageCornersContext, useMessageCorners } from "./message-corners"
 import { usePaCardScope } from "./pa-card-scope"
 import { PanelMoreRow } from "./panel-section"
 import {
@@ -277,9 +278,9 @@ function repliesTo(label: string, name: string): boolean {
 }
 
 /** A button's words that end in a number — "打开任务 #5", "Open task
- *  #5": on a list's row, whose own line already names what it opens, the
- *  number again only crowds the button. Its words without it, when
- *  anything is left. */
+ *  #5", or an assistant's own mark for its work, "d5" / "i5": on a list's
+ *  row, whose own line already names what it opens, the number again only
+ *  crowds the button. Its words without it, when anything is left. */
 function withoutNumber(label: string): string {
   // Walked back from its end once — a pattern with spaces on both sides of
   // the number would backtrack over a long label with none.
@@ -295,8 +296,19 @@ function withoutNumber(label: string): string {
   const end = i
   skip(digit)
   if (i === end) return label
-  skip(space)
-  if (i === 0 || (label[i - 1] !== "#" && label[i - 1] !== "＃")) return label
+  // A dispatch's or a matter's letter, a word of its own ("d5", not "Covid5").
+  const letter =
+    i > 0 &&
+    (label[i - 1] === "d" || label[i - 1] === "i") &&
+    (i === 1 ||
+      // The whole character before it: one of two code units, maybe.
+      !/[\p{L}\p{N}\p{M}_]/u.test(
+        Array.from(label.slice(Math.max(0, i - 3), i - 1)).pop() ?? ""
+      ))
+  if (!letter) {
+    skip(space)
+    if (i === 0 || (label[i - 1] !== "#" && label[i - 1] !== "＃")) return label
+  }
   i--
   skip(space)
   if (i > 0 && (label[i - 1] === "(" || label[i - 1] === "（")) i--
@@ -470,16 +482,25 @@ const INNER_CARD = cn(
 
 function PaCardBox(ctx: BaseComponentProps<ShadcnProps<"Card">>) {
   const depth = useContext(CardDepth)
+  // The reply's card is a piece of its message: a bubble's corners, as the
+  // message's other pieces have (none out of a message: its own).
+  const corners = useMessageCorners()
   const { props } = ctx
   return (
     <CardDepth.Provider value={depth + 1}>
-      <PlainCard
-        {...ctx}
-        props={{
-          ...props,
-          className: cn(depth === 0 ? OUTER_CARD : INNER_CARD, props.className),
-        }}
-      />
+      <MessageCornersContext.Provider value={null}>
+        <PlainCard
+          {...ctx}
+          props={{
+            ...props,
+            className: cn(
+              depth === 0 ? OUTER_CARD : INNER_CARD,
+              depth === 0 && corners,
+              props.className
+            ),
+          }}
+        />
+      </MessageCornersContext.Provider>
     </CardDepth.Provider>
   )
 }

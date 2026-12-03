@@ -55,12 +55,16 @@ fn input(task: &str, parent: i32, connection: i32) -> NewRemoteDelegation {
 
 #[tokio::test]
 async fn remote_mention_migration_up_down_and_schema() {
-    let db = fresh_in_memory_db().await;
-    let manager = SchemaManager::new(&db.conn);
+    let conn = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let index = Migrator::migrations()
+        .iter()
+        .position(|migration| migration.name() == "m20261111_000001_remote_mention")
+        .unwrap();
+    Migrator::up(&conn, Some(index as u32 + 1)).await.unwrap();
+    let manager = SchemaManager::new(&conn);
     assert!(manager.has_table("remote_delegation").await.unwrap());
     assert!(manager.has_table("remote_mention_grant").await.unwrap());
-    let columns = db
-        .conn
+    let columns = conn
         .query_all(Statement::from_string(
             DbBackend::Sqlite,
             "PRAGMA table_info(remote_delegation)".to_owned(),
@@ -75,9 +79,9 @@ async fn remote_mention_migration_up_down_and_schema() {
             .unwrap();
         assert_eq!(col.try_get::<i32>("", "notnull").unwrap(), 0);
     }
-    let indexes = db.conn.query_all(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name IN ('remote_delegation','remote_mention_grant')".to_owned())).await.unwrap();
+    let indexes = conn.query_all(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name IN ('remote_delegation','remote_mention_grant')".to_owned())).await.unwrap();
     assert_eq!(indexes.len(), 6);
-    Migrator::down(&db.conn, Some(1)).await.unwrap();
+    Migrator::down(&conn, Some(1)).await.unwrap();
     assert!(!manager.has_table("remote_delegation").await.unwrap());
     assert!(!manager.has_table("remote_mention_grant").await.unwrap());
     assert!(manager.has_table("conversation").await.unwrap());
@@ -85,7 +89,7 @@ async fn remote_mention_migration_up_down_and_schema() {
         .has_table("remote_workspace_connection")
         .await
         .unwrap());
-    Migrator::up(&db.conn, None).await.unwrap();
+    Migrator::up(&conn, Some(1)).await.unwrap();
     assert!(manager.has_table("remote_delegation").await.unwrap());
     assert!(manager.has_table("remote_mention_grant").await.unwrap());
 }

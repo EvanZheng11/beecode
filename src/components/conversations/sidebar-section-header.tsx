@@ -121,8 +121,8 @@ export const SidebarSectionHeader = memo(function SidebarSectionHeader({
   /** The assistants section's own right-edge actions (its filter, [+]),
    *  drawn by the assistants' own code in the head's button look. */
   trailing?: (buttonClassName: string) => ReactNode
-  /** Beside the title: the assistants' "Beta" mark, and their "waiting on
-   *  you" badge while the section is folded. */
+  /** Beside the title: the assistants' "waiting on you" badge while the
+   *  section is folded. */
   labelBadge?: ReactNode
   /**
    * 段落浮层正在替当前段落显示时置为 true：浮层是正式的可访问控件，

@@ -38,7 +38,7 @@ pub(crate) fn force_kill_tree(pid: u32) {
         signal: "SIGKILL".into(),
         ..Default::default()
     };
-    if let Err(err) = kill_tree::blocking::kill_tree_with_config(pid, &config) {
+    if let Err(err) = crate::process_tree::blocking::kill_tree_with_config(pid, &config) {
         tracing::warn!(pid, %err, "failed to terminate process tree");
     }
 }

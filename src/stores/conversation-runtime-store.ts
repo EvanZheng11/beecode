@@ -37,14 +37,14 @@ import {
 } from "@/lib/codex-command-action"
 import { COLLAB_AGENT_TOOL_NAME, mergeCollabOp } from "@/lib/collab-tool"
 import { collapseLiveCollabBlocks } from "@/lib/collab-collapse"
-import { kimiTodoWriteEntries } from "@/lib/plan-parse"
+import { antigravityStepsOfCall, kimiTodoWriteEntries } from "@/lib/plan-parse"
 import { toErrorMessage } from "@/lib/app-error"
 import {
   BACKGROUND_TASK_MARKER,
   isAsyncLaunchAckText,
   parseBackgroundTaskMarker,
 } from "@/lib/background-agent"
-import { imageCardLabel } from "@/lib/image-tool-label"
+import { imageCardLabel, imageCardText } from "@/lib/image-tool-label"
 
 /**
  * Conversation-runtime shared state as a Zustand store — the per-conversation
@@ -917,31 +917,6 @@ function narrowToolCallStatus(status: string): ToolCallStatus | null {
 }
 
 /**
- * Strip codex-acp's `"Revised prompt: <text>"` framing from a live
- * `ToolCallInfo.content` string and return the inner text. codex-acp PR #271
- * wraps the codex `revised_prompt` field this way before serialising it as
- * `ToolCallContent::Text` (see `image_generation_content` in codex-acp). The
- * prefix is hardcoded English in upstream, so we match it literally.
- *
- * Returns `null` when content is missing, empty after trimming, or doesn't
- * carry a recognisable revised-prompt frame.
- */
-function extractRevisedPrompt(content: string | null): string | null {
-  if (!content) return null
-  const trimmed = content.trim()
-  if (trimmed.length === 0) return null
-  const PREFIX = "Revised prompt:"
-  if (trimmed.startsWith(PREFIX)) {
-    const rest = trimmed.slice(PREFIX.length).trim()
-    return rest.length > 0 ? rest : null
-  }
-  // Fall back to the raw content for unforeseen wrappers (e.g. localized
-  // frames in future codex-acp versions). Better to surface something to the
-  // user than silently drop it.
-  return trimmed
-}
-
-/**
  * Fold a Cursor task's wire title ("Task: <description>") into its rawInput
  * as `description`. Applies only when the input carries Cursor's
  * `_toolName:"task"` identity stamp and no description of its own; every
@@ -1282,8 +1257,17 @@ export function buildStreamingTurnsFromLiveMessage(
       if (toolName === "agent") {
         const isFinal =
           block.info.status === "completed" || block.info.status === "failed"
-        // Only capture children while the agent is still running
-        positionalAgentId = isFinal ? null : block.info.tool_call_id
+        // Only capture children while the agent is still running — and never
+        // for a Google Antigravity launch (marked with `antigravitySubagent`
+        // from its first frame): agy runs it alongside the rest of its batch,
+        // so the parent's own calls arrive while it runs, and the child's
+        // calls all name it (`codeg.parentToolCallId`) anyway.
+        const explicitChildrenOnly =
+          !!block.info.meta &&
+          typeof block.info.meta === "object" &&
+          "antigravitySubagent" in block.info.meta
+        positionalAgentId =
+          isFinal || explicitChildrenOnly ? null : block.info.tool_call_id
       } else {
         // Extract the parent tool-call id from ACP meta. Claude Code, CodeBuddy
         // and OpenCode all link a native sub-agent's child tool calls to the
@@ -1539,7 +1523,10 @@ export function buildStreamingTurnsFromLiveMessage(
           // images in one ToolCall, we still emit one block per image so
           // each renders as its own card.
           const imgs = block.info.images ?? []
-          const revisedPrompt = extractRevisedPrompt(block.info.content)
+          const { revisedPrompt, outputText } = imageCardText({
+            title: block.info.title,
+            content: block.info.content,
+          })
           const label = imageCardLabel({
             title: block.info.title,
             input: block.info.raw_input,
@@ -1558,9 +1545,10 @@ export function buildStreamingTurnsFromLiveMessage(
               image: null,
               status,
               label,
+              output_text: outputText,
             })
           } else {
-            for (const img of imgs) {
+            imgs.forEach((img, imgIndex) => {
               currentBlocks.push({
                 type: "image_generation",
                 revised_prompt: revisedPrompt,
@@ -1571,12 +1559,25 @@ export function buildStreamingTurnsFromLiveMessage(
                 },
                 status,
                 label,
+                // One call, one text: repeating it under every page of a
+                // multi-image result would bury the pictures.
+                output_text: imgIndex === 0 ? outputText : null,
               })
-            }
+            })
           }
           if (status === "completed" || status === "failed") {
             currentGroupHasCompletedTool = true
           }
+          break
+        }
+
+        // Google Antigravity's `update_steps` is a checklist write with no
+        // ACP `plan` update behind it: the call IS the plan, so it renders as
+        // one, in place — each write where it was made, as the history adapter
+        // shows the persisted calls.
+        const antigravitySteps = antigravityStepsOfCall(block.info)
+        if (antigravitySteps) {
+          currentBlocks.push({ type: "plan", entries: antigravitySteps })
           break
         }
 
@@ -2885,8 +2886,24 @@ function reducer(
         current.backgroundTurns.forEach((entry, i) =>
           indexById.set(entry.turn.id, i)
         )
+        // A settlement can land before the reply holding its launch card does
+        // (Google Antigravity: a sub-agent launched in a reply the agent runs
+        // on its own reports while that reply is still being written, and the
+        // reply reaches the overlay only once it ends). It was queued for want
+        // of a card; this reply may hold that card. Applied, not consumed: the
+        // same call may yet promote from the live reply, a still-growing reply
+        // re-arrives under its id without it, and the hard cap below can drop
+        // this copy — each needs the entry still queued (a later settle that
+        // finds the card replaces it; see RESOLVE_BACKGROUND_TASK).
+        let incoming = action.turns
+        for (const settlement of current.pendingBackgroundSettlements) {
+          incoming = applyBackgroundSettlementToTurns(
+            incoming,
+            settlement
+          ).turns
+        }
         const next = current.backgroundTurns.slice()
-        for (const turn of action.turns) {
+        for (const turn of incoming) {
           const entry: BackgroundOverlayEntry = {
             turn,
             watermark: action.watermark,
@@ -2934,9 +2951,19 @@ function reducer(
       const detailRes = detailTurns
         ? applyBackgroundSettlementToTurns(detailTurns, action.settlement)
         : null
+      //  - …or a reply the agent ran on its own, still an overlay turn (Google
+      //    Antigravity: a sub-agent's report wakes the parent, which launches
+      //    another sub-agent whose card is only in that reply).
+      const overlay = applyBackgroundSettlementToTurns(
+        current.backgroundTurns.map((entry) => entry.turn),
+        action.settlement
+      )
 
       const matched =
-        opt.matched || local.matched || (detailRes?.matched ?? false)
+        opt.matched ||
+        local.matched ||
+        (detailRes?.matched ?? false) ||
+        overlay.matched
 
       if (matched) {
         // Found the card — flip it (if not already showing this result) and
@@ -2944,7 +2971,10 @@ function reducer(
         // fire independently: an idempotent re-settle is `matched` but not
         // `changed`, yet may still need to drop a queued entry.
         const changed =
-          opt.changed || local.changed || (detailRes?.changed ?? false)
+          opt.changed ||
+          local.changed ||
+          (detailRes?.changed ?? false) ||
+          overlay.changed
         const withoutDup = current.pendingBackgroundSettlements.filter(
           (p) => p.toolUseId !== action.settlement.toolUseId
         )
@@ -2959,6 +2989,13 @@ function reducer(
             detailRes && detailRes.changed && s.detail
               ? { ...s.detail, turns: detailRes.turns }
               : s.detail,
+          backgroundTurns: overlay.changed
+            ? s.backgroundTurns.map((entry, i) =>
+                overlay.turns[i] === entry.turn
+                  ? entry
+                  : { ...entry, turn: overlay.turns[i] }
+              )
+            : s.backgroundTurns,
           pendingBackgroundSettlements: pendingChanged
             ? withoutDup
             : current.pendingBackgroundSettlements,

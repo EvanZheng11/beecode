@@ -65,6 +65,7 @@ pub mod pets;
 #[cfg(feature = "tauri-runtime")]
 pub mod preferences;
 pub mod process;
+pub mod process_tree;
 pub mod resource_monitor;
 pub mod remote_gateway;
 #[cfg(all(feature = "tauri-runtime", target_os = "macos"))]

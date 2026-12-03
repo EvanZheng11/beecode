@@ -172,7 +172,6 @@ import {
   useSidebarRosterDialogs,
   SHOW_SIDEBAR_ASSISTANTS_EVENT,
 } from "@/components/personal-agent/sidebar-assistants"
-import { BetaBadge } from "@/components/ui/beta-badge"
 import { SidebarFolderGroupHeader } from "./sidebar-folder-group-header"
 import { ConversationManageDialog } from "./conversation-manage-dialog"
 import { openConversationTagsManager } from "./conversation-tags-manager"
@@ -3469,14 +3468,12 @@ export function SidebarConversationList({
       onRecentGroupingModeChange={
         row.section === "recent" ? changeRecentGroupingMode : undefined
       }
-      // 助手段落自己的标题装饰：Beta 标 + 折叠时的"在等你"计数，右侧是它的
+      // 助手段落自己的标题装饰：折叠时的"在等你"计数，右侧是它的
       // 筛选与 [+ 新建]。都由助手自己的代码画，memo 不失效。
+      // 上游已移除 Beta 标，这里同步只留计数。
       labelBadge={
-        row.section === "assistants" ? (
-          <>
-            <BetaBadge />
-            {row.expanded ? null : <AssistantsSectionBadge />}
-          </>
+        row.section === "assistants" && !row.expanded ? (
+          <AssistantsSectionBadge />
         ) : undefined
       }
       trailing={
@@ -3498,6 +3495,9 @@ export function SidebarConversationList({
     if (row.kind === "assistants") {
       return <SidebarAssistants dialogs={rosterDialogs.api} />
     }
+    // 上游的 `workspace-empty` / 助手段落特例分支不并入：本分支的行类型里没有
+    // `workspace-empty`（空工作区由 `showEmptyWorkspaceActions` 单独画），助手段落
+    // 统一由共用标题构建器 `sectionHeaderElement` 画。
     if (row.kind === "section") {
       // Section headers are not folder-scoped, so they skip themeWrap.
       // Every section header carries a top gap: it separates "Folders" from

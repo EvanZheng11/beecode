@@ -58,6 +58,7 @@ const MAX_ASSISTANT_BRIEF_FRAME_BYTES: usize = 256 * 1024;
 /// of it can later prove the message arrived (`personal_agent::ledger`). It
 /// carries nothing but the id.
 const OPERATION_FRAME_KIND: &str = "codeg_internal_operation";
+const OPERATION_FRAME_BODY_PREFIX: &str = "{\"kind\":\"codeg_internal_operation\"";
 const OPERATION_FRAME_VERSION: u8 = 1;
 const OPERATION_LINE_PREFIX: &str = "Codeg operation reference (internal): ";
 const MAX_OPERATION_ID_CHARS: usize = 64;
@@ -816,13 +817,15 @@ enum FrameKind {
     AssistantRoutes,
     AssistantBrief,
     RemoteRoutes,
+    Operation,
 }
 
-const FRAME_KINDS: [FrameKind; 4] = [
+const FRAME_KINDS: [FrameKind; 5] = [
     FrameKind::AgentRoutes,
     FrameKind::AssistantRoutes,
     FrameKind::AssistantBrief,
     FrameKind::RemoteRoutes,
+    FrameKind::Operation,
 ];
 
 impl FrameKind {
@@ -834,14 +837,16 @@ impl FrameKind {
             FrameKind::AssistantRoutes => ASSISTANT_ROUTE_FRAME_BODY_PREFIX,
             FrameKind::AssistantBrief => ASSISTANT_BRIEF_FRAME_BODY_PREFIX,
             FrameKind::RemoteRoutes => REMOTE_ROUTE_FRAME_BODY_PREFIX,
+            FrameKind::Operation => OPERATION_FRAME_BODY_PREFIX,
         }
     }
 
     fn max_bytes(self) -> usize {
         match self {
-            FrameKind::AgentRoutes | FrameKind::AssistantRoutes | FrameKind::RemoteRoutes => {
-                MAX_ROUTE_FRAME_BYTES
-            }
+            FrameKind::AgentRoutes
+            | FrameKind::AssistantRoutes
+            | FrameKind::RemoteRoutes
+            | FrameKind::Operation => MAX_ROUTE_FRAME_BYTES,
             FrameKind::AssistantBrief => MAX_ASSISTANT_BRIEF_FRAME_BYTES,
         }
     }
@@ -857,6 +862,7 @@ impl FrameKind {
             }
             FrameKind::AssistantBrief => parse_assistant_brief_body(body).is_some(),
             FrameKind::RemoteRoutes => parse_remote_routes_body(body).is_some(),
+            FrameKind::Operation => parse_operation_body(body).is_some(),
         }
     }
 }

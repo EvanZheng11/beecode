@@ -93,7 +93,7 @@ fn kill_tree_pass(pid: u32, signal: &str) -> KillPass {
         signal: signal.to_string(),
         ..Default::default()
     };
-    match kill_tree::blocking::kill_tree_with_config(pid, &config) {
+    match crate::process_tree::blocking::kill_tree_with_config(pid, &config) {
         Ok(outputs) => outputs
             .iter()
             .find_map(|o| match o {
@@ -769,6 +769,32 @@ impl Default for ConnectionManager {
 #[cfg(test)]
 pub(crate) static NOTICE_PROMPT_REFUSALS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+
+fn check_prompt_admission(
+    state: &crate::acp::session_state::SessionState,
+    blocks: &[PromptInputBlock],
+    explicit_user_resume: bool,
+) -> Result<(), AcpError> {
+    if state.prompt_barrier {
+        return Err(AcpError::TurnInProgress);
+    }
+    if state.notice_hold > 0 && crate::acp::turn_replace::blocks_are_completion_notice(blocks) {
+        return Err(AcpError::FeedbackDeferred);
+    }
+    if state.turn_in_flight || state.pending_question.is_some() {
+        return Err(AcpError::TurnInProgress);
+    }
+    if state.question_timed_out {
+        if crate::acp::turn_replace::blocks_are_completion_notice(blocks) {
+            return Err(AcpError::FeedbackDeferred);
+        }
+        // 旧调用方、队列及自动通知缺省都不能解除耗尽终态。
+        if !explicit_user_resume {
+            return Err(AcpError::TurnInProgress);
+        }
+    }
+    Ok(())
+}
 
 impl ConnectionManager {
     pub fn new() -> Self {
@@ -1566,36 +1592,18 @@ impl ConnectionManager {
             .map_err(|_| AcpError::ProcessExited)?;
         let mut result = Ok(());
         emit_with_state_built(&state_arc, &emitter, |s| {
-            if s.prompt_barrier {
-                result = Err(AcpError::TurnInProgress);
-                return None;
-            }
-            if s.notice_hold > 0
-                && crate::acp::turn_replace::blocks_are_completion_notice(&blocks)
-            {
+            if let Err(err) = check_prompt_admission(s, &blocks, explicit_user_resume) {
                 #[cfg(test)]
-                NOTICE_PROMPT_REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                result = Err(AcpError::FeedbackDeferred);
-                return None;
-            }
-            if s.turn_in_flight || s.pending_question.is_some() {
+                if s.notice_hold > 0 && matches!(&err, AcpError::FeedbackDeferred) {
+                    NOTICE_PROMPT_REFUSALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 tracing::debug!(
                     connection_id = %conn_id,
-                    "[ACP] prompt rejected at the send gate: a turn is already in flight"
+                    error = ?err,
+                    "[ACP] prompt rejected at the send gate"
                 );
-                result = Err(AcpError::TurnInProgress);
+                result = Err(err);
                 return None;
-            }
-            if s.question_timed_out {
-                if crate::acp::turn_replace::blocks_are_completion_notice(&blocks) {
-                    result = Err(AcpError::FeedbackDeferred);
-                    return None;
-                }
-                // 旧调用方、队列及自动通知缺省都不能解除耗尽终态。
-                if !explicit_user_resume {
-                    result = Err(AcpError::TurnInProgress);
-                    return None;
-                }
             }
             // A rewound session is reserved for its edited message (see
             // `RewindHold`); that message releases it.
@@ -1977,7 +1985,7 @@ impl ConnectionManager {
             emitter,
             agent_type,
             already_linked,
-            turn_in_flight,
+            admission,
             bound_conversation_id,
             launch_dir,
         ) = {
@@ -1985,48 +1993,41 @@ impl ConnectionManager {
             let conn = connections
                 .get(conn_id)
                 .ok_or_else(|| AcpError::ConnectionNotFound(conn_id.into()))?;
-            let (bound, in_flight, launch_dir) = {
+            let (bound, admission, launch_dir) = {
                 let s = conn.state.read().await;
-                (
-                    s.conversation_id,
-                    // A session held for an edited message is busy for any
-                    // other prompt (see `RewindHold`), checked here before any
-                    // side effect like the flag itself.
-                    s.turn_in_flight
-                        || crate::acp::rewind::hold_blocks(
+                let admission = check_prompt_admission(&s, &blocks, explicit_user_resume)
+                    .and_then(|()| {
+                        if crate::acp::rewind::hold_blocks(
                             s.rewind_hold.as_ref(),
                             client_message_id.as_deref(),
-                        ),
-                    s.working_dir.clone(),
-                )
+                        ) {
+                            Err(AcpError::TurnInProgress)
+                        } else {
+                            Ok(())
+                        }
+                    });
+                (s.conversation_id, admission, s.working_dir.clone())
             };
             (
                 conn.state.clone(),
                 conn.emitter.clone(),
                 conn.agent_type,
                 bound.is_some(),
-                in_flight,
+                admission,
                 bound,
                 launch_dir,
             )
         };
 
-        // Reject a concurrent prompt while a turn is already in flight, BEFORE
-        // any side effects (row creation, InProgress emit, user-message
-        // broadcast). `send_prompt_inner` re-checks and sets the flag
-        // authoritatively below; doing it here too — while still holding
-        // `prompt_lock`, so the value can't change underneath us (the loop only
-        // ever clears it) — keeps a rejected prompt from flipping the row to
-        // InProgress or broadcasting a phantom user message. The frontend turns
-        // this rejection into a queued message above the input box.
-        if turn_in_flight {
-            // Distinct from `send_prompt_inner`'s send-gate line so a log reader
-            // can tell which of the two checks bounced the prompt.
+        // 先拒绝已被状态拦截的请求，再访问附件、建会话或更新状态。
+        // 准备期间连接状态可能变化，入队时仍须在状态锁下复查。
+        if let Err(err) = admission {
             tracing::debug!(
                 connection_id = %conn_id,
-                "[ACP] prompt rejected before admission: a turn is already in flight"
+                error = ?err,
+                "[ACP] prompt rejected before admission"
             );
-            return Err(AcpError::TurnInProgress);
+            return Err(err);
         }
 
         // A conversation the user moved to another folder must not run a turn
@@ -7557,7 +7558,7 @@ mod tests {
         }
         // Bail-out path still reaps the tree, so a failing test can't leave a
         // `sleep` behind for 30s.
-        let _ = kill_tree::blocking::kill_tree(child.id());
+        let _ = crate::process_tree::blocking::kill_tree(child.id());
         let _ = child.wait();
         panic!("grandchild never recorded its pid");
     }
@@ -7682,7 +7683,7 @@ mod tests {
             "backstop killed a tree whose pid the driver had already cleared"
         );
 
-        let _ = kill_tree::blocking::kill_tree(child.id());
+        let _ = crate::process_tree::blocking::kill_tree(child.id());
         let _ = child.wait();
     }
 
@@ -7938,7 +7939,7 @@ mod tests {
             signal: "SIGKILL".to_string(),
             ..Default::default()
         };
-        let _ = kill_tree::blocking::kill_tree_with_config(child.id(), &config);
+        let _ = crate::process_tree::blocking::kill_tree_with_config(child.id(), &config);
         let _ = child.wait();
         panic!("grandchild never recorded its pid");
     }
@@ -13146,6 +13147,7 @@ mod tests {
             s.turns_completed
         };
         state.write().await.apply_event(&AcpEvent::TurnComplete {
+            origin: Default::default(),
             session_id: "ext".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),
@@ -13513,7 +13515,10 @@ mod tests {
         assert!(manager.question_blocks_task_start("timeout-stop").await);
         let state = manager.get_state("timeout-stop").await.unwrap();
         state.write().await.apply_event(&AcpEvent::TurnComplete {
-            session_id: "session".into(), stop_reason: "end_turn".into(), agent_type: "codex".into(),
+            origin: crate::acp::types::TurnCompletionOrigin::Prompt,
+            session_id: "session".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "codex".into(),
         });
         assert!(access.stop_timed_out_question("timeout-stop", &reg.question_id).await);
         assert!(reg.answer_rx.await.is_err());
@@ -13641,7 +13646,10 @@ mod tests {
         drop(reg.answer_rx); // 真正的上游等待器已经离开，不能再靠 receiver 存活保护它。
         let state = manager.get_state("kept-native").await.unwrap();
         state.write().await.apply_event(&AcpEvent::TurnComplete {
-            session_id: "s".into(), stop_reason: "end_turn".into(), agent_type: "codex".into(),
+            origin: crate::acp::types::TurnCompletionOrigin::Prompt,
+            session_id: "s".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "codex".into(),
         });
         backdate_last_activity(&manager, "kept-native", 1000).await;
         assert_eq!(manager.sweep_idle(Duration::from_secs(180)).await, 0);
@@ -13852,7 +13860,10 @@ mod tests {
         let reg = manager.register_native_question_with_timeout("silent-native", q_spec(), Duration::from_secs(600)).await.unwrap();
         let state = manager.get_state("silent-native").await.unwrap();
         state.write().await.apply_event(&AcpEvent::TurnComplete {
-            session_id: "s".into(), stop_reason: "end_turn".into(), agent_type: "codex".into(),
+            origin: crate::acp::types::TurnCompletionOrigin::Prompt,
+            session_id: "s".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "codex".into(),
         });
         manager.cancel_turn_questions_by_parent("silent-native").await;
         assert!(reg.upstream_closed.load(std::sync::atomic::Ordering::Acquire));
@@ -13976,6 +13987,21 @@ mod tests {
         assert!(matches!(refused, Err(AcpError::TurnInProgress)));
         assert!(state.read().await.conversation_id.is_none(), "拒绝旧队列前不得创建会话");
         assert!(commands.try_recv().is_err());
+        let notice = vec![PromptInputBlock::Text {
+            text: format!(
+                "{}finished",
+                crate::acp::turn_replace::COMPLETION_NOTICE_PREFIX
+            ),
+        }];
+        let refused_notice = manager
+            .send_prompt_linked_with_resume(
+                &db, "linked-timeout", notice, Some(folder_id), None, None, true,
+            )
+            .await;
+        assert!(matches!(refused_notice, Err(AcpError::FeedbackDeferred)));
+        assert!(state.read().await.question_timed_out);
+        assert!(state.read().await.conversation_id.is_none());
+        assert!(commands.try_recv().is_err());
         manager.send_prompt_linked_with_resume(
             &db, "linked-timeout", blocks, Some(folder_id), None, None, true,
         ).await.unwrap();
@@ -14016,6 +14042,7 @@ mod tests {
             .unwrap();
         let state = mgr.get_state("waiting").await.unwrap();
         state.write().await.apply_event(&AcpEvent::TurnComplete {
+            origin: crate::acp::types::TurnCompletionOrigin::Prompt,
             session_id: "session".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),
@@ -14185,6 +14212,7 @@ mod tests {
             }
             let state = mgr.get_state("background").await.unwrap();
             state.write().await.apply_event(&AcpEvent::TurnComplete {
+                origin: crate::acp::types::TurnCompletionOrigin::Prompt,
                 session_id: "s".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),

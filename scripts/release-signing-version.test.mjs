@@ -432,7 +432,7 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   const config = JSON.parse(read("src-tauri/tauri.conf.json"))
   const cargo = read("src-tauri/Cargo.toml")
   assert.equal(pkg.name, "beecode")
-  assert.equal(pkg.version, "0.50.3")
+  assert.equal(pkg.version, "0.51.2")
   assert.equal(config.version, pkg.version)
   assert.equal(config.productName, "BeeCode")
   assert.equal(config.mainBinaryName, "codeg")
@@ -445,10 +445,10 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   assert.deepEqual(config.plugins.updater.endpoints, [
     "https://github.com/EvanZheng11/beecode/releases/latest/download/latest.json",
   ])
-  assert.match(cargo, /\[package\]\nname = "beecode"\nversion = "0\.50\.3"/)
+  assert.match(cargo, /\[package\]\nname = "beecode"\nversion = "0\.51\.2"/)
   assert.match(
     read("src-tauri/Cargo.lock"),
-    /name = "beecode"\nversion = "0\.50\.3"/
+    /name = "beecode"\nversion = "0\.51\.2"/
   )
   assert.match(cargo, /default-run = "codeg"/)
   const lock = read("src-tauri/Cargo.lock")

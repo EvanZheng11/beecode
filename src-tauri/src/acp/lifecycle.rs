@@ -23,6 +23,7 @@ use crate::acp::delegation::types::{DelegationError, DelegationOutcome, Delegati
 use crate::acp::internal_bus::InternalEventBus;
 use crate::acp::manager::ConnectionManager;
 use crate::acp::session_state::{SessionState, TurnStatusWriter};
+use crate::acp::types::TurnCompletionOrigin;
 use crate::acp::types::{AcpEvent, ConnectionStatus, EventEnvelope};
 use crate::db::entities::conversation::ConversationStatus;
 use crate::db::error::DbError;
@@ -413,7 +414,7 @@ pub(crate) async fn handle_event(
             }
             Ok(())
         }
-        AcpEvent::TurnComplete { stop_reason, .. } => {
+        AcpEvent::TurnComplete { origin, stop_reason, .. } => {
             // Centralized status transition: when the agent reports the turn
             // is done, flip the conversation row and re-broadcast the change
             // as `ConversationStatusChanged`. This lives in the lifecycle
@@ -489,7 +490,7 @@ pub(crate) async fn handle_event(
             // If this conversation was spawned by a delegation, resolve the
             // pending broker call. The broker maps the outcome onto the
             // parent's `tool_use_id` via the registered `call_id`.
-            if let Some(b) = broker {
+            if let Some(b) = broker.filter(|_| *origin == TurnCompletionOrigin::Prompt) {
                 forward_turn_complete_to_broker(
                     db_conn,
                     b.as_ref(),
@@ -1503,22 +1504,9 @@ fn extract_code_mode_match_key(raw_input: Option<&str>) -> Option<DelegationMatc
     if !code_mode_args_transparent(code, region) {
         return None;
     }
-    // `bot` — one of the owner's assistants — wins over `assistant_id` and
-    // `agent_type`, as on the MCP side (`delegation_target_from_args`):
-    // keyed by it when its value can be read, never guessed.
-    let bot = match code_mode_find_key(code, region, b"bot") {
-        Some(at) => Some(object_string_value(code, at)?),
-        None => None,
-    };
-    // Mixed-shape guard: with no `bot`, a present `assistant_id` resolves to
-    // Assistant(id) on the MCP side and wins over `agent_type`; guessing
-    // Agent(…) from the code text would mint a keyed entry no round-trip can
-    // ever claim. Quoted spellings (`"assistant_id": 3`) are keys too — see
-    // [`code_mode_find_key`].
-    if bot.is_none() && code_mode_find_key(code, region, b"assistant_id").is_some() {
-        return None;
-    }
     let mut args = serde_json::Map::new();
+    let assistant = code_mode_find_key(code, region, b"assistant_id");
+    let agent = code_mode_find_key(code, region, b"agent_type");
     let remote_keys: [&[u8]; 4] = [
         b"remote_connection_id",
         b"remote_folder_id",
@@ -1529,7 +1517,7 @@ fn extract_code_mode_match_key(raw_input: Option<&str>) -> Option<DelegationMatc
         .iter()
         .any(|key| code_mode_find_key(code, region, key).is_some());
     if remote {
-        if code_mode_find_key(code, region, b"agent_type").is_some() {
+        if assistant.is_some() || agent.is_some() {
             return None;
         }
         for key in remote_keys {
@@ -1549,11 +1537,19 @@ fn extract_code_mode_match_key(raw_input: Option<&str>) -> Option<DelegationMatc
                 args.insert(std::str::from_utf8(key).ok()?.to_string(), value);
             }
         }
+    } else if let Some(at) = code_mode_find_key(code, region, b"bot") {
+        // 本机目标中 bot 优先，合法性由监听器共用的解析器判断。
+        args.insert(
+            "bot".into(),
+            serde_json::Value::String(object_string_value(code, at)?),
+        );
+    } else if assistant.is_some() {
+        // Code Mode 尚不提取 assistant_id，其存在时不能按 agent_type 登记。
+        return None;
     } else {
-        let at = code_mode_find_key(code, region, b"agent_type")?;
         args.insert(
             "agent_type".into(),
-            serde_json::Value::String(object_string_value(code, at)?),
+            serde_json::Value::String(object_string_value(code, agent?)?),
         );
     }
     // `working_dir` is OPTIONAL in the key: ABSENT yields `working_dir:
@@ -1605,8 +1601,9 @@ fn code_mode_single_object_argument(code: &str, open: usize, close: usize) -> bo
 /// SHORTHAND property (or a variable in value position): its value is the
 /// variable's runtime value, and a shorthand AFTER an explicit spelling
 /// overrides it.
-const CODE_MODE_ARG_KEYS: [&[u8]; 8] = [
+const CODE_MODE_ARG_KEYS: [&[u8]; 9] = [
     b"agent_type",
+    b"bot",
     b"task",
     b"working_dir",
     b"assistant_id",
@@ -2115,6 +2112,18 @@ mod delegation_title_tests {
         );
         let mixed = serde_json::json!({"remote_connection_id":2,"remote_folder_id":4,"remote_agent":"x","agent_type":"codex","task":"t"});
         assert!(extract_delegation_match_key(Some(&mixed.to_string())).is_none());
+
+        let code = serde_json::json!({
+            "code": r#"tools["codeg-mcp"].delegate_to_agent({remote_connection_id:2,remote_folder_id:4,remote_agent:"x",assistant_id:3,bot:"local",task:"t"})"#
+        });
+        assert!(extract_delegation_match_key(Some(&code.to_string())).is_none());
+        let code = serde_json::json!({
+            "code": r#"tools["codeg-mcp"].delegate_to_agent({remote_connection_id:2,remote_folder_id:4,remote_agent:"custom:only-remote",bot:"local",task:"t"})"#
+        });
+        assert_eq!(
+            extract_delegation_match_key(Some(&code.to_string())),
+            extract_delegation_match_key(Some(&args.to_string()))
+        );
     }
 
     #[test]
@@ -2480,6 +2489,9 @@ mod delegation_title_tests {
         }
         // An `assistant_id` alone still bails: never guessed as the agent.
         let code = r#"await tools["codeg-mcp"].delegate_to_agent({ assistant_id: 3, agent_type: "codex", task: "t" })"#;
+        let raw = serde_json::json!({ "code": code }).to_string();
+        assert!(extract_delegation_match_key(Some(&raw)).is_none());
+        let code = r#"await tools["codeg-mcp"].delegate_to_agent({ agent_type: "codex", bot, task: "t" })"#;
         let raw = serde_json::json!({ "code": code }).to_string();
         assert!(extract_delegation_match_key(Some(&raw)).is_none());
     }
@@ -4338,7 +4350,12 @@ mod tests {
         let payloads = [
             AcpEvent::ConversationLinked { conversation_id: conv.id, folder_id, parent_conversation_id: None, parent_tool_use_id: None },
             AcpEvent::UserMessage { message_id: "question-answer:q".into(), blocks: vec![] },
-            AcpEvent::TurnComplete { session_id: "s1".into(), stop_reason: "cancelled".into(), agent_type: "claude_code".into() },
+            AcpEvent::TurnComplete {
+                origin: TurnCompletionOrigin::Prompt,
+                session_id: "s1".into(),
+                stop_reason: "cancelled".into(),
+                agent_type: "claude_code".into(),
+            },
         ];
         for (index, payload) in payloads.into_iter().enumerate() {
             tx.send(Arc::new(EventEnvelope { seq: index as u64 + 1, connection_id: "c1".into(), payload })).await.unwrap();
@@ -4375,6 +4392,7 @@ mod tests {
             seq: 1,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-1".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),
@@ -4409,6 +4427,7 @@ mod tests {
             seq,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-1".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),
@@ -4473,6 +4492,7 @@ mod tests {
             seq: 4,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-1".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),
@@ -4545,6 +4565,7 @@ mod tests {
                 seq: 1,
                 connection_id: "c1".to_string(),
                 payload: AcpEvent::TurnComplete {
+                    origin: Default::default(),
                     session_id: "ext-1".into(),
                     stop_reason: stop_reason.into(),
                     agent_type: "open_code".into(),
@@ -4585,6 +4606,7 @@ mod tests {
             seq: 1,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-1".into(),
                 stop_reason: "cancelled".into(),
                 agent_type: "claude_code".into(),
@@ -4621,6 +4643,7 @@ mod tests {
             seq: 1,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-1".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),
@@ -4905,6 +4928,7 @@ mod tests {
             session_id: "s".into(),
         }));
         assert!(is_lifecycle_relevant(&AcpEvent::TurnComplete {
+            origin: Default::default(),
             session_id: "s".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),
@@ -5029,6 +5053,7 @@ mod tests {
 
         // Other event arms must never trigger teardown.
         assert!(!is_dispatcher_terminal(&AcpEvent::TurnComplete {
+            origin: Default::default(),
             session_id: "s".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),
@@ -5181,6 +5206,7 @@ mod tests {
             seq: 2,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-final".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),
@@ -5267,6 +5293,7 @@ mod tests {
             seq: 3,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-dropped".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),
@@ -5333,6 +5360,7 @@ mod tests {
             seq: 1,
             connection_id: "gone-child".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "s".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "codex".into(),
@@ -5386,6 +5414,7 @@ mod tests {
                 seq: 1,
                 connection_id: "gone".to_string(),
                 payload: AcpEvent::TurnComplete {
+                    origin: Default::default(),
                     session_id: "s".into(),
                     stop_reason: "end_turn".into(),
                     agent_type: "claude_code".into(),
@@ -5459,6 +5488,7 @@ mod tests {
             seq: 201,
             connection_id: "c1".to_string(),
             payload: AcpEvent::TurnComplete {
+                origin: Default::default(),
                 session_id: "ext-200".into(),
                 stop_reason: "end_turn".into(),
                 agent_type: "claude_code".into(),
