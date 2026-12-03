@@ -31,6 +31,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::mpsc;
 
 use serde_json::{json, Value};
 use tauri::{Url, WebviewWindow};
@@ -193,6 +194,9 @@ struct SurfaceState {
 thread_local! {
     /// State by `ICoreWebView2` pointer. Main thread only.
     static STATES: RefCell<HashMap<usize, Rc<SurfaceState>>> = RefCell::new(HashMap::new());
+    // Wry 不会为子 WebView 监听顶层窗口的位置变化。
+    static MOVED_CONTROLLERS: RefCell<HashMap<usize, (HWND, ICoreWebView2Controller)>> =
+        RefCell::new(HashMap::new());
 }
 
 /// The state of a webview, cloned out so no borrow of the map is held while a
@@ -1482,6 +1486,8 @@ pub fn install_navigation_hooks(
 /// `WebView` is dropped, on the main thread).
 pub fn forget_navigation_delegate(webview: &wry::WebView) {
     let key = webview_pointer(webview);
+    let moved = MOVED_CONTROLLERS.with(|controllers| controllers.borrow_mut().remove(&key));
+    drop(moved);
     STATES.with(|states| states.borrow_mut().remove(&key));
 }
 
@@ -1769,7 +1775,7 @@ const RESIZE_HOOK_ID: usize = 0xC0DE;
 /// hook per window, however many tabs it goes on to host.
 pub fn hold_resize_hook(window: &WebviewWindow) -> Result<(), String> {
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-    let label = window.label().to_string();
+    let (send, receive) = mpsc::sync_channel(1);
     window
         .with_webview(move |platform| {
             let hwnd = HWND(hwnd as _);
@@ -1778,6 +1784,7 @@ pub fn hold_resize_hook(window: &WebviewWindow) -> Result<(), String> {
             if unsafe { GetWindowSubclass(hwnd, Some(resize_hook_proc), RESIZE_HOOK_ID, None) }
                 .as_bool()
             {
+                let _ = send.send(true);
                 return;
             }
             // The hook's own reference to the controller, held by the window
@@ -1791,19 +1798,30 @@ pub fn hold_resize_hook(window: &WebviewWindow) -> Result<(), String> {
             if !installed.as_bool() {
                 // Nothing carries the reference now.
                 drop(unsafe { Box::from_raw(held) });
-                tracing::warn!(
-                    "[browser] window {label}: no resize hook of its own; closing a tab will \
-                     leave the app's webview at the size it had"
-                );
             }
+            let _ = send.send(installed.as_bool());
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // 调用方已在 UI 线程，锁定版本的 Tauri 同步执行 with_webview。
+    match receive.try_recv() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("cannot install the browser host resize hook".to_owned()),
+        Err(error) => Err(format!("browser host webview did not report its resize hook: {error}")),
+    }
 }
 
 pub(crate) fn reparent(webview: &wry::WebView, parent: isize) -> wry::Result<()> {
     WebViewExtWindows::reparent(webview, parent)?;
+    let controller = WebViewExtWindows::controller(webview);
+    let key = webview_pointer(webview);
+    let previous = MOVED_CONTROLLERS.with(|controllers| {
+        controllers
+            .borrow_mut()
+            .insert(key, (HWND(parent as _), controller.clone()))
+    });
+    drop(previous);
     // 重挂载已完成，通知失败不能再当作迁移失败，否则原生父窗口与登记所有者会不一致。
-    let result = unsafe { WebViewExtWindows::controller(webview).NotifyParentWindowPositionChanged() };
+    let result = unsafe { controller.NotifyParentWindowPositionChanged() };
     if let Err(err) = result {
         tracing::warn!("[browser] failed to notify WebView2 after reparenting: {err}");
     }
@@ -1868,12 +1886,30 @@ unsafe extern "system" fn resize_hook_proc(
         // the window was.
         WM_MOVE | WM_MOVING => {
             let _ = (*controller).NotifyParentWindowPositionChanged();
+            let guests: Vec<_> = MOVED_CONTROLLERS.with(|controllers| {
+                controllers
+                    .borrow()
+                    .values()
+                    .filter(|(owner, _)| *owner == hwnd)
+                    .map(|(_, guest)| guest.clone())
+                    .collect()
+            });
+            for guest in guests {
+                let _ = guest.NotifyParentWindowPositionChanged();
+            }
         }
         // The window is going; the hook goes with it, and the reference it
         // carried is dropped here because nothing else holds this clone.
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(hwnd, Some(resize_hook_proc), RESIZE_HOOK_ID);
             drop(Box::from_raw(held as *mut ICoreWebView2Controller));
+            let removed: Vec<_> = MOVED_CONTROLLERS.with(|controllers| {
+                controllers
+                    .borrow_mut()
+                    .extract_if(|_, (owner, _)| *owner == hwnd)
+                    .collect()
+            });
+            drop(removed);
         }
         _ => {}
     }
