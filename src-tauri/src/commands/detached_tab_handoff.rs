@@ -1,8 +1,7 @@
 //! 源窗口在抓取快照前冻结修改并保留原件；目标窗口按交接 ID 暂存，
 //! 完整恢复且能阻止关闭、修改和再拖动后才 ack。源请求 finish，目标
-//! 复核暂存后 finalize。源确认 Finished 后退役原件，再通知目标；
-//! 目标确认 Finished 和源已退役后才开放编辑和再次拖动。
-//! 源只能在退役后注销空窗；目标开放编辑后才恢复正常关闭规则。
+//! 复核暂存后 finalize。源看到 Finished 并移除原件后 retire；
+//! 目标看到 Retired 后恢复内容，等待 React 提交后 publish。此后才可注销空窗。
 //! 两端在此之前阻止关闭、重载和覆盖暂存。强制销毁或应用退出可能丢失草稿。
 //! Canceled、Expired、Abandoned 或 TargetClosed 允许仍持有原件的源解除冻结；
 //! SourceClosedAfterAcceptance 要求目标保留暂存并进入恢复流程。
@@ -42,6 +41,8 @@ pub enum HandoffPhase {
     Accepted,
     Finalizing,
     Finished,
+    Retired,
+    Published,
     Abandoned,
     Canceled,
     Expired,
@@ -59,14 +60,21 @@ impl HandoffPhase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Endpoint {
     instance: Uuid,
+    // None 仅用于交接记录：该文档已经消失，任何在途命令都不能再认证。
+    document: Option<Uuid>,
     remote_connection: Option<i32>,
 }
 
 struct Transfer {
     source: Endpoint,
+    source_label: String,
     target: Endpoint,
+    // 首次与源使用同一 ID；同窗换文档只轮换目标的访问凭证。
+    target_token: Uuid,
+    needs_claim: bool,
     target_label: String,
     tab_id: String,
+    requires_live_browser: bool,
     phase: HandoffPhase,
     snapshot: Option<Arc<[u8]>>,
     deadline: Option<Instant>,
@@ -79,6 +87,45 @@ struct Transfers {
 }
 
 impl Transfers {
+    fn record_id(&self, token: Uuid, caller: Endpoint) -> Result<Uuid, AppCommandError> {
+        self.records
+            .iter()
+            .find_map(|(&id, entry)| {
+                ((id == token && entry.source == caller)
+                    || (entry.target_token == token && entry.target == caller))
+                    .then_some(id)
+            })
+            .ok_or_else(unavailable)
+    }
+
+    fn incoming(&self, caller: Endpoint) -> Vec<String> {
+        self.records
+            .values()
+            .filter(|r| r.target == caller && r.snapshot.is_some())
+            .map(|r| r.target_token.to_string())
+            .collect()
+    }
+
+    fn blocks_close(&self, endpoint: Endpoint) -> bool {
+        self.records.values().any(|r| {
+            r.snapshot.is_some()
+                && (r.source.instance == endpoint.instance
+                    || r.target.instance == endpoint.instance)
+        })
+    }
+
+    fn protects_browser(&self, owner: Endpoint, backend_tab_id: &str) -> bool {
+        self.records.values().any(|r| {
+            let native_owner = match r.phase {
+                HandoffPhase::Finished | HandoffPhase::Retired => r.target,
+                _ => r.source,
+            };
+            r.snapshot.is_some()
+                && native_owner.instance == owner.instance
+                && r.tab_id.strip_prefix("browser:") == Some(backend_tab_id)
+        })
+    }
+
     fn terminate(&mut self, id: Uuid, phase: HandoffPhase, now: Instant) {
         let transfer = self.records.get_mut(&id).expect("known transfer");
         if let Some(snapshot) = transfer.snapshot.take() {
@@ -108,27 +155,40 @@ impl Transfers {
     }
 
     fn window_closed(&mut self, endpoint: Endpoint, now: Instant) {
-        let affected: Vec<_> = self
-            .records
-            .iter()
-            .filter_map(|(id, entry)| {
-                let phase = if entry.target == endpoint {
-                    HandoffPhase::TargetClosed
-                } else if entry.source != endpoint {
-                    return None;
-                } else if matches!(
-                    entry.phase,
-                    HandoffPhase::Accepted | HandoffPhase::Finalizing
-                ) {
-                    HandoffPhase::SourceClosedAfterAcceptance
-                } else {
-                    HandoffPhase::SourceClosed
+        self.endpoint_lost(endpoint, None, now);
+    }
+
+    fn endpoint_lost(&mut self, old: Endpoint, replacement: Option<Endpoint>, now: Instant) {
+        use HandoffPhase::*;
+        for entry in self.records.values_mut().filter(|r| r.snapshot.is_some()) {
+            if entry.source == old {
+                entry.source.document = None;
+                entry.phase = match entry.phase {
+                    Finished => Retired,
+                    Accepted | Finalizing => SourceClosedAfterAcceptance,
+                    Offered | Claimed => SourceClosed,
+                    phase => phase,
                 };
-                entry.snapshot.is_some().then_some((*id, phase))
-            })
-            .collect();
-        for (id, phase) in affected {
-            self.terminate(id, phase, now);
+                entry.deadline = None;
+            } else if entry.target == old {
+                if let Some(next) = replacement {
+                    // 保留暂存以覆盖双端连续重载。旧文档已排队的发布不能确认新文档。
+                    entry.target = next;
+                    entry.target_token = Uuid::new_v4();
+                    entry.needs_claim = true;
+                    continue;
+                }
+                entry.target.document = None;
+                match entry.phase {
+                    // 原生窗被强制销毁时保留唯一副本；同名新窗不能继承。
+                    Finished | Retired | SourceClosed | SourceClosedAfterAcceptance => {}
+                    _ => {
+                        self.snapshot_bytes -= entry.snapshot.take().unwrap().len();
+                        entry.phase = TargetClosed;
+                        entry.deadline = Some(now + TERMINAL_TTL);
+                    }
+                }
+            }
         }
     }
 
@@ -140,6 +200,7 @@ impl Transfers {
         tab_id: &str,
     ) -> Result<bool, AppCommandError> {
         match self.records.get(&id) {
+            None if self.records.values().any(|r| r.target_token == id) => Err(unavailable()),
             None => Ok(false),
             Some(entry)
                 if entry.source == source
@@ -161,16 +222,20 @@ impl Transfers {
         if transfer.source.instance == transfer.target.instance
             || transfer.source.remote_connection != transfer.target.remote_connection
         {
-            return Err(AppCommandError::permission_denied("页签交接窗口作用域不匹配"));
+            return Err(AppCommandError::permission_denied(
+                "页签交接窗口作用域不匹配",
+            ));
         }
         if self.records.values().any(|entry| {
             entry.snapshot.is_some()
-                && entry.tab_id == transfer.tab_id
-                && [transfer.source, transfer.target]
-                    .iter()
-                    .any(|endpoint| *endpoint == entry.source || *endpoint == entry.target)
+                && [transfer.source, transfer.target].iter().any(|endpoint| {
+                    endpoint.instance == entry.source.instance
+                        || endpoint.instance == entry.target.instance
+                })
         }) {
-            return Err(AppCommandError::invalid_input("此页签正在交接"));
+            return Err(AppCommandError::invalid_input(
+                "参与窗口已有未结束的页签交接",
+            ));
         }
         if self.records.len() >= MAX_RECORDS {
             return Err(AppCommandError::invalid_input("页签交接记录已满"));
@@ -180,6 +245,7 @@ impl Transfers {
             MAX_SNAPSHOT_BYTES.min(MAX_TOTAL_BYTES - self.snapshot_bytes),
         )?;
         self.snapshot_bytes += snapshot.len();
+        transfer.target_token = id;
         transfer.snapshot = Some(snapshot);
         self.records.insert(id, transfer);
         Ok(())
@@ -192,6 +258,15 @@ impl Transfers {
         action: Action,
         now: Instant,
     ) -> Result<Outcome, AppCommandError> {
+        #[cfg(test)]
+        if matches!(action, Action::Finalize) {
+            let phase = self.finalize(id, caller, |_| Ok(()))?;
+            return Ok(Outcome {
+                phase,
+                snapshot: None,
+            });
+        }
+        let id = self.record_id(id, caller)?;
         let entry = self.records.get_mut(&id).ok_or_else(unavailable)?;
         let source = entry.source == caller;
         let target = entry.target == caller;
@@ -200,6 +275,7 @@ impl Transfers {
             Action::Status if source || target => {}
             Action::Claim if target => {
                 snapshot = Some(entry.snapshot.as_ref().ok_or_else(unavailable)?.clone());
+                entry.needs_claim = false;
                 if entry.phase == HandoffPhase::Offered {
                     entry.phase = HandoffPhase::Claimed;
                 }
@@ -207,6 +283,11 @@ impl Transfers {
             Action::Ack if target => match entry.phase {
                 HandoffPhase::Offered => {
                     return Err(AppCommandError::invalid_input("目标窗口尚未取得页签快照"));
+                }
+                HandoffPhase::Claimed | HandoffPhase::Accepted | HandoffPhase::Finalizing
+                    if entry.needs_claim =>
+                {
+                    return Err(unavailable())
                 }
                 HandoffPhase::Claimed => {
                     entry.phase = HandoffPhase::Accepted;
@@ -222,14 +303,45 @@ impl Transfers {
                 HandoffPhase::Accepted => entry.phase = HandoffPhase::Finalizing,
                 _ => {}
             },
-            Action::Finalize if target => match entry.phase {
-                HandoffPhase::Offered | HandoffPhase::Claimed | HandoffPhase::Accepted => {
-                    return Err(AppCommandError::invalid_input("源窗口尚未请求提交页签"));
+            Action::Retire if source => match entry.phase {
+                HandoffPhase::Finished => entry.phase = HandoffPhase::Retired,
+                HandoffPhase::Offered
+                | HandoffPhase::Claimed
+                | HandoffPhase::Accepted
+                | HandoffPhase::Finalizing => {
+                    return Err(AppCommandError::invalid_input("目标尚未提交页签"))
                 }
-                HandoffPhase::Finalizing => self.terminate(id, HandoffPhase::Finished, now),
                 _ => {}
             },
-            Action::Abandon if target && entry.snapshot.is_some() => {
+            Action::Retire
+                if target
+                    && matches!(
+                        entry.phase,
+                        HandoffPhase::SourceClosed | HandoffPhase::SourceClosedAfterAcceptance
+                    )
+                    && !entry.needs_claim
+                    && !entry.tab_id.starts_with("browser:") =>
+            {
+                entry.phase = HandoffPhase::Retired
+            }
+            Action::Retire
+                if target
+                    && matches!(entry.phase, HandoffPhase::Retired | HandoffPhase::Published) => {}
+            Action::Publish if target && !entry.needs_claim => match entry.phase {
+                HandoffPhase::Retired => self.terminate(id, HandoffPhase::Published, now),
+                HandoffPhase::Published => {}
+                _ => return Err(AppCommandError::invalid_input("源尚未退役页签")),
+            },
+            Action::Abandon
+                if target
+                    && matches!(
+                        entry.phase,
+                        HandoffPhase::Offered
+                            | HandoffPhase::Claimed
+                            | HandoffPhase::Accepted
+                            | HandoffPhase::Finalizing
+                    ) =>
+            {
                 self.terminate(id, HandoffPhase::Abandoned, now);
             }
             Action::Abandon if target => {}
@@ -244,6 +356,38 @@ impl Transfers {
             snapshot,
         })
     }
+
+    // 调用方持有 broker 锁；浏览器回调仅在 UI 线程执行，成功后不再做可失败的操作。
+    fn finalize(
+        &mut self,
+        id: Uuid,
+        caller: Endpoint,
+        move_browser: impl FnOnce(&Transfer) -> Result<(), AppCommandError>,
+    ) -> Result<HandoffPhase, AppCommandError> {
+        use HandoffPhase::*;
+        let id = self.record_id(id, caller)?;
+        let entry = self.records.get_mut(&id).ok_or_else(unavailable)?;
+        if entry.target != caller {
+            return Err(unavailable());
+        }
+        let next = match entry.phase {
+            Finalizing => Finished,
+            SourceClosed | SourceClosedAfterAcceptance => Retired,
+            Offered | Claimed | Accepted => {
+                return Err(AppCommandError::invalid_input("源窗口尚未请求提交页签"))
+            }
+            phase => return Ok(phase),
+        };
+        if entry.needs_claim {
+            return Err(unavailable());
+        }
+        if entry.tab_id.starts_with("browser:") {
+            move_browser(entry)?;
+        }
+        entry.phase = next;
+        entry.deadline = None;
+        Ok(next)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -252,7 +396,10 @@ enum Action {
     Claim,
     Ack,
     Finish,
+    #[cfg(test)]
     Finalize,
+    Retire,
+    Publish,
     Abandon,
     Cancel,
 }
@@ -319,6 +466,52 @@ impl DetachedTabHandoff {
             .map_err(|_| AppCommandError::configuration_invalid("页签交接状态不可用"))
     }
 
+    pub fn window_document_lost(&self, window: &WebviewWindow) {
+        let Ok(native) = live_window(window.app_handle(), window) else {
+            return;
+        };
+        let Ok(mut broker) = self.lock() else { return };
+        let Some((registered, endpoint)) = broker.windows.get_mut(window.label()) else {
+            return;
+        };
+        if table_address(registered) == table_address(&native) {
+            let old = *endpoint;
+            endpoint.document = Some(Uuid::new_v4());
+            let next = *endpoint;
+            broker
+                .transfers
+                .endpoint_lost(old, Some(next), Instant::now());
+        }
+    }
+
+    pub fn blocks_window_close(&self, window: &Window) -> bool {
+        let Ok(mut broker) = self.lock() else {
+            return true;
+        };
+        broker.transfers.sweep(Instant::now());
+        broker
+            .windows
+            .get(window.label())
+            .is_some_and(|(native, endpoint)| {
+                table_address(native) == table_address(window)
+                    && broker.transfers.blocks_close(*endpoint)
+            })
+    }
+
+    /// 调用方先查交接保护，再取 BrowserRegistry 锁。
+    pub(crate) fn protects_browser_tab(&self, owner_window: &str, backend_tab_id: &str) -> bool {
+        let Ok(mut broker) = self.lock() else {
+            return true;
+        };
+        broker.transfers.sweep(Instant::now());
+        broker
+            .windows
+            .get(owner_window)
+            .is_some_and(|(_, endpoint)| {
+                broker.transfers.protects_browser(*endpoint, backend_tab_id)
+            })
+    }
+
     /// 在 Tauri 的 `WindowEvent::Destroyed` 回调中同步调用。
     pub fn window_destroyed(&self, window: &Window) {
         if let Ok(mut broker) = self.lock() {
@@ -378,6 +571,7 @@ impl Broker {
     fn register(&mut self, native: Window, remote_connection: Option<i32>) -> Endpoint {
         let endpoint = Endpoint {
             instance: Uuid::new_v4(),
+            document: Some(Uuid::new_v4()),
             remote_connection,
         };
         if let Some((_, replaced)) = self
@@ -389,6 +583,15 @@ impl Broker {
         endpoint
     }
 
+    fn native_alive(&self, app: &AppHandle, label: &str, endpoint: Endpoint) -> bool {
+        self.windows.get(label).is_some_and(|(native, registered)| {
+            registered.instance == endpoint.instance
+                && app.get_webview_window(label).is_some_and(|window| {
+                    table_address(&window.as_ref().window()) == table_address(native)
+                })
+        })
+    }
+
     fn check_endpoints(&mut self, app: &AppHandle, id: Uuid, now: Instant) {
         let Some(entry) = self.transfers.records.get(&id) else {
             return;
@@ -396,15 +599,17 @@ impl Broker {
         if entry.snapshot.is_none() {
             return;
         }
-        for endpoint in [entry.target, entry.source] {
-            let live = self.windows.values().any(|(native, registered)| {
-                *registered == endpoint
-                    && app
-                        .get_webview_window(native.label())
-                        .is_some_and(|window| {
-                            table_address(&window.as_ref().window()) == table_address(native)
-                        })
-            });
+        let endpoints = [
+            (
+                entry.source,
+                self.native_alive(app, &entry.source_label, entry.source),
+            ),
+            (
+                entry.target,
+                self.native_alive(app, &entry.target_label, entry.target),
+            ),
+        ];
+        for (endpoint, live) in endpoints {
             if !live {
                 self.transfers.window_closed(endpoint, now);
             }
@@ -445,6 +650,7 @@ pub fn register_detached_tab_window(
 /// 终态保留期间重复调用只返回原 ID，不更新内容，也不重新开启交接。
 /// 超出查询期限后不能用 begin 探测旧事务，调用方应保留原件并核对结果。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn begin_detached_tab_handoff(
     app: AppHandle,
     window: WebviewWindow,
@@ -453,16 +659,30 @@ pub fn begin_detached_tab_handoff(
     tab_id: String,
     transfer_id: String,
     snapshot: Value,
+    requires_live_browser: Option<bool>,
 ) -> Result<String, AppCommandError> {
     let id = parse_transfer_id(&transfer_id)?;
     if tab_id.is_empty() || tab_id.len() > MAX_TAB_ID_BYTES {
         return Err(AppCommandError::invalid_input("页签标识长度不合法"));
     }
+    if let Some(backend_id) = tab_id.strip_prefix("browser:") {
+        if backend_id.is_empty()
+            || backend_id.len() > 64
+            || !backend_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err(AppCommandError::invalid_input("浏览器页签标识不合法"));
+        }
+    }
     let mut broker = state.lock()?;
     let now = Instant::now();
     broker.transfers.sweep(now);
     let source = broker.endpoint(&app, &window)?;
-    if broker.transfers.retry(id, source, &target_window, &tab_id)? {
+    if broker
+        .transfers
+        .retry(id, source, &target_window, &tab_id)?
+    {
         return Ok(id.to_string());
     }
     let target = broker.endpoint(
@@ -474,9 +694,13 @@ pub fn begin_detached_tab_handoff(
         id,
         Transfer {
             source,
+            source_label: window.label().to_owned(),
             target,
+            target_token: id,
+            needs_claim: true,
             target_label: target_window,
             tab_id,
+            requires_live_browser: requires_live_browser.unwrap_or(true),
             phase: HandoffPhase::Offered,
             snapshot: None,
             deadline: Some(now + ACTIVE_TTL),
@@ -508,7 +732,8 @@ fn access(
     let now = Instant::now();
     broker.transfers.sweep(now);
     let caller = broker.endpoint(app, window)?;
-    broker.check_endpoints(app, id, now);
+    let record_id = broker.transfers.record_id(id, caller)?;
+    broker.check_endpoints(app, record_id, now);
     broker.transfers.access(id, caller, action, now)
 }
 
@@ -552,12 +777,75 @@ pub fn finish_detached_tab_handoff(
 
 /// 仅已复核暂存仍完整、且已启用关闭保护的目标可以提交。
 #[tauri::command]
-pub fn finalize_detached_tab_handoff(
+pub async fn finalize_detached_tab_handoff(
+    window: WebviewWindow,
+    transfer_id: String,
+) -> Result<HandoffPhase, AppCommandError> {
+    let token = parse_transfer_id(&transfer_id)?;
+    let app = window.app_handle().clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let result = (|| {
+            let app = window.app_handle();
+            let state = app
+                .try_state::<DetachedTabHandoff>()
+                .ok_or_else(invalid_window)?;
+            let mut broker = state.lock()?;
+            let now = Instant::now();
+            broker.transfers.sweep(now);
+            let caller = broker.endpoint(app, &window)?;
+            let id = broker.transfers.record_id(token, caller)?;
+            broker.check_endpoints(app, id, now);
+            let entry = &broker.transfers.records[&id];
+            let source_alive = broker.native_alive(app, &entry.source_label, entry.source);
+            broker.transfers.finalize(token, caller, |r| {
+                if !source_alive {
+                    return Err(unavailable());
+                }
+                super::browser::transfer_detached_browser_tab_on_main(
+                    app,
+                    &r.source_label,
+                    r.tab_id.strip_prefix("browser:").expect("浏览器页签"),
+                    &r.target_label,
+                    r.requires_live_browser,
+                )
+            })
+        })();
+        let _ = tx.send(result);
+    })
+    .map_err(|_| unavailable())?;
+    rx.await.map_err(|_| unavailable())?
+}
+
+#[tauri::command]
+pub fn retire_detached_tab_handoff(
     window: WebviewWindow,
     state: State<'_, DetachedTabHandoff>,
     transfer_id: String,
 ) -> Result<HandoffPhase, AppCommandError> {
-    Ok(access(&window, &state, &transfer_id, Action::Finalize)?.phase)
+    Ok(access(&window, &state, &transfer_id, Action::Retire)?.phase)
+}
+
+#[tauri::command]
+pub fn publish_detached_tab_handoff(
+    window: WebviewWindow,
+    state: State<'_, DetachedTabHandoff>,
+    transfer_id: String,
+) -> Result<HandoffPhase, AppCommandError> {
+    Ok(access(&window, &state, &transfer_id, Action::Publish)?.phase)
+}
+
+#[tauri::command]
+pub fn list_incoming_detached_tab_handoffs(
+    window: WebviewWindow,
+    state: State<'_, DetachedTabHandoff>,
+) -> Result<Vec<String>, AppCommandError> {
+    let app = window.app_handle();
+    let mut broker = state.lock()?;
+    let now = Instant::now();
+    broker.transfers.sweep(now);
+    let caller = broker.endpoint(app, &window)?;
+    Ok(broker.transfers.incoming(caller))
 }
 
 /// 仅目标可承诺放弃暂存，调用前必须阻止该 ID 继续恢复和提交。
