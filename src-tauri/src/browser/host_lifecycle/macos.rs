@@ -4,8 +4,9 @@ use objc2::{
     define_class, ffi, msg_send,
     rc::{Retained, Weak},
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel},
-    sel, DeclaredClass, MainThreadMarker, MainThreadOnly,
+    sel, DeclaredClass, MainThreadMarker, MainThreadOnly, Message,
 };
+use objc2_foundation::{NSError, NSURLErrorCancelled, NSURLErrorDomain};
 use objc2_web_kit::{WKNavigation, WKNavigationDelegate, WKWebView};
 use tauri::webview::PlatformWebview;
 
@@ -29,6 +30,7 @@ struct DelegateIvars {
     webview: usize,
     host: Host,
     instance: Rc<()>,
+    provisional: RefCell<Option<Retained<WKNavigation>>>,
 }
 
 define_class!(
@@ -64,7 +66,8 @@ define_class!(
         fn did_start(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
             if self.is_current(webview) {
                 // WebKit 仅对主框架调用此公开方法，子框架走独立的通知。
-                self.ivars().host.reset();
+                *self.ivars().provisional.borrow_mut() = navigation.map(WKNavigation::retain);
+                self.ivars().host.set_navigation_pending(true);
             }
             if let Some(inner) = self.ivars().original.load().filter(|delegate| {
                 delegate.respondsToSelector(sel!(webView:didStartProvisionalNavigation:))
@@ -77,9 +80,49 @@ define_class!(
             }
         }
 
+        #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+        fn did_fail_provisional(
+            &self,
+            webview: &WKWebView,
+            navigation: Option<&WKNavigation>,
+            error: &NSError,
+        ) {
+            if let Some(inner) = self.ivars().original.load().filter(|delegate| {
+                delegate.respondsToSelector(sel!(webView:didFailProvisionalNavigation:withError:))
+            }) {
+                // SAFETY: 原样转发 WebKit 在主线程交付的参数。
+                unsafe {
+                    let _: () = msg_send![
+                        &*inner, webView: webview, didFailProvisionalNavigation: navigation, withError: error
+                    ];
+                }
+            }
+
+            if !self.is_current(webview) {
+                return;
+            }
+            let mut provisional = self.ivars().provisional.borrow_mut();
+            let Some((started, failed)) = provisional.as_deref().zip(navigation) else {
+                return;
+            };
+            if !std::ptr::eq(started, failed) {
+                return;
+            }
+            *provisional = None;
+            drop(provisional);
+
+            // 只恢复取消且仍未提交的导航。其他错误可能继续加载错误页。
+            // SAFETY: NSURLErrorDomain 是 Foundation 导出的静态字符串。
+            if error.code() == NSURLErrorCancelled && &*error.domain() == unsafe { NSURLErrorDomain }
+            {
+                self.ivars().host.set_navigation_pending(false);
+            }
+        }
+
         #[unsafe(method(webView:didCommitNavigation:))]
         fn did_commit(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
             if self.is_current(webview) {
+                *self.ivars().provisional.borrow_mut() = None;
                 self.ivars().host.page_committed(true);
             }
             if let Some(inner) = self.ivars().original.load() {
@@ -93,6 +136,7 @@ define_class!(
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn process_terminated(&self, webview: &WKWebView) {
             if self.is_current(webview) {
+                *self.ivars().provisional.borrow_mut() = None;
                 self.ivars().host.document_lost();
             }
             if let Some(inner) = self.ivars().original.load() {
@@ -178,6 +222,7 @@ pub(super) fn install(platform: PlatformWebview, host: Host) -> Result<(), Strin
             webview: webview as *const WKWebView as usize,
             host,
             instance: instance.clone(),
+            provisional: RefCell::new(None),
         });
     // SAFETY: 基类 NSObject 仅做常规初始化。
     let delegate: Retained<HostNavigationDelegate> = unsafe { msg_send![super(pending), init] };
