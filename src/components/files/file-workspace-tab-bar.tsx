@@ -34,6 +34,11 @@ import { useIsCoarsePointer } from "@/hooks/use-is-coarse-pointer"
 import { useLongPressDrag } from "@/hooks/use-long-press-drag"
 import { normalizeAbsPath } from "@/lib/file-open-target"
 import { notifyDetachedTabDragEnd } from "@/lib/detached-tab-gesture"
+import {
+  endNativeDetachedTabDrag,
+  startNativeDetachedTabDrag,
+  useNativeDetachedTabDrag,
+} from "@/lib/detached-tab-native-drag"
 import { extractHtmlTitle } from "@/lib/html-preview-inline"
 import { isHtmlPreviewable } from "@/lib/language-detect"
 import { openFileDialog } from "@/lib/platform"
@@ -78,6 +83,7 @@ export function FileWorkspaceTabBar({
   } = useWorkspaceActions()
   const scrollRef = useRef<HTMLDivElement>(null)
   const isCoarsePointer = useIsCoarsePointer()
+  const usesNativeDrag = useNativeDetachedTabDrag()
   const [touchSortingTabId, setTouchSortingTabId] = useState<string | null>(
     null
   )
@@ -163,6 +169,7 @@ export function FileWorkspaceTabBar({
           closeOthersText={t("closeOthers")}
           closeAllText={t("closeAll")}
           isCoarsePointer={isCoarsePointer}
+          usesNativeDrag={usesNativeDrag}
           isTouchSorting={touchSortingTabId === tab.id}
           onSwitch={switchFileTab}
           onClose={closeFileTab}
@@ -367,6 +374,7 @@ interface FileWorkspaceTabItemProps {
   closeOthersText: string
   closeAllText: string
   isCoarsePointer: boolean
+  usesNativeDrag: boolean
   isTouchSorting: boolean
   onSwitch: (tabId: string) => void
   onClose: (tabId: string) => void
@@ -387,6 +395,7 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
   closeOthersText,
   closeAllText,
   isCoarsePointer,
+  usesNativeDrag,
   isTouchSorting,
   onSwitch,
   onClose,
@@ -399,6 +408,8 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
   const tBrowserTab = useTranslations("Browser.tab")
   const isDiff = tab.kind === "diff" || tab.kind === "rich-diff"
   const isBrowser = tab.kind === "browser"
+  const nativeDrag =
+    usesNativeDrag && !isCoarsePointer && (tab.kind === "file" || isBrowser)
   const isDirty = tab.kind === "file" && Boolean(tab.isDirty)
   // A browser tab's title follows the page (document.title); the record only
   // knows the host it was opened with.
@@ -479,6 +490,7 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       finishLongPressDrag()
       if (
         !isDesktop() ||
+        nativeDrag ||
         event.type.endsWith("cancel") ||
         (tab.kind !== "file" && tab.kind !== "browser")
       ) {
@@ -486,7 +498,7 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       }
       notifyDetachedTabDragEnd(tab.id)
     },
-    [finishLongPressDrag, tab.id, tab.kind]
+    [finishLongPressDrag, nativeDrag, tab.id, tab.kind]
   )
 
   const handleSwitch = useCallback(() => {
@@ -502,7 +514,7 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       data-file-tab-id={tab.id}
       drag="x"
       dragControls={dragControls}
-      dragListener={!isCoarsePointer}
+      dragListener={!isCoarsePointer && !nativeDrag}
       whileDrag={whileDrag}
       {...otherGestureHandlers}
       onDragEnd={handleDragEnd}
@@ -537,6 +549,14 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
           <div
             role="tab"
             aria-selected={active}
+            draggable={nativeDrag || undefined}
+            onDragStart={
+              nativeDrag
+                ? (event) =>
+                    startNativeDetachedTabDrag(event.dataTransfer, tab.id)
+                : undefined
+            }
+            onDragEnd={nativeDrag ? endNativeDetachedTabDrag : undefined}
             onClick={handleSwitch}
             onMouseDown={(event) =>
               handleMiddleClickClose(event, () => onClose(tab.id))

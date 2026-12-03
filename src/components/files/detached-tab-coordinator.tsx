@@ -31,6 +31,10 @@ import {
   type DetachedTabHandoffPhase,
 } from "@/lib/detached-tab-handoff"
 import { inspectDetachedTabDrop } from "@/lib/detached-tab-hit-test"
+import {
+  consumeNativeDetachedTabDrag,
+  listenNativeDetachedTabDrops,
+} from "@/lib/detached-tab-native-drag"
 import { getCurrentWindowLabel } from "@/lib/browser/window-label"
 import { browserTabBackendId } from "@/lib/file-tab-id"
 import {
@@ -41,6 +45,7 @@ import {
 
 type Channel = Awaited<ReturnType<typeof openDetachedTabChannel>>
 type Prepared = Extract<WorkspaceHandoffPrepareResult, { ok: true }>["prepared"]
+type DropTarget = { label: string; index: number }
 
 interface HandoffSnapshot {
   prepared: Prepared
@@ -68,6 +73,10 @@ const canceledPhases = new Set<DetachedTabHandoffPhase>([
   "targetClosed",
 ])
 const BROWSER_BRIDGE_READY_EVENT = "detached-tabs:browser-bridge-ready"
+
+function reportFailedDrop(error: unknown) {
+  console.warn("[detached-tabs] 页签拖拽未完成", error)
+}
 
 // 每个窗口的前端运行在独立文档中，这里只记录本窗口的监听状态。
 let channel: Channel | null = null
@@ -197,9 +206,17 @@ async function readyWindow(connection: Channel, label: string) {
 export function DetachedTabCoordinator() {
   const actions = useWorkspaceActions()
   const { allFileTabs, fileTabs } = useWorkspaceFileTabs()
-  const workspace = useRef({ actions, tabs: allFileTabs ?? fileTabs })
+  const workspace = useRef({
+    actions,
+    tabs: allFileTabs ?? fileTabs,
+    visibleTabs: fileTabs,
+  })
   useLayoutEffect(() => {
-    workspace.current = { actions, tabs: allFileTabs ?? fileTabs }
+    workspace.current = {
+      actions,
+      tabs: allFileTabs ?? fileTabs,
+      visibleTabs: fileTabs,
+    }
   }, [actions, allFileTabs, fileTabs])
 
   useEffect(() => {
@@ -208,6 +225,7 @@ export function DetachedTabCoordinator() {
     if (!isWorkspaceWindow(label)) return
     let disposed = false
     let owned: Channel | null = null
+    let stopNativeDrops: (() => void) | undefined
     const dragging = new Set<string>()
     const outgoing = new Map<string, OutgoingHandoff>()
     const incoming = new Map<string, IncomingHandoff>()
@@ -331,6 +349,23 @@ export function DetachedTabCoordinator() {
       if (operation === "ready" || operation === "inspect-drop") {
         return inspectControl(operation, payload, source)
       }
+      if (operation === "native-drop") {
+        const { gestureId, index, remoteConnectionId } = payload
+        if (
+          disposed ||
+          !gestureId ||
+          index === undefined ||
+          source === label ||
+          !isWorkspaceWindow(source) ||
+          remoteConnectionId !== getActiveRemoteConnectionId()
+        ) {
+          return { accepted: false }
+        }
+        const tabId = consumeNativeDetachedTabDrag(gestureId)
+        if (!tabId) return { accepted: false }
+        await dropTab(tabId, index === null ? null : { label: source, index })
+        return { accepted: true }
+      }
       if (payload.transferId && !disposed) {
         // 请求只用于唤醒目标。领取及每个阶段均以当前窗口身份调用本机代理。
         await receive(payload.transferId)
@@ -424,7 +459,7 @@ export function DetachedTabCoordinator() {
         .catch(() => {})
     }
 
-    async function dropTab(tabId: string) {
+    async function dropTab(tabId: string, explicitTarget?: DropTarget | null) {
       if (
         !owned ||
         dragging.has(tabId) ||
@@ -433,7 +468,10 @@ export function DetachedTabCoordinator() {
         return
       dragging.add(tabId)
       try {
-        const drop = await resolveDetachedTabDrop()
+        const drop =
+          explicitTarget === undefined
+            ? await resolveDetachedTabDrop()
+            : explicitTarget
         if (disposed || drop?.label === label) return
         const target =
           drop?.label ??
@@ -487,9 +525,7 @@ export function DetachedTabCoordinator() {
     function onDragEnd(event: Event) {
       const id: unknown = (event as CustomEvent<unknown>).detail
       if (typeof id === "string") {
-        void dropTab(id).catch((error: unknown) => {
-          console.warn("[detached-tabs] 页签拖拽未完成", error)
-        })
+        void dropTab(id).catch(reportFailedDrop)
       }
     }
 
@@ -502,6 +538,36 @@ export function DetachedTabCoordinator() {
         owned = opened
         channel = opened
         window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
+        stopNativeDrops = listenNativeDetachedTabDrops(
+          ({ sourceWindow, gestureId, index }) => {
+            if (disposed) return
+            if (sourceWindow === label) {
+              const tabId = consumeNativeDetachedTabDrag(gestureId)
+              if (!tabId) return
+              if (index === null) {
+                void dropTab(tabId, null).catch(reportFailedDrop)
+                return
+              }
+              const { visibleTabs, actions } = workspace.current
+              const from = visibleTabs.findIndex((tab) => tab.id === tabId)
+              if (from < 0) return
+              const next = visibleTabs.slice()
+              const [tab] = next.splice(from, 1)
+              // 落点基于移除之前的页签栏，越过源位置时减去源页签所占的一格。
+              next.splice(from < index ? index - 1 : index, 0, tab)
+              actions.reorderFileTabs(next)
+              return
+            }
+            if (!browserBridgeReady) return
+            void opened
+              .request(sourceWindow, "native-drop", {
+                gestureId,
+                index,
+                remoteConnectionId: getActiveRemoteConnectionId(),
+              })
+              .catch(() => {})
+          }
+        )
         window.addEventListener("focus", recoverIncoming)
         window.addEventListener(BROWSER_BRIDGE_READY_EVENT, recoverIncoming)
         recoverIncoming()
@@ -515,6 +581,7 @@ export function DetachedTabCoordinator() {
       window.removeEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
       window.removeEventListener("focus", recoverIncoming)
       window.removeEventListener(BROWSER_BRIDGE_READY_EVENT, recoverIncoming)
+      stopNativeDrops?.()
       if (channel === owned) channel = null
       owned?.close()
       browserBridgeReady = false

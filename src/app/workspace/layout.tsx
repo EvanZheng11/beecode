@@ -581,7 +581,10 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
                     browser-tab-item's `::after`) — same as the conversation column. */}
                 <div className="flex h-10 shrink-0 items-stretch bg-muted ws-transparent-bg">
                   {fileHoldsLeft && <ChromeReserve width={leftCornerWidth} />}
-                  <div className="flex min-w-0 flex-1 items-stretch">
+                  <div
+                    data-detached-fallback-strip=""
+                    className="flex min-w-0 flex-1 items-stretch"
+                  >
                     <FileWorkspaceTabBar />
                   </div>
                   {fileHoldsRight && <ChromeReserve width={rightCornerWidth} />}

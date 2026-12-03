@@ -1,0 +1,46 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import {
+  consumeNativeDetachedTabDrag,
+  endNativeDetachedTabDrag,
+  startNativeDetachedTabDrag,
+} from "./detached-tab-native-drag"
+
+vi.mock("@/lib/browser/window-label", () => ({
+  getCurrentWindowLabel: () => "main",
+}))
+
+describe("Wayland 页签拖拽凭证", () => {
+  afterEach(() => vi.useRealTimers())
+
+  function start() {
+    const setData = vi.fn()
+    const data = { setData, effectAllowed: "none" } as unknown as DataTransfer
+    startNativeDetachedTabDrag(data, "file:%2Fsome-file")
+    const [type, serialized] = setData.mock.calls[0]
+    const payload = JSON.parse(serialized)
+    expect(type).toBe("application/x-beecode-detached-tab")
+    expect(data.effectAllowed).toBe("move")
+    expect(payload).toEqual({
+      sourceWindow: "main",
+      gestureId: expect.any(String),
+    })
+    return payload.gestureId as string
+  }
+
+  it("只发送窗口标识和一次性凭证，松手事件不消耗凭证", () => {
+    const id = start()
+    endNativeDetachedTabDrag()
+    expect(consumeNativeDetachedTabDrag("different-gesture")).toBeNull()
+    expect(consumeNativeDetachedTabDrag(id)).toBe("file:%2Fsome-file")
+    expect(consumeNativeDetachedTabDrag(id)).toBeNull()
+  })
+
+  it("不接收过期的落点回执", () => {
+    vi.useFakeTimers()
+    const id = start()
+    endNativeDetachedTabDrag()
+    vi.advanceTimersByTime(5001)
+    expect(consumeNativeDetachedTabDrag(id)).toBeNull()
+  })
+})

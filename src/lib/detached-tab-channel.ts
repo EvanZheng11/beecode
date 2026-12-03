@@ -7,6 +7,7 @@ const REQUEST_TIMEOUT_MS = 5000
 export type DetachedTabOperation =
   | "ready"
   | "inspect-drop"
+  | "native-drop"
   | "prepare-transfer"
   | "accept-transfer"
   | "finish-transfer"
@@ -16,10 +17,11 @@ export type DetachedTabOperation =
 /** 事件只携带控制信息；文件缓冲等内容必须走有调用方校验的交接通道。 */
 export interface DetachedTabSignal {
   transferId?: string
+  gestureId?: string
   tabId?: string
   x?: number
   y?: number
-  index?: number
+  index?: number | null
   accepted?: boolean
   status?: string
   remoteConnectionId?: number | null
@@ -64,6 +66,7 @@ export type DetachedTabHandler = (
 const OPERATIONS: readonly string[] = [
   "ready",
   "inspect-drop",
+  "native-drop",
   "prepare-transfer",
   "accept-transfer",
   "finish-transfer",
@@ -77,6 +80,7 @@ function isSignal(value: unknown): value is DetachedTabSignal {
   return Object.entries(signal).every(([key, item]) => {
     switch (key) {
       case "transferId":
+      case "gestureId":
       case "status":
         return typeof item === "string" && item.length <= 128
       case "tabId":
@@ -86,7 +90,8 @@ function isSignal(value: unknown): value is DetachedTabSignal {
         return typeof item === "number" && Number.isFinite(item)
       case "index":
         return (
-          typeof item === "number" && Number.isSafeInteger(item) && item >= 0
+          item === null ||
+          (typeof item === "number" && Number.isSafeInteger(item) && item >= 0)
         )
       case "accepted":
         return typeof item === "boolean"

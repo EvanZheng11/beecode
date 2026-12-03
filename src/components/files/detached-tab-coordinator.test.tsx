@@ -18,6 +18,14 @@ const state = vi.hoisted(() => ({
   request: vi.fn(),
   call: vi.fn(),
   close: vi.fn(),
+  consumeNativeDrag: vi.fn(),
+  nativeDrop: undefined as
+    | ((drop: {
+        sourceWindow: string
+        gestureId: string
+        index: number | null
+      }) => void)
+    | undefined,
   inspect: vi.fn(),
   actions: {
     prepareWorkspaceTabHandoff: vi.fn(),
@@ -44,6 +52,15 @@ vi.mock("@/lib/detached-tab-channel", () => ({
 vi.mock("@/lib/detached-tab-hit-test", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/detached-tab-hit-test")>()),
   inspectDetachedTabDrop: state.inspect,
+}))
+vi.mock("@/lib/detached-tab-native-drag", () => ({
+  listenNativeDetachedTabDrops: (callback: typeof state.nativeDrop) => {
+    state.nativeDrop = callback
+    return () => {
+      state.nativeDrop = undefined
+    }
+  },
+  consumeNativeDetachedTabDrag: state.consumeNativeDrag,
 }))
 vi.mock("@/lib/browser/window-label", () => ({
   getCurrentWindowLabel: () => state.currentLabel,
@@ -79,6 +96,7 @@ describe("DetachedTabCoordinator", () => {
     state.tabs = []
     for (const action of Object.values(state.actions)) action.mockReset()
     state.request.mockReset()
+    state.consumeNativeDrag.mockReset()
     state.call.mockReset()
     state.call.mockImplementation(async (command: string) => {
       if (command === "list_incoming_detached_tab_handoffs") return []
@@ -170,6 +188,70 @@ describe("DetachedTabCoordinator", () => {
     state.call.mockResolvedValue({ kind: "unsupported" })
     await expect(resolveDetachedTabDrop()).rejects.toThrow("不能安全判断")
     expect(state.request).not.toHaveBeenCalled()
+  })
+
+  it("原生放入信号必须匹配本窗口的拖拽和远程作用域", async () => {
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.handler).toBeDefined())
+    await expect(
+      state.handler!(
+        "native-drop",
+        { gestureId: "native-gesture", index: 0, remoteConnectionId: 9 },
+        "remote-workspace-9"
+      )
+    ).resolves.toEqual({ accepted: false })
+    expect(state.consumeNativeDrag).not.toHaveBeenCalled()
+
+    state.consumeNativeDrag.mockReturnValue(null)
+    await expect(
+      state.handler!(
+        "native-drop",
+        { gestureId: "old-gesture", index: 0, remoteConnectionId: null },
+        "detached-tabs-test"
+      )
+    ).resolves.toEqual({ accepted: false })
+    expect(state.consumeNativeDrag).toHaveBeenCalledWith("old-gesture")
+    expect(state.actions.prepareWorkspaceTabHandoff).not.toHaveBeenCalled()
+  })
+
+  it("应用内有明确栏外落点时创建独立窗，无须查询全局坐标", async () => {
+    state.tabs = [prepared.snapshot.tab]
+    state.consumeNativeDrag.mockReturnValue(prepared.tabId)
+    state.actions.prepareWorkspaceTabHandoff.mockReturnValue({
+      ok: true,
+      prepared,
+    })
+    state.request.mockResolvedValue({
+      accepted: true,
+      remoteConnectionId: null,
+    })
+    state.call.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "open_detached_tabs_window":
+          return "detached-tabs-new"
+        case "begin_detached_tab_handoff":
+          return transferId
+        case "status_detached_tab_handoff":
+          return "canceled"
+        case "list_incoming_detached_tab_handoffs":
+          return []
+      }
+      throw new Error(command)
+    })
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.nativeDrop).toBeDefined())
+    state.nativeDrop?.({
+      sourceWindow: "main",
+      gestureId: "native-gesture",
+      index: null,
+    })
+    await waitFor(() =>
+      expect(state.call).toHaveBeenCalledWith("open_detached_tabs_window")
+    )
+    await waitFor(() =>
+      expect(state.actions.abortWorkspaceTabHandoff).toHaveBeenCalled()
+    )
+    expect(state.call).not.toHaveBeenCalledWith("detached_tab_hit_test")
   })
 
   it("目标暂存快照，等源退役后才展示并确认发布", async () => {

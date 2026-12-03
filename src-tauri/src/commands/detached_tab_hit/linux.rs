@@ -46,6 +46,21 @@ fn hit_error(detail: impl Into<String>) -> AppCommandError {
     AppCommandError::window("Failed to locate the tab drop target", detail)
 }
 
+pub(super) fn uses_native_drag() -> bool {
+    let Some(display) = gdk::Display::default().filter(|display| !display.is_closed()) else {
+        return false;
+    };
+    match display.type_().name() {
+        "GdkWaylandDisplay" => true,
+        "GdkX11Display" => {
+            // XWayland 也不能靠 X11 枚举合成器上的其它窗口。
+            let xdisplay = unsafe { gdk_x11_display_get_xdisplay(display.as_ptr()) };
+            !xdisplay.is_null() && is_xwayland(&display, xdisplay)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn hit(app: &AppHandle) -> Result<CursorHit, AppCommandError> {
     let display = gdk::Display::default().ok_or_else(|| hit_error("No GDK display"))?;
     if display.is_closed() {

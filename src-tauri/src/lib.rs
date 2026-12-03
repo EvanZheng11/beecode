@@ -1942,6 +1942,7 @@ mod tauri_app {
                 crate::commands::detached_tab_handoff::abandon_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::cancel_detached_tab_handoff,
                 crate::commands::detached_tab_hit::detached_tab_hit_test,
+                crate::commands::detached_tab_hit::detached_tab_uses_native_drag,
                 browser_commands::browser_set_bounds,
                 browser_commands::browser_set_window_viewport,
                 browser_commands::browser_set_visible,

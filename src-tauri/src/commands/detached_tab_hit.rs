@@ -26,6 +26,31 @@ pub(crate) fn is_tab_window(label: &str) -> bool {
 }
 
 #[tauri::command]
+pub async fn detached_tab_uses_native_drag(window: WebviewWindow) -> Result<bool, AppCommandError> {
+    if !is_tab_window(window.label()) {
+        return Err(AppCommandError::permission_denied(
+            "This window does not host workspace tabs",
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        window
+            .run_on_main_thread(move || {
+                let _ = send.send(linux::uses_native_drag());
+            })
+            .map_err(|error| {
+                AppCommandError::window("Failed to inspect the drag mode", error.to_string())
+            })?;
+        receive.await.map_err(|error| {
+            AppCommandError::window("The drag mode was not reported", error.to_string())
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok(false)
+}
+
+#[tauri::command]
 pub async fn detached_tab_hit_test(window: WebviewWindow) -> Result<CursorHit, AppCommandError> {
     if !is_tab_window(window.label()) {
         return Err(AppCommandError::permission_denied(

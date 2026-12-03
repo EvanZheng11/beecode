@@ -56,6 +56,7 @@ vi.mock("motion/react", () => {
 })
 
 vi.mock("@/lib/transport", () => ({
+  getShellTransport: () => ({ call: () => Promise.resolve(false) }),
   isDesktop: () => desktop,
   isRemoteDesktopMode: () => remoteDesktop,
 }))
