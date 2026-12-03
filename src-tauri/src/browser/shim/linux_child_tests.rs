@@ -63,8 +63,6 @@ fn linux_browser_regressions() {
             .inner_size(800.0, 600.0)
             .build()
             .unwrap();
-            eprintln!("GUI: live tab transfer");
-            browser_transfer_preserves_the_live_page(&mut app, &owner);
             eprintln!("GUI: address input");
             embedded_browser_preserves_tauri_address_input(&mut app, &owner);
             eprintln!("GUI: overlay routing, bounds and focus");
@@ -80,6 +78,8 @@ fn linux_browser_regressions() {
             frame_denials_stay_quiet(&mut app, &owner);
             eprintln!("GUI: focus handed back on hide");
             hiding_a_focused_page_hands_focus_back(&mut app, &owner);
+            eprintln!("GUI: live tab transfer");
+            browser_transfer_preserves_the_live_page(&mut app, &owner);
             crate::commands::browser::close_all_for_owner(app.handle(), owner.label());
             owner.close().unwrap();
             app.cleanup_before_exit();
