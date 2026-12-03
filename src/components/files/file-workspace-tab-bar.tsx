@@ -408,8 +408,8 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
   const tBrowserTab = useTranslations("Browser.tab")
   const isDiff = tab.kind === "diff" || tab.kind === "rich-diff"
   const isBrowser = tab.kind === "browser"
-  const nativeDrag =
-    usesNativeDrag && !isCoarsePointer && (tab.kind === "file" || isBrowser)
+  const canDetach = tab.kind === "file" || isBrowser
+  const nativeDrag = usesNativeDrag && !isCoarsePointer && canDetach
   const isDirty = tab.kind === "file" && Boolean(tab.isDirty)
   // A browser tab's title follows the page (document.title); the record only
   // knows the host it was opened with.
@@ -482,23 +482,66 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
     onStart: handleLongPressStart,
     onEnd: onTouchSortingEnd,
   })
-  const { onDragEnd: finishLongPressDrag, ...otherGestureHandlers } =
-    gestureHandlers
+  const {
+    onDragStart: startLongPressDrag,
+    onDragEnd: finishLongPressDrag,
+    ...otherGestureHandlers
+  } = gestureHandlers
+  const tabElement = useRef<HTMLDivElement>(null)
+  const removeEscapeListener = useRef<(() => void) | null>(null)
+  const canceledByEscape = useRef(false)
+
+  const stopListeningForEscape = useCallback(() => {
+    removeEscapeListener.current?.()
+    removeEscapeListener.current = null
+  }, [])
+  useEffect(() => stopListeningForEscape, [stopListeningForEscape])
+
+  const handleDragStart = useCallback(() => {
+    startLongPressDrag()
+    canceledByEscape.current = false
+    if (!isDesktop() || nativeDrag || !canDetach) return
+
+    stopListeningForEscape()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      canceledByEscape.current = true
+      stopListeningForEscape()
+      dragControls.cancel()
+      finishLongPressDrag()
+    }
+    window.addEventListener("keydown", onKeyDown, true)
+    removeEscapeListener.current = () =>
+      window.removeEventListener("keydown", onKeyDown, true)
+    // 若网页此前拿着焦点，拖动时将 Esc 交给页签栏。
+    tabElement.current?.focus({ preventScroll: true })
+  }, [
+    canDetach,
+    dragControls,
+    finishLongPressDrag,
+    nativeDrag,
+    startLongPressDrag,
+    stopListeningForEscape,
+  ])
 
   const handleDragEnd = useCallback(
     (event: MouseEvent | TouchEvent | PointerEvent) => {
       finishLongPressDrag()
+      stopListeningForEscape()
       if (
         !isDesktop() ||
         nativeDrag ||
+        canceledByEscape.current ||
         event.type.endsWith("cancel") ||
-        (tab.kind !== "file" && tab.kind !== "browser")
+        !canDetach
       ) {
         return
       }
       notifyDetachedTabDragEnd(tab.id)
     },
-    [finishLongPressDrag, nativeDrag, tab.id, tab.kind]
+    [canDetach, finishLongPressDrag, nativeDrag, stopListeningForEscape, tab.id]
   )
 
   const handleSwitch = useCallback(() => {
@@ -517,6 +560,7 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       dragListener={!isCoarsePointer && !nativeDrag}
       whileDrag={whileDrag}
       {...otherGestureHandlers}
+      onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
       data-tab-item
       data-active={embedded && active ? "true" : undefined}
@@ -547,8 +591,10 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       <ContextMenu>
         <ContextMenuTrigger asChild disabled={isTouchSorting}>
           <div
+            ref={tabElement}
             role="tab"
             aria-selected={active}
+            tabIndex={-1}
             draggable={nativeDrag || undefined}
             onDragStart={
               nativeDrag

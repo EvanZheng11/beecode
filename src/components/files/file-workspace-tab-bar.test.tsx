@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   openFilePreview: vi.fn(() => Promise.resolve("/abs/path")),
   openFileDialog: vi.fn(() => Promise.resolve<string | string[] | null>(null)),
   browserListServices: vi.fn(() => Promise.resolve<DetectedService[]>([])),
+  cancelDrag: vi.fn(),
   fileTabs: [] as FileWorkspaceTab[],
   previewFileTabIds: new Set<string>(),
   browserState: null as { url: string; title: string } | null,
@@ -51,7 +52,7 @@ vi.mock("motion/react", () => {
   )
   return {
     Reorder: { Group: passthrough, Item: passthrough },
-    useDragControls: () => ({ start: vi.fn() }),
+    useDragControls: () => ({ start: vi.fn(), cancel: mocks.cancelDrag }),
   }
 })
 
@@ -187,6 +188,24 @@ describe("FileWorkspaceTabBar — 跨窗口拖拽", () => {
     fireEvent.dragEnd(items[1])
     expect(received).toEqual(["file:/repo/a.ts", "browser:abc"])
     window.removeEventListener(DETACHED_TAB_DRAG_END_EVENT, listen)
+  })
+
+  it("Esc 取消当前拖拽，随后松手不会通知交接", () => {
+    const received = vi.fn()
+    window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, received)
+    const { container } = renderStrip()
+    const item = container.querySelector("[data-file-tab-id]")!
+
+    fireEvent.dragStart(item)
+    fireEvent.keyDown(window, { key: "Escape" })
+    fireEvent.dragEnd(item)
+    expect(mocks.cancelDrag).toHaveBeenCalledTimes(1)
+    expect(received).not.toHaveBeenCalled()
+
+    fireEvent.dragStart(item)
+    fireEvent.dragEnd(item)
+    expect(received).toHaveBeenCalledTimes(1)
+    window.removeEventListener(DETACHED_TAB_DRAG_END_EVENT, received)
   })
 
   it("差异页签和 Web 模式不会触发窗口交接", () => {
