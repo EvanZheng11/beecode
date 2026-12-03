@@ -46,7 +46,7 @@ fn hit_error(detail: impl Into<String>) -> AppCommandError {
     AppCommandError::window("Failed to locate the tab drop target", detail)
 }
 
-pub(super) fn uses_native_drag() -> bool {
+pub(crate) fn uses_native_drag() -> bool {
     let Some(display) = gdk::Display::default().filter(|display| !display.is_closed()) else {
         return false;
     };

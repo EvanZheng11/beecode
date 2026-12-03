@@ -12,6 +12,12 @@ thread_local! {
     static HOSTS: RefCell<HashMap<String, usize>> = RefCell::default();
 }
 
+#[cfg(feature = "browser-child")]
+pub(crate) fn is_workspace_view(widget: &gtk::Widget) -> bool {
+    let id = widget.as_ptr() as usize;
+    HOSTS.with_borrow(|hosts| hosts.values().any(|&host| host == id))
+}
+
 pub(super) fn install(platform: PlatformWebview, host: Host) -> Result<(), String> {
     let view = platform.inner();
     if view.in_destruction() {

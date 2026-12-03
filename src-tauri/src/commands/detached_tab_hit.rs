@@ -1,5 +1,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::uses_native_drag;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
@@ -37,7 +39,7 @@ pub async fn detached_tab_uses_native_drag(window: WebviewWindow) -> Result<bool
         let (send, receive) = tokio::sync::oneshot::channel();
         window
             .run_on_main_thread(move || {
-                let _ = send.send(linux::uses_native_drag());
+                let _ = send.send(uses_native_drag());
             })
             .map_err(|error| {
                 AppCommandError::window("Failed to inspect the drag mode", error.to_string())

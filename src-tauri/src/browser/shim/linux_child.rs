@@ -2,9 +2,9 @@
 //! webview in charge of the window size; the fixed layer positions browser
 //! pages above it without creating an X11 child window (also works on Wayland).
 
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use gtk::prelude::*;
+use gtk::{gdk, prelude::*};
 use tauri::WebviewWindow;
 use tauri_runtime_wry::wry::{self, WebViewExtUnix};
 
@@ -15,6 +15,7 @@ use crate::browser::surface::{PointerFailure, PointerGesture};
 use crate::browser::types::Bounds;
 
 const OVERLAY_NAME: &str = "codeg-browser-overlay";
+const WEBKIT_DRAG_DATA: &str = "org.webkitgtk.WebKit.custom-pasteboard-data";
 
 /// Get the browser layer of this workspace, creating it on first use. Main
 /// thread only. GTK owns the layer, so destroying the owner releases it too.
@@ -93,10 +94,68 @@ fn attach_container(window: &gtk::Window, vbox: &gtk::Box, workspace: &gtk::Widg
     window.add(&overlay);
     fixed.show();
     overlay.show();
+    if crate::commands::detached_tab_hit::uses_native_drag() {
+        relay_workspace_drags(window, workspace);
+    }
     if had_focus {
         workspace.grab_focus();
     }
     fixed
+}
+
+/// GTK 的拖放命中不会穿过覆盖层。用顶层窗口接住同进程工作区拖放，保留
+/// WebKit 原有的数据读取、同源校验和 DOM 落点判断。
+fn relay_workspace_drags(window: &gtk::Window, workspace: &gtk::Widget) {
+    let target = gtk::TargetEntry::new(WEBKIT_DRAG_DATA, gtk::TargetFlags::SAME_APP, 0);
+    window.drag_dest_set(gtk::DestDefaults::empty(), &[target], gdk::DragAction::MOVE);
+
+    let target_atom = gdk::Atom::intern(WEBKIT_DRAG_DATA);
+    let workspace = workspace.downgrade();
+    let receive_view = workspace.clone();
+    let relay = move |window: &gtk::Window,
+                      context: &gdk::DragContext,
+                      x: i32,
+                      y: i32,
+                      time: u32,
+                      signal: &str| {
+        if !context.list_targets().contains(&target_atom)
+            || !context.drag_get_source_widget().is_some_and(|source| {
+                crate::browser::host_lifecycle::is_workspace_view(&source)
+            })
+        {
+            return false;
+        }
+        let Some(view) = receive_view.upgrade() else {
+            return false;
+        };
+        let Some((x, y)) = window.translate_coordinates(&view, x, y) else {
+            return false;
+        };
+        view.emit_by_name::<bool>(signal, &[context, &x, &y, &time])
+    };
+    let forwarded = Rc::new(RefCell::new(None::<gdk::DragContext>));
+    let motion_state = forwarded.clone();
+    let relay_motion = relay.clone();
+    window.connect_drag_motion(move |window, context, x, y, time| {
+        let handled = relay_motion(window, context, x, y, time, "drag-motion");
+        if handled {
+            *motion_state.borrow_mut() = Some(context.clone());
+        }
+        handled
+    });
+    window.connect_drag_drop(move |window, context, x, y, time| {
+        relay(window, context, x, y, time, "drag-drop")
+    });
+    window.connect_drag_leave(move |_, context, time| {
+        if forwarded.borrow().as_ref() != Some(context) {
+            return;
+        }
+        forwarded.borrow_mut().take();
+        // GTK 通常先发 drag-leave 再发 drag-drop。WebKit 自己负责延后退出。
+        if let Some(view) = workspace.upgrade() {
+            view.emit_by_name::<()>("drag-leave", &[context, &time]);
+        }
+    });
 }
 
 /// Main thread, before `webview` is hidden for an overlay: if it holds the

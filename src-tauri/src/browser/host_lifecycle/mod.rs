@@ -9,6 +9,8 @@ use self::windows as platform;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(all(target_os = "linux", feature = "browser-child"))]
+pub(crate) use self::linux::is_workspace_view;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(all(target_os = "windows", feature = "browser-child"))]
