@@ -21,6 +21,7 @@ import {
   beginDetachedTabHandoff,
   cancelDetachedTabHandoff,
   claimDetachedTabHandoff,
+  closeDetachedTabsWindow,
   finalizeDetachedTabHandoff,
   finishDetachedTabHandoff,
   listIncomingDetachedTabHandoffs,
@@ -32,7 +33,6 @@ import {
 import { inspectDetachedTabDrop } from "@/lib/detached-tab-hit-test"
 import { getCurrentWindowLabel } from "@/lib/browser/window-label"
 import { browserTabBackendId } from "@/lib/file-tab-id"
-import { closeCurrentWindow } from "@/lib/platform"
 import {
   getActiveRemoteConnectionId,
   getShellTransport,
@@ -287,6 +287,8 @@ export function DetachedTabCoordinator() {
       if (!transfer.committed) {
         const backendId = browserTabBackendId(snapshot.prepared.tabId)
         if (backendId) {
+          // 重载后的清扫可能已经列出移入的页面。等清扫全部返回，再发布并解除保护。
+          if (!browserBridgeReady) return
           const live = (await browserListTabs()).find(
             (tab) => tab.tabId === backendId
           )
@@ -393,7 +395,7 @@ export function DetachedTabCoordinator() {
           label.startsWith("detached-tabs-") &&
           workspace.current.tabs.length === 0
         ) {
-          await closeCurrentWindow()
+          await closeDetachedTabsWindow()
         }
       }
     }

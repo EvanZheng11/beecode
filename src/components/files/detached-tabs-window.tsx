@@ -10,6 +10,7 @@ import { WindowControls } from "@/components/layout/window-controls"
 import { AppToaster } from "@/components/ui/app-toaster"
 import { useWorkspaceFileTabs } from "@/contexts/workspace-context"
 import { usePlatform } from "@/hooks/use-platform"
+import { closeDetachedTabsWindow } from "@/lib/detached-tab-handoff"
 import { isDesktop } from "@/lib/platform"
 import { disposeTauriListener } from "@/lib/tauri-listener"
 
@@ -19,7 +20,7 @@ export function DetachedTabsWindow() {
   const t = useTranslations("Folder.workspaceContext")
   const { fileTabs, allFileTabs } = useWorkspaceFileTabs()
   const tabsRef = useRef(allFileTabs ?? fileTabs)
-  const confirmedRef = useRef(false)
+  const closingRef = useRef(false)
 
   useLayoutEffect(() => {
     tabsRef.current = allFileTabs ?? fileTabs
@@ -35,19 +36,25 @@ export function DetachedTabsWindow() {
         if (disposed) return
         const current = getCurrentWindow()
         const stop = await current.onCloseRequested((event) => {
-          if (confirmedRef.current) return
+          event.preventDefault()
+          if (closingRef.current) return
+          const hasUnsavedFiles = tabsRef.current.some(
+            (tab) => tab.kind === "file" && tab.isDirty
+          )
           if (
-            !tabsRef.current.some((tab) => tab.kind === "file" && tab.isDirty)
+            hasUnsavedFiles &&
+            !window.confirm(t("confirmCloseAllDirtyTabs"))
           ) {
             return
           }
-          event.preventDefault()
-          if (!window.confirm(t("confirmCloseAllDirtyTabs"))) return
-          confirmedRef.current = true
-          void current.close().catch((error: unknown) => {
-            confirmedRef.current = false
-            console.error("[DetachedTabsWindow] 窗口关闭失败:", error)
-          })
+          closingRef.current = true
+          void closeDetachedTabsWindow()
+            .catch((error: unknown) => {
+              console.error("[DetachedTabsWindow] 窗口关闭失败:", error)
+            })
+            .finally(() => {
+              closingRef.current = false
+            })
         })
         if (disposed) disposeTauriListener(stop, "DetachedTabsWindow")
         else unlisten = stop

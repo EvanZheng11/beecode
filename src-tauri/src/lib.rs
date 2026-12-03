@@ -1938,6 +1938,7 @@ mod tauri_app {
                 crate::commands::detached_tab_handoff::retire_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::publish_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::list_incoming_detached_tab_handoffs,
+                crate::commands::detached_tab_handoff::close_detached_tabs_window,
                 crate::commands::detached_tab_handoff::abandon_detached_tab_handoff,
                 crate::commands::detached_tab_handoff::cancel_detached_tab_handoff,
                 crate::commands::detached_tab_hit::detached_tab_hit_test,

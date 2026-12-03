@@ -18,8 +18,10 @@ vi.mock("@tauri-apps/api/window", () => ({
       closeState.handler = handler
       return closeState.unlisten
     },
-    close: closeState.close,
   }),
+}))
+vi.mock("@/lib/detached-tab-handoff", () => ({
+  closeDetachedTabsWindow: closeState.close,
 }))
 vi.mock("next-intl", () => ({
   useTranslations: () => (key: string) => key,
@@ -104,13 +106,14 @@ describe("DetachedTabsWindow", () => {
     expect(closeState.close).toHaveBeenCalledTimes(1)
   })
 
-  it("没有未保存文件时不阻止窗口关闭", async () => {
+  it("没有未保存文件时直接请本机关闭独立窗口", async () => {
     closeState.tabs = [{ kind: "browser" }, { kind: "file", isDirty: false }]
     render(<DetachedTabsWindow />)
     await waitFor(() => expect(closeState.handler).toBeDefined())
 
     const preventDefault = vi.fn()
     closeState.handler?.({ preventDefault })
-    expect(preventDefault).not.toHaveBeenCalled()
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(closeState.close).toHaveBeenCalledTimes(1)
   })
 })

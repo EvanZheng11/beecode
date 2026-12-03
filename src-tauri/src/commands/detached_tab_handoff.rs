@@ -646,6 +646,53 @@ pub fn register_detached_tab_window(
     Ok(())
 }
 
+/// 只允许独立窗口关闭自己。注销交接身份与检查占用在同一把锁内完成。
+#[tauri::command]
+pub async fn close_detached_tabs_window(window: WebviewWindow) -> Result<(), AppCommandError> {
+    let app = window.app_handle().clone();
+    let (complete, result) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let outcome = (|| {
+            let label = window.label();
+            if !label.starts_with(DETACHED_PREFIX) {
+                return Err(invalid_window());
+            }
+            let app = window.app_handle();
+            let state = app
+                .try_state::<DetachedTabHandoff>()
+                .ok_or_else(invalid_window)?;
+            let registration = {
+                let mut broker = state.lock()?;
+                let endpoint = broker.endpoint(app, &window)?;
+                broker.transfers.sweep(Instant::now());
+                if broker.transfers.blocks_close(endpoint) {
+                    return Err(AppCommandError::invalid_input("页签交接尚未完成"));
+                }
+                broker.windows.remove(label).ok_or_else(invalid_window)?
+            };
+            if let Err(error) = window.destroy() {
+                if live_window(app, &window).is_ok() {
+                    state
+                        .lock()?
+                        .windows
+                        .entry(label.to_owned())
+                        .or_insert(registration);
+                }
+                return Err(AppCommandError::window(
+                    "独立页签窗口关闭失败",
+                    error.to_string(),
+                ));
+            }
+            Ok(())
+        })();
+        let _ = complete.send(outcome);
+    })
+    .map_err(|error| AppCommandError::window("无法请求关闭独立页签窗口", error.to_string()))?;
+    result.await.map_err(|error| {
+        AppCommandError::window("独立页签窗口关闭未确认", error.to_string())
+    })?
+}
+
 /// `transfer_id` 由源窗口为每次操作生成，重试必须复用原 UUID。
 /// 终态保留期间重复调用只返回原 ID，不更新内容，也不重新开启交接。
 /// 超出查询期限后不能用 begin 探测旧事务，调用方应保留原件并核对结果。

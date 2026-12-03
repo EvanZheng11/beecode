@@ -101,6 +101,10 @@ export function listIncomingDetachedTabHandoffs(): Promise<string[]> {
   )
 }
 
+export function closeDetachedTabsWindow(): Promise<void> {
+  return getShellTransport().call<void>("close_detached_tabs_window")
+}
+
 export function cancelDetachedTabHandoff(
   transferId: string
 ): Promise<DetachedTabHandoffPhase> {

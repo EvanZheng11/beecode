@@ -236,7 +236,8 @@ describe("DetachedTabCoordinator", () => {
     expect(state.actions.switchFileTab).toHaveBeenCalledWith(prepared.tabId)
   })
 
-  it("源通过本机状态确认目标提交，即使窗口回复丢失", async () => {
+  it("回复丢失时仍等到目标发布，再关闭源独立空窗", async () => {
+    state.currentLabel = "detached-tabs-source"
     state.tabs = [prepared.snapshot.tab]
     state.actions.prepareWorkspaceTabHandoff.mockReturnValue({
       ok: true,
@@ -251,6 +252,7 @@ describe("DetachedTabCoordinator", () => {
       return { ok: true, tabId: prepared.tabId }
     })
     const retired = vi.fn()
+    const closeWindow = vi.fn()
     state.call.mockImplementation(async (command: string) => {
       switch (command) {
         case "list_incoming_detached_tab_handoffs":
@@ -266,6 +268,9 @@ describe("DetachedTabCoordinator", () => {
         case "retire_detached_tab_handoff":
           retired()
           return (phase = "retired")
+        case "close_detached_tabs_window":
+          closeWindow(phase)
+          return undefined
       }
       throw new Error(command)
     })
@@ -280,7 +285,7 @@ describe("DetachedTabCoordinator", () => {
         throw new Error("窗口回复丢失")
       }
     )
-    render(<DetachedTabCoordinator />)
+    const { rerender } = render(<DetachedTabCoordinator />)
     await waitFor(() =>
       expect(state.call).toHaveBeenCalledWith(
         "list_incoming_detached_tab_handoffs"
@@ -289,8 +294,11 @@ describe("DetachedTabCoordinator", () => {
     notifyDetachedTabDragEnd(prepared.tabId)
     await waitFor(() => expect(finishReactRemoval).toBeTypeOf("function"))
     expect(retired).not.toHaveBeenCalled()
+    expect(closeWindow).not.toHaveBeenCalled()
+    state.tabs = []
+    rerender(<DetachedTabCoordinator />)
     finishReactRemoval()
-    await waitFor(() => expect(phase).toBe("published"))
+    await waitFor(() => expect(closeWindow).toHaveBeenCalledWith("published"))
     expect(retired).toHaveBeenCalledTimes(1)
     expect(state.actions.abortWorkspaceTabHandoff).not.toHaveBeenCalled()
     expect(state.request.mock.calls.slice(1).map((call) => call[2])).toEqual([
