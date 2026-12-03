@@ -149,6 +149,28 @@ export function browserOpenTab(
   })
 }
 
+/** 同一窗口的启动清扫完成后，才能接收活的浏览器页签。 */
+export function browserBeginTransferStartup(): Promise<string> {
+  return getShellTransport().call<string>("browser_begin_transfer_startup")
+}
+
+export function browserMarkTransferReady(token: string): Promise<void> {
+  return getShellTransport().call<void>("browser_mark_transfer_ready", {
+    token,
+  })
+}
+
+/** 原生层移动同一个 WebView，失败时调用方必须保留源页签。 */
+export function browserTransferTab(
+  tabId: string,
+  targetWindow: string
+): Promise<BrowserTabState> {
+  return getShellTransport().call<BrowserTabState>("browser_transfer_tab", {
+    tabId,
+    targetWindow,
+  })
+}
+
 export interface OpenDocGuestParams {
   tabId: string
   /** Absolute path of the HTML file. */

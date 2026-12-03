@@ -17,8 +17,11 @@ vi.mock("@/lib/transport", () => ({
 
 import {
   browserCapabilities,
+  browserBeginTransferStartup,
+  browserMarkTransferReady,
   browserNavigate,
   browserOpenTab,
+  browserTransferTab,
   resetBrowserCapabilitiesCacheForTests,
 } from "./browser-api"
 
@@ -46,6 +49,21 @@ describe("browser commands in a remote workspace window", () => {
       "browser_capabilities",
       "browser_navigate",
       "browser_open_tab",
+    ])
+    expect(mocks.remote).not.toHaveBeenCalled()
+  })
+
+  it("把浏览器迁移和就绪命令发给本机外壳", async () => {
+    await browserBeginTransferStartup()
+    await browserMarkTransferReady("token")
+    await browserTransferTab("abc", "detached-tabs-a")
+    expect(mocks.shell.mock.calls).toEqual([
+      ["browser_begin_transfer_startup"],
+      ["browser_mark_transfer_ready", { token: "token" }],
+      [
+        "browser_transfer_tab",
+        { tabId: "abc", targetWindow: "detached-tabs-a" },
+      ],
     ])
     expect(mocks.remote).not.toHaveBeenCalled()
   })
