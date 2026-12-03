@@ -16,7 +16,10 @@ import {
   type DetachedTabHandler,
   type DetachedTabOperation,
 } from "@/lib/detached-tab-channel"
-import { DETACHED_TAB_DRAG_END_EVENT } from "@/lib/detached-tab-gesture"
+import {
+  cancelDetachedTabDrag,
+  DETACHED_TAB_DRAG_END_EVENT,
+} from "@/lib/detached-tab-gesture"
 import {
   abandonDetachedTabHandoff,
   ackDetachedTabHandoff,
@@ -540,6 +543,12 @@ export function DetachedTabCoordinator() {
       }
     }
 
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || !cancelDetachedTabDrag()) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+
     function dismissDropConfirmation() {
       window.clearTimeout(confirmationTimer)
       if (confirmationToast !== undefined) {
@@ -557,6 +566,7 @@ export function DetachedTabCoordinator() {
         owned = opened
         channel = opened
         window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
+        window.addEventListener("keydown", onKeyDown, true)
         stopNativeRelease = subscribeNativeDetachedTabRelease((release) => {
           dismissDropConfirmation()
           if (!release) return
@@ -620,6 +630,7 @@ export function DetachedTabCoordinator() {
       disposed = true
       window.clearTimeout(retry)
       window.removeEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
+      window.removeEventListener("keydown", onKeyDown, true)
       window.removeEventListener("focus", recoverIncoming)
       window.removeEventListener(BROWSER_BRIDGE_READY_EVENT, recoverIncoming)
       stopNativeDrops?.()

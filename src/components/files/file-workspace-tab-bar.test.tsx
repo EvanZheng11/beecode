@@ -6,7 +6,10 @@ import type { ReactNode } from "react"
 import enMessages from "@/i18n/messages/en.json"
 import type { FileWorkspaceTab } from "@/contexts/workspace-context"
 import type { DetectedService } from "@/lib/browser/types"
-import { DETACHED_TAB_DRAG_END_EVENT } from "@/lib/detached-tab-gesture"
+import {
+  cancelDetachedTabDrag,
+  DETACHED_TAB_DRAG_END_EVENT,
+} from "@/lib/detached-tab-gesture"
 
 const mocks = vi.hoisted(() => ({
   openBrowserTab: vi.fn(() => "browser:new"),
@@ -197,7 +200,7 @@ describe("FileWorkspaceTabBar — 跨窗口拖拽", () => {
     const item = container.querySelector("[data-file-tab-id]")!
 
     fireEvent.dragStart(item)
-    fireEvent.keyDown(window, { key: "Escape" })
+    expect(cancelDetachedTabDrag()).toBe(true)
     fireEvent.dragEnd(item)
     expect(mocks.stopDrag).toHaveBeenCalledTimes(1)
     expect(received).not.toHaveBeenCalled()

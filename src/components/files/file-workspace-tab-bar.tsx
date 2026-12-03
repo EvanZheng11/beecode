@@ -33,7 +33,10 @@ import type { FileWorkspaceTab } from "@/contexts/workspace-context"
 import { useIsCoarsePointer } from "@/hooks/use-is-coarse-pointer"
 import { useLongPressDrag } from "@/hooks/use-long-press-drag"
 import { normalizeAbsPath } from "@/lib/file-open-target"
-import { notifyDetachedTabDragEnd } from "@/lib/detached-tab-gesture"
+import {
+  notifyDetachedTabDragEnd,
+  trackDetachedTabDrag,
+} from "@/lib/detached-tab-gesture"
 import {
   endNativeDetachedTabDrag,
   startNativeDetachedTabDrag,
@@ -488,33 +491,26 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
     ...otherGestureHandlers
   } = gestureHandlers
   const tabElement = useRef<HTMLDivElement>(null)
-  const removeEscapeListener = useRef<(() => void) | null>(null)
+  const untrackDrag = useRef<(() => void) | null>(null)
   const canceledByEscape = useRef(false)
 
-  const stopListeningForEscape = useCallback(() => {
-    removeEscapeListener.current?.()
-    removeEscapeListener.current = null
+  const releaseTrackedDrag = useCallback(() => {
+    untrackDrag.current?.()
+    untrackDrag.current = null
   }, [])
-  useEffect(() => stopListeningForEscape, [stopListeningForEscape])
+  useEffect(() => releaseTrackedDrag, [releaseTrackedDrag])
 
   const handleDragStart = useCallback(() => {
     startLongPressDrag()
     canceledByEscape.current = false
     if (!isDesktop() || nativeDrag || !canDetach) return
 
-    stopListeningForEscape()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
-      event.preventDefault()
-      event.stopPropagation()
+    releaseTrackedDrag()
+    untrackDrag.current = trackDetachedTabDrag(() => {
       canceledByEscape.current = true
-      stopListeningForEscape()
       // Reorder 的正常结束会收回拖拽偏移。下面的 onDragEnd 会跳过交接。
       dragControls.stop()
-    }
-    window.addEventListener("keydown", onKeyDown, true)
-    removeEscapeListener.current = () =>
-      window.removeEventListener("keydown", onKeyDown, true)
+    })
     // 若网页此前拿着焦点，拖动时将 Esc 交给页签栏。
     tabElement.current?.focus({ preventScroll: true })
   }, [
@@ -522,13 +518,13 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
     dragControls,
     nativeDrag,
     startLongPressDrag,
-    stopListeningForEscape,
+    releaseTrackedDrag,
   ])
 
   const handleDragEnd = useCallback(
     (event: MouseEvent | TouchEvent | PointerEvent) => {
       finishLongPressDrag()
-      stopListeningForEscape()
+      releaseTrackedDrag()
       if (
         !isDesktop() ||
         nativeDrag ||
@@ -540,7 +536,7 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
       }
       notifyDetachedTabDragEnd(tab.id)
     },
-    [canDetach, finishLongPressDrag, nativeDrag, stopListeningForEscape, tab.id]
+    [canDetach, finishLongPressDrag, nativeDrag, releaseTrackedDrag, tab.id]
   )
 
   const handleSwitch = useCallback(() => {

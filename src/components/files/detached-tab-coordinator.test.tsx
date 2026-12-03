@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -7,7 +7,10 @@ import {
   setDetachedBrowserBridgeReady,
 } from "./detached-tab-coordinator"
 import type { DetachedTabHandler } from "@/lib/detached-tab-channel"
-import { notifyDetachedTabDragEnd } from "@/lib/detached-tab-gesture"
+import {
+  notifyDetachedTabDragEnd,
+  trackDetachedTabDrag,
+} from "@/lib/detached-tab-gesture"
 import type { subscribeNativeDetachedTabRelease } from "@/lib/detached-tab-native-drag"
 
 const state = vi.hoisted(() => ({
@@ -165,6 +168,28 @@ describe("DetachedTabCoordinator", () => {
         "main"
       )
     ).resolves.toEqual({ accepted: false, remoteConnectionId: null })
+  })
+
+  it("只在有活动拖拽时处理 Escape", async () => {
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.handler).toBeDefined())
+    const cancel = vi.fn()
+    trackDetachedTabDrag(cancel)
+    const duringDrag = new KeyboardEvent("keydown", {
+      key: "Escape",
+      cancelable: true,
+    })
+    fireEvent(window, duringDrag)
+    expect(duringDrag.defaultPrevented).toBe(true)
+    expect(cancel).toHaveBeenCalledTimes(1)
+
+    const afterDrag = new KeyboardEvent("keydown", {
+      key: "Escape",
+      cancelable: true,
+    })
+    fireEvent(window, afterDrag)
+    expect(afterDrag.defaultPrevented).toBe(false)
+    expect(cancel).toHaveBeenCalledTimes(1)
   })
 
   it("只向原生命中的顶层窗口确认，未响应时不猜测", async () => {
