@@ -240,48 +240,25 @@
   // cancels an event — matching what every browser does with its own
   // shortcut. Propagation is left alone, so a page listener that wants to
   // know still hears it.
-  //
-  // The element picker's chord rides the same listener: ⌘⇧C on macOS,
-  // Ctrl+Shift+C elsewhere — the key Chrome opens its own picker with. Both
-  // platforms are answered strictly, because the two chords are different
-  // keys to the page: on macOS Ctrl+Shift+C is the page's, and on Windows and
-  // Linux ⌘⇧C is nobody's.
-  //
-  // Which of the two is the platform's is read from `navigator.platform` in
-  // THIS world, where the page cannot have replaced it (a content world has
-  // its own DOM wrappers and prototypes), and where a page's own user agent
-  // cannot move it either.
+  // 在隔离世界读取平台标识，避免网页修改的全局对象影响按键判断。
   var platformIsMac = /^mac/i.test(String(navigator.platform || ""))
-  function isPickElementChord(event) {
-    if (String(event.key || "").toLowerCase() !== "c") return false
-    if (!event.shiftKey || event.altKey) return false
+  function hasPickModifiers(event) {
+    if (!event.shiftKey) return false
     if (platformIsMac) return event.metaKey && !event.ctrlKey
     return event.ctrlKey && !event.metaKey
   }
   window.addEventListener(
     "keydown",
     function (event) {
-      if (!trusted(event)) return
-      // Auto-repeat is the key being held, not another press: one chord, one
-      // picker.
-      if (event.repeat) return
+      if (!trusted(event) || event.repeat || event.altKey) return
       var key = String(event.key || "").toLowerCase()
-      if (key === "f") {
-        if (event.altKey) return
-        // ⌘ on macOS, Ctrl elsewhere; the host is the one that knows which,
-        // so report either and let it decide nothing — both are "find" here.
-        if (!event.metaKey && !event.ctrlKey) return
+      if (key === "f" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault()
         post("shortcut", { name: "find" })
-        return
+      } else if (key === "c" && hasPickModifiers(event)) {
+        event.preventDefault()
+        post("shortcut", { name: "pick-element" })
       }
-      if (!isPickElementChord(event)) return
-      // Cancelled like the browser cancels its own chord: on Windows and
-      // Linux WebKitGTK would otherwise open its inspector's element picker,
-      // and the host is the one that decides whether this tab may pick at all
-      // (a document guest may not).
-      event.preventDefault()
-      post("shortcut", { name: "pick-element" })
     },
     true
   )

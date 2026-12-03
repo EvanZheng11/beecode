@@ -42,9 +42,11 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2PermissionRequestedEventArgs3,
     ICoreWebView2Settings2, ICoreWebView2_28, ICoreWebView2_4,
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+    COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
     COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
     COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS,
     COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
+    COREWEBVIEW2_PHYSICAL_KEY_STATUS,
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_WEB_ERROR_STATUS,
     COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT,
     COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED,
@@ -56,7 +58,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
 };
 use webview2_com::{
-    take_pwstr, CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    CapturePreviewCompletedHandler,
     DevToolsProtocolEventReceivedEventHandler, FindStartCompletedHandler, FrameChildFrameCreatedEventHandler,
     FrameCreatedEventHandler, FrameNavigationStartingEventHandler, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, PermissionRequestedEventHandler,
@@ -65,6 +68,9 @@ use webview2_com::{
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows::Win32::UI::Shell::{
     DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass, SHCreateMemStream,
 };
@@ -201,6 +207,56 @@ fn state_of(key: usize) -> Rc<SurfaceState> {
 
 fn core(webview: &wry::WebView) -> ICoreWebView2 {
     WebViewExtWindows::webview(webview)
+}
+
+/// WebView2 会先处理 Ctrl+Shift+C，网页收不到打开检查器的按键。
+pub fn install_pick_element_shortcut(
+    webview: &wry::WebView,
+    on_pick: impl Fn() + 'static,
+) -> Result<(), String> {
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        let mut key = 0;
+        // SAFETY: WebView2 提供当前事件的参数，回调在主线程执行。
+        unsafe {
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+        }
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || key != u32::from(b'C') {
+            return Ok(());
+        }
+
+        // SAFETY: GetKeyState 读取当前主线程处理该消息时的按键状态。
+        let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(key.0)) < 0 };
+        if !held(VK_CONTROL)
+            || !held(VK_SHIFT)
+            || held(VK_MENU)
+            || held(VK_LWIN)
+            || held(VK_RWIN)
+        {
+            return Ok(());
+        }
+
+        let mut physical = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+        // SAFETY: 在同步回调中只读写当前事件对象，后续通知异步发出。
+        unsafe {
+            args.PhysicalKeyStatus(&mut physical)?;
+            args.SetHandled(true)?;
+        }
+        if !physical.WasKeyDown.as_bool() {
+            on_pick();
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: 主线程上的活跃 WebView2。控制器持有处理器直到视图销毁。
+    unsafe {
+        webview
+            .controller()
+            .add_AcceleratorKeyPressed(&handler, &mut token)
+    }
+    .map_err(|err| err.to_string())
 }
 
 /// The engine object behind a wry `WebView`, for a caller that must let go of

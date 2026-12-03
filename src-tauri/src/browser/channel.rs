@@ -179,9 +179,10 @@ pub fn handle_message(app: &AppHandle, tab_id: &str, raw: String, main_frame: bo
         // iframe. The tab id comes from the source webview, not from the
         // payload, so a subframe still cannot speak for another tab.
         "shortcut" => {
-            let name = envelope.payload.get("name").and_then(Value::as_str);
-            if name == Some("find") {
-                events::emit_shortcut(app, tab_id, "find");
+            match envelope.payload.get("name").and_then(Value::as_str) {
+                Some("find") => events::emit_shortcut(app, tab_id, "find"),
+                Some("pick-element") => events::emit_pick_element_shortcut(app, tab_id),
+                _ => {}
             }
         }
         "gesture" => {

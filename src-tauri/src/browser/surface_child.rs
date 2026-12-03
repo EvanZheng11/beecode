@@ -197,6 +197,21 @@ fn attach_engine_hooks(app: &AppHandle, tab_id: &str, kind: &ChildKind, webview:
             "[browser] tab {tab_id}: window.close() not hooked ({err}); a page closing its own window is ignored"
         );
     }
+    #[cfg(target_os = "windows")]
+    if matches!(kind, ChildKind::Page) {
+        let app_handle = app.clone();
+        let source_tab = tab_id.to_owned();
+        if let Err(err) = shim::install_pick_element_shortcut(webview, move || {
+            let app = app_handle.clone();
+            let tab_id = source_tab.clone();
+            // WebView2 的按键回调是同步的，避免在其中调用渲染进程。
+            tauri::async_runtime::spawn(async move {
+                events::emit_pick_element_shortcut(&app, &tab_id);
+            });
+        }) {
+            tracing::warn!("[browser] tab {tab_id}: pick element shortcut hook not installed ({err})");
+        }
+    }
     #[cfg(target_os = "linux")]
     if matches!(kind, ChildKind::Page) {
         super::shim::linux::install_download_handlers(

@@ -1,7 +1,7 @@
 //! Fan-out of tab state to the frontend. One full `BrowserTabState` per
 //! change on `browser://state`; the frontend filters by `tabId`.
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::web::event_bridge::{emit_event, EventEmitter};
 
@@ -12,12 +12,14 @@ use super::agent::{
 use super::confirm::{EvalRequestPayload, EVAL_REQUEST_EVENT};
 use super::doc_guest::DocGuestState;
 use super::downloads::{BrowserDownload, DOWNLOAD_EVENT};
+use super::registry::BrowserRegistry;
 use super::types::{
-    BrowserClosedPayload, BrowserConsoleErrorsPayload, BrowserEgressPayload, BrowserNavigationBlockedPayload,
-    BrowserOpenRequestPayload, BrowserPopupPayload, BrowserShortcutPayload, BrowserTabState,
-    BrowserDevtoolsClosedPayload, NavigationBlockReason, CLOSED_EVENT, CONSOLE_ERRORS_EVENT,
-    DEVTOOLS_CLOSED_EVENT, DOC_STATE_EVENT, EGRESS_EVENT,
-    NAVIGATION_BLOCKED_EVENT, OPEN_REQUEST_EVENT, POPUP_EVENT, SHORTCUT_EVENT, STATE_EVENT,
+    BrowserClosedPayload, BrowserConsoleErrorsPayload, BrowserDevtoolsClosedPayload,
+    BrowserEgressPayload, BrowserNavigationBlockedPayload, BrowserOpenRequestPayload,
+    BrowserPopupPayload, BrowserShortcutPayload, BrowserTabState, ChannelKind,
+    NavigationBlockReason, TabKind, CLOSED_EVENT, CONSOLE_ERRORS_EVENT, DEVTOOLS_CLOSED_EVENT,
+    DOC_STATE_EVENT, EGRESS_EVENT, NAVIGATION_BLOCKED_EVENT, OPEN_REQUEST_EVENT, POPUP_EVENT,
+    SHORTCUT_EVENT, STATE_EVENT,
 };
 
 pub fn emit_state(app: &AppHandle, state: &BrowserTabState) {
@@ -72,6 +74,19 @@ pub fn emit_shortcut(app: &AppHandle, tab_id: &str, shortcut: &str) {
             shortcut: shortcut.to_string(),
         },
     );
+}
+
+pub fn emit_pick_element_shortcut(app: &AppHandle, tab_id: &str) {
+    let Some(registry) = app.try_state::<BrowserRegistry>() else {
+        return;
+    };
+    // 元素选择器需要隔离世界，且只适用于网页标签。
+    let can_pick = registry.read(tab_id, |tab| {
+        tab.state.kind == TabKind::Page && tab.state.channel == ChannelKind::Native
+    });
+    if can_pick == Some(true) {
+        emit_shortcut(app, tab_id, "pick-element");
+    }
 }
 
 pub fn emit_doc_state(app: &AppHandle, state: &DocGuestState) {
