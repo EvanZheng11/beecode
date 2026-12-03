@@ -1,6 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 import dynamic from "next/dynamic"
 import { ChevronDown, ChevronRight, FileCode2, FileIcon } from "lucide-react"
 import type {
@@ -792,6 +799,7 @@ function FileWorkspacePanelBody({ standalone }: { standalone: boolean }) {
     openWorkingTreeDiff,
     saveActiveFile,
     setFileTabComposing,
+    transferLocks,
     updateFileTabContent,
   } = useWorkspaceActions()
   const tabs = useTabStore((s) => s.tabs)
@@ -901,7 +909,14 @@ function FileWorkspacePanelBody({ standalone }: { standalone: boolean }) {
   const fileReadonly = isFileTab ? Boolean(activeFileTab.readonly) : true
   const fileSaveState = isFileTab ? (activeFileTab.saveState ?? "idle") : "idle"
   const fileIsDirty = isFileTab ? Boolean(activeFileTab.isDirty) : false
-  const canEdit = isFileTab && !fileReadonly
+  const canEdit =
+    isFileTab &&
+    !fileReadonly &&
+    !transferLocks.some((lock) => lock.tabId === activeScope)
+  const editorReadOnly = !canEdit || Boolean(activeFileTab?.loading)
+  useLayoutEffect(() => {
+    editorRef.current?.updateOptions({ readOnly: editorReadOnly })
+  }, [editorReadOnly])
   const handleEditorChange: OnChange = useCallback(
     (value) => {
       if (!isFileTab) return
@@ -2126,7 +2141,7 @@ function FileWorkspacePanelBody({ standalone }: { standalone: boolean }) {
                 // in Monaco's internal model but get clobbered by the
                 // value-prop sync when the fetch resolves, silently
                 // dropping user input.
-                readOnly: !canEdit || activeFileTab.loading,
+                readOnly: editorReadOnly,
                 minimap: { enabled: false },
                 automaticLayout: true,
                 fontSize: (editorFontSize * zoomLevel) / 100,

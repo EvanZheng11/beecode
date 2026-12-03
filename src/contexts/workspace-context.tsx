@@ -79,9 +79,12 @@ import {
 import {
   browserTabHiddenAt,
   claimSurfaceCreation,
+  forgetSurfaceCreation,
+  getBrowserCreateOutcome,
   getBrowserTabState,
   hasSurfaceClaim,
   releaseBrowserTab,
+  removeBrowserTabState,
   setBrowserTabState,
 } from "@/lib/browser/browser-tab-store"
 import {
@@ -91,9 +94,6 @@ import {
 } from "@/lib/browser/browser-url"
 import {
   IncomingStaging,
-  newStagingToken,
-  newTransferId,
-  sameValue,
   type PreparedTransfer,
 } from "@/contexts/workspace-tab-handoff"
 import {
@@ -112,6 +112,7 @@ import {
   remoteConnectionOfProfile,
 } from "@/lib/browser/remote-host"
 import { randomUUID } from "@/lib/utils"
+import type { BrowserTabState } from "@/lib/browser/types"
 
 export type WorkspaceMode = "conversation" | "fusion"
 
@@ -410,31 +411,8 @@ export interface WorkspaceActionsValue {
     device: "desktop" | EmulatedBrowserDevice
   ) => void
   // ── 跨窗口页签交接（状态；原生 reparent / IPC / 拖拽由调用方负责）──
-  //
-  // 唯一的正确顺序（每一步都可能失败，失败时只回滚这一步）：
-  //
-  //   1. 源 prepareWorkspaceTabHandoff({ windowId, tabId }) → prepared
-  //      源页签当场冻结：不可编辑/保存/关闭/再次 harvest。
-  //   2. 目标 stageIncomingWorkspaceTab({ ...prepared, sourceWindowId })
-  //      → stagingToken。快照只在隐藏暂存表里，目标页签栏和编辑器都看不到，
-  //      也还不可编辑；同一 transferId 重试幂等，不同交接撞同 id 严格冲突。
-  //   3. 上层完成原生 reparent；浏览器目标还必须调用
-  //      hydrateBrowserHandoff({ stagingToken, state }) 预置 live state 和
-  //      surface claim（不创建页面、不 browserClose），否则拒绝提交。
-  //   4. 目标 commitIncomingWorkspaceTab({ stagingToken, windowId }) →
-  //      receipt。只有到这一步目标才真正插入并开放编辑，receipt 才有效。
-  //   5. 源 finishWorkspaceTabHandoff({ prepared, receipt, windowId }) →
-  //      在最新 React state updater 里校验 transferId/epoch/快照后移除原件。
-  //
-  // commit / finish 用 flushSync 强制 React 当场提交，再按真实提交结果返回；
-  // 因此这两个动作必须在事件/IPC 回调中调用，不能在 render 或 commit 阶段调用。
-  //
-  // 取消、目标关闭、broker 过期等任意失败路径：目标
-  // abortIncomingWorkspaceTab(stagingToken) 清掉暂存；源
-  // abortWorkspaceTabHandoff({ windowId, transferId }) 解冻原件。
-  // 整个过程中不调用 releaseBrowserTab / browserClose，也不写 closed stack。
-  //
-  // `transferLocks` 是当前冻结中的页签（供 UI 禁用编辑/关闭/二次 harvest）。
+  // 协调器在 Finished 后移除源，在 Retired 后预置浏览器并发布目标。
+  // 终态未知时保留锁和暂存。同步动作由事件回调调用，在 React 提交后返回。
   transferLocks: readonly WorkspaceTabTransferLock[]
   prepareWorkspaceTabHandoff: (params: {
     windowId: string
@@ -448,7 +426,7 @@ export interface WorkspaceActionsValue {
   }) => WorkspaceTabStageResult
   hydrateBrowserHandoff: (params: {
     stagingToken: string
-    state: import("@/lib/browser/types").BrowserTabState
+    state: BrowserTabState | null
   }) => WorkspaceTabHydrateResult
   commitIncomingWorkspaceTab: (params: {
     windowId: string
@@ -458,30 +436,11 @@ export interface WorkspaceActionsValue {
   finishWorkspaceTabHandoff: (params: {
     windowId: string
     prepared: PreparedTransfer<FileWorkspaceTab>
-    receipt: string
   }) => WorkspaceTabReleaseResult
   abortWorkspaceTabHandoff: (params: {
     windowId: string
     transferId: string
   }) => boolean
-  // 旧三步接口保留为薄的同步兼容包装：receive 只 stage（未开放编辑），
-  // release 只能在目标实际 commit 后成功；不要用于需要回滚的正式接线。
-  harvestWorkspaceTab: (params: {
-    windowId: string
-    tabId: string
-  }) => WorkspaceTabHarvestResult
-  receiveWorkspaceTab: (params: {
-    windowId: string
-    sourceWindowId: string
-    harvestId: string
-    snapshot: WorkspaceTabTransfer
-    index?: number
-  }) => WorkspaceTabReceiveResult
-  releaseWorkspaceTab: (params: {
-    windowId: string
-    harvestId: string
-    receipt: string
-  }) => WorkspaceTabReleaseResult
 }
 
 /** What a browser tab needs to come back after a restart (see
@@ -613,16 +572,13 @@ function isDirtyFileTab(tab: FileWorkspaceTab): boolean {
   return tab.kind === "file" && Boolean(tab.isDirty)
 }
 
-/** The record a tab travels as (see `WorkspaceTabTransfer`). A browser tab
- *  carries the page it is SHOWING — the target builds its surface there — and
- *  nothing else changes shape. `release` compares through this same function,
- *  so "unchanged since the snapshot" is judged on what was actually sent. */
+/** 浏览器快照带上当前展示的地址，活页面本身由 broker 迁移。 */
 function transferredRecord(tab: FileWorkspaceTab): FileWorkspaceTab {
   return tab.kind === "browser" ? browserPageKept(tab) : tab
 }
 
 /** A tab's complete state as one window hands it to another (see
- *  `harvestWorkspaceTab`): the record itself — which carries every buffer,
+ *  `prepareWorkspaceTabHandoff`): the record itself — which carries every buffer,
  *  `savedContent` (what dirtiness is computed against), etag/mtime/readonly,
  *  the image-diff sides, and a browser tab's seed with its profile, device and
  *  remote flag — plus the strip-only facts that do not live on the record. */
@@ -654,70 +610,15 @@ export type WorkspaceTabHydrateResult =
   | { ok: false; reason: "invalid" | "missing" }
 
 export type WorkspaceTabCommitResult =
-  | { ok: true; receipt: string; tabId: string; index: number }
+  | { ok: true; tabId: string; index: number }
   | {
       ok: false
       reason: "invalid" | "missing" | "collision" | "browserNotHydrated"
     }
 
-export type WorkspaceTabHarvestResult =
-  /** `snapshot` is exactly this tab's state at `harvestId`. */
-  | {
-      ok: true
-      harvestId: string
-      /** Strip slot in THIS window, for the target to place it in the same
-       *  order. */
-      index: number
-      snapshot: WorkspaceTabTransfer
-    }
-  /** 拿不到可交接的快照：`unknown` = 无此页签（已关、已交出去），或没给
-   *  窗口标识。 */
-  | { ok: false; reason: "unknown" }
-
-export type WorkspaceTabReceiveResult =
-  /** Nothing was written. `conflict` is what already sat at that id. */
-  | {
-      ok: false
-      reason: "collision" | "invalid"
-      conflict?: FileWorkspaceTab
-    }
-  /** The snapshot is in this window's `fileTabs` at `index`. `receipt` is this
-   *  window's acceptance of exactly this `harvestId` — the source's
-   *  `releaseWorkspaceTab` will not run without it. */
-  | {
-      ok: true
-      tabId: string
-      index: number
-      harvestId: string
-      receipt: string
-    }
-
-/** `<windowId>\0<harvestId>`: proof that a receiving window answered ok for
- *  that handover. Not a secret — a coordination token, so a source that was
- *  refused (or never answered) cannot remove its copy by mistake. */
-function handoffReceipt(windowId: string, harvestId: string): string {
-  return `${windowId}\u0000${harvestId}`
-}
-
-function parseHandoffReceipt(
-  receipt: unknown
-): { windowId: string; harvestId: string } | null {
-  if (typeof receipt !== "string") return null
-  const at = receipt.indexOf("\u0000")
-  if (at <= 0) return null
-  return { windowId: receipt.slice(0, at), harvestId: receipt.slice(at + 1) }
-}
-
 export type WorkspaceTabReleaseResult =
   | { ok: true; tabId: string }
-  /** 移除被拒，源保留自己的缓冲：`changed` = 本窗口的缓冲在这份快照之后变
-   *  过（编辑/保存/重载/导航），需重新 harvest；`unconfirmed` = 这个
-   *  harvestId 不是本窗口发出的（或已用过）；`missing` = 页签已不在本窗口；
-   *  `sameWindow` = 目标就是自己，不是交接。 */
-  | {
-      ok: false
-      reason: "changed" | "unconfirmed" | "missing" | "sameWindow"
-    }
+  | { ok: false; reason: "changed" | "unconfirmed" }
 
 /** A record a window may take over: the shapes this provider itself builds.
  *  Anything else is refused before it can enter `fileTabs` and be rendered. */
@@ -728,12 +629,15 @@ function isTransferableRecord(
   if (typeof record.id !== "string" || record.id.length === 0) return false
   if (record.kind === "browser") {
     return (
+      Boolean(browserTabBackendId(record.id)) &&
       typeof record.browser?.initialUrl === "string" &&
       typeof record.browser.profile === "string"
     )
   }
   return (
-    record.kind === "file" ||
+    (record.kind === "file" &&
+      typeof record.path === "string" &&
+      buildFileTabId({ kind: "file", path: record.path }) === record.id) ||
     record.kind === "diff" ||
     record.kind === "rich-diff"
   )
@@ -867,7 +771,24 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   const allFolders = useAppWorkspaceStore((s) => s.allFolders)
   const [activePane, setActivePaneState] =
     useState<WorkspacePane>("conversation")
-  const [fileTabs, setFileTabs] = useState<FileWorkspaceTab[]>([])
+  // React 可跳过低优先级更新再重放。队列尚未全部提交时不能为旧缓冲签发快照。
+  const [frame, setFrame] = useState({
+    tabs: [] as FileWorkspaceTab[],
+    writes: 0,
+  })
+  const fileTabs = frame.tabs
+  const issuedWrites = useRef(0)
+  const committedFrame = useRef(frame)
+  useLayoutEffect(() => {
+    committedFrame.current = frame
+  }, [frame])
+  const setFileTabs = useCallback(
+    (update: (prev: FileWorkspaceTab[]) => FileWorkspaceTab[]) => {
+      issuedWrites.current++
+      setFrame((prev) => ({ tabs: update(prev.tabs), writes: prev.writes + 1 }))
+    },
+    []
+  )
   const [normalActiveFileTabId, setNormalActiveFileTabId] = useState<
     string | null
   >(null)
@@ -987,10 +908,15 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     WorkspaceTabTransferLock[]
   >([])
   const transferLocksRef = useRef<WorkspaceTabTransferLock[]>([])
+  const stagingRef = useRef(new IncomingStaging<FileWorkspaceTab>())
+  const epochsRef = useRef(new Map<string, number>())
   const isTransferLocked = useCallback((tabId: string) => {
-    return transferLocksRef.current.some((lock) => lock.tabId === tabId)
+    return (
+      stagingRef.current.hasTab(tabId) ||
+      transferLocksRef.current.some((lock) => lock.tabId === tabId)
+    )
   }, [])
-  // 交接快照要读最新的预览标记（harvest 是稳定回调，不能捕获渲染值）。
+  // 交接快照从最近一次提交读取预览标记。
   const previewFileTabIdsRef = useRef<Set<string>>(new Set())
   // The column maximized over the other one, if either: the files overlay the
   // conversation, or the conversation overlays the files. One slot, so the
@@ -1032,6 +958,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   // guardrail's least-recently-active eviction order.
   const tabRecencyRef = useRef<string[]>([])
   const composingFileTabIdsRef = useRef<Set<string>>(new Set())
+  const savingRef = useRef(new Set<string>())
   const deferredSaveTabsRef = useRef<Map<string, { force?: boolean }>>(
     new Map()
   )
@@ -1039,11 +966,11 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     ((tabId: string, options?: { force?: boolean }) => Promise<boolean>) | null
   >(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     fileTabsRef.current = fileTabs
   }, [fileTabs])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     previewFileTabIdsRef.current = previewFileTabIds
   }, [previewFileTabIds])
 
@@ -1307,7 +1234,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         })
       }
     },
-    [setActiveFileTabId, activateFilePane]
+    [setFileTabs, setActiveFileTabId, activateFilePane]
   )
 
   const browserTabRecord = useCallback(
@@ -1490,10 +1417,11 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       return record.id
     },
     [
-      setActiveFileTabId,
-      activateFilePane,
-      activateTab,
       browserTabRecord,
+      activateTab,
+      setActiveFileTabId,
+      setFileTabs,
+      activateFilePane,
       seedLoadingTab,
     ]
   )
@@ -1533,6 +1461,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         (opener?.kind === "browser" && opener.browser.remote === true) ||
           remoteConnectionOfProfile(params.profile) !== null
       )
+      if (isTransferLocked(record.id)) return record.id
       setFileTabs((prev) => {
         if (prev.some((tab) => tab.id === record.id)) return prev
         const idx = prev.findIndex((tab) => tab.id === openerId)
@@ -1552,7 +1481,13 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         activateFilePane()
       return record.id
     },
-    [setActiveFileTabId, activateFilePane, browserTabRecord]
+    [
+      browserTabRecord,
+      isTransferLocked,
+      setFileTabs,
+      setActiveFileTabId,
+      activateFilePane,
+    ]
   )
 
   const restoreBrowserTabs = useCallback(
@@ -1614,7 +1549,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return records.length === 0 ? prev : [...prev, ...records]
       })
     },
-    [browserTabRecord]
+    [browserTabRecord, setFileTabs]
   )
 
   // A deleted profile has no store any more. Its loaded tabs are closed by
@@ -1636,6 +1571,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
           // close it with the rest of the profile.
           const dormantOrphan = (tab: FileWorkspaceTab) =>
             tab.kind === "browser" &&
+            !isTransferLocked(tab.id) &&
             !browserProfileExists(prefs, tab.browser.profile) &&
             getBrowserTabState(tab.id) === null &&
             !hasSurfaceClaim(browserTabBackendId(tab.id) ?? "")
@@ -1674,7 +1610,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
           return next
         })
       }),
-    []
+    [isTransferLocked, setFileTabs]
   )
 
   const suspendBrowserTab = useCallback(
@@ -1753,7 +1689,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       releaseBrowserTab(tabId, { suspending: true })
       return true
     },
-    [setActiveFileTabId, isTransferLocked]
+    [isTransferLocked, setFileTabs, setActiveFileTabId]
   )
 
   const setBrowserTabDevice = useCallback(
@@ -1777,26 +1713,29 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return prev.map((t) => (t.id === tabId ? { ...tab, browser } : t))
       })
     },
-    [isTransferLocked]
+    [isTransferLocked, setFileTabs]
   )
 
   // Mark an existing tab as refreshing. Preserves content / originalContent /
   // modifiedContent / gitBaseContent / savedContent / etag / mtimeMs /
   // isDirty / readonly / lineEnding. Clears any prior error state.
-  const markTabRefreshing = useCallback((tabId: string) => {
-    setFileTabs((prev) =>
-      prev.map((tab) =>
-        tab.id === tabId
-          ? {
-              ...tab,
-              loading: true,
-              saveState: "idle",
-              saveError: null,
-            }
-          : tab
+  const markTabRefreshing = useCallback(
+    (tabId: string) => {
+      setFileTabs((prev) =>
+        prev.map((tab) =>
+          tab.id === tabId
+            ? {
+                ...tab,
+                loading: true,
+                saveState: "idle",
+                saveError: null,
+              }
+            : tab
+        )
       )
-    )
-  }, [])
+    },
+    [setFileTabs]
+  )
 
   // Reset an errored tab to a clean cold-load state. The previous error
   // message is currently stored in `content`; clear it so the next load
@@ -1821,7 +1760,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         )
       )
     },
-    []
+    [setFileTabs]
   )
 
   // Replace an entire tab atomically. Used for synchronous content sources
@@ -1829,6 +1768,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   // the final content.
   const replaceTabContent = useCallback(
     (nextTab: FileWorkspaceTab) => {
+      if (isTransferLocked(nextTab.id)) return
       useFolderTabsStore
         .getState()
         .addFile(nextTab.id, openingScope(nextTab.folderId))
@@ -1842,7 +1782,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       setActiveFileTabId(nextTab.id)
       activateFilePane()
     },
-    [setActiveFileTabId, activateFilePane]
+    [isTransferLocked, setFileTabs, setActiveFileTabId, activateFilePane]
   )
 
   // Orchestrates the "I want to start (or restart) a load for this tab" flow.
@@ -1920,6 +1860,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   // (git state changes), so we always refetch — but non-destructively.
   const beginDiffLoad = useCallback(
     (seed: FileWorkspaceTab): { skip: true } | { skip: false; gen: number } => {
+      if (isTransferLocked(seed.id)) return { skip: true }
       if (inFlightLoadsRef.current.has(seed.id)) {
         activateTab(seed.id)
         return { skip: true }
@@ -1942,6 +1883,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     [
       activateTab,
       beginFetchGeneration,
+      isTransferLocked,
       markErrorRetry,
       markTabRefreshing,
       seedLoadingTab,
@@ -1972,7 +1914,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         )
       )
     },
-    []
+    [setFileTabs]
   )
 
   const rejectTab = useCallback(
@@ -1994,7 +1936,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         )
       )
     },
-    [resolveTab, t]
+    [resolveTab, setFileTabs, t]
   )
 
   const resolveRichDiffTab = useCallback(
@@ -2012,7 +1954,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         )
       )
     },
-    []
+    [setFileTabs]
   )
 
   const resolveImageDiffTab = useCallback(
@@ -2025,7 +1967,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         )
       )
     },
-    []
+    [setFileTabs]
   )
 
   const consumePendingFileReveal = useCallback((requestId: number) => {
@@ -2046,6 +1988,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       const io = splitAbsPath(absPath)
       if (!io) return
       const tabId = buildFileTabId({ kind: "file", path: absPath })
+      if (isTransferLocked(tabId)) return
       const existing = fileTabsRef.current.find((t) => t.id === tabId)
       if (!existing || existing.kind !== "file") return
       if (existing.isDirty) return
@@ -2120,8 +2063,10 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     [
       beginFetchGeneration,
       fetchGitBase,
+      isTransferLocked,
       markTabRefreshing,
       rejectTab,
+      setFileTabs,
       settleFetch,
       t,
     ]
@@ -2131,44 +2076,53 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   // reload (clean) or a conflict prompt (dirty). The watcher calls this for
   // dirty non-active tabs when an external change is observed, since silently
   // reloading would discard the user's unsaved edits.
-  const markTabsStale = useCallback((rawPath: string) => {
-    const tabId = buildFileTabId({
-      kind: "file",
-      path: normalizeAbsPath(rawPath),
-    })
-    setFileTabs((prev) => {
-      const idx = prev.findIndex((tab) => tab.id === tabId)
-      if (idx < 0) return prev
-      const tab = prev[idx]
-      if (tab.stale === true) return prev
-      const updated = [...prev]
-      updated[idx] = { ...tab, stale: true }
-      return updated
-    })
-  }, [])
+  const markTabsStale = useCallback(
+    (rawPath: string) => {
+      const tabId = buildFileTabId({
+        kind: "file",
+        path: normalizeAbsPath(rawPath),
+      })
+      if (isTransferLocked(tabId)) return
+      setFileTabs((prev) => {
+        const idx = prev.findIndex((tab) => tab.id === tabId)
+        if (idx < 0) return prev
+        const tab = prev[idx]
+        if (tab.stale === true) return prev
+        const updated = [...prev]
+        updated[idx] = { ...tab, stale: true }
+        return updated
+      })
+    },
+    [isTransferLocked, setFileTabs]
+  )
 
   // Batch variant for the watcher's lazy background pass: N affected
   // background tabs cost ONE setState and zero disk reads. Patches ONLY
   // the `stale` flag — never content or any other field — so it composes
   // safely with concurrent keystroke updaters in the same React batch.
-  const markTabsStaleBatch = useCallback((rawPaths: string[]) => {
-    if (rawPaths.length === 0) return
-    const tabIds = new Set(
-      rawPaths.map((rawPath) =>
-        buildFileTabId({ kind: "file", path: normalizeAbsPath(rawPath) })
+  const markTabsStaleBatch = useCallback(
+    (rawPaths: string[]) => {
+      if (rawPaths.length === 0) return
+      const tabIds = new Set(
+        rawPaths
+          .map((rawPath) =>
+            buildFileTabId({ kind: "file", path: normalizeAbsPath(rawPath) })
+          )
+          .filter((id) => !isTransferLocked(id))
       )
-    )
-    setFileTabs((prev) => {
-      let changed = false
-      const next = prev.map((tab) => {
-        if (!tabIds.has(tab.id) || tab.kind !== "file") return tab
-        if (tab.stale === true) return tab
-        changed = true
-        return { ...tab, stale: true }
+      setFileTabs((prev) => {
+        let changed = false
+        const next = prev.map((tab) => {
+          if (!tabIds.has(tab.id) || tab.kind !== "file") return tab
+          if (tab.stale === true) return tab
+          changed = true
+          return { ...tab, stale: true }
+        })
+        return changed ? next : prev
       })
-      return changed ? next : prev
-    })
-  }, [])
+    },
+    [isTransferLocked, setFileTabs]
+  )
 
   // Write a prefetched FileEditContent into the matching tab. The change-
   // detection watcher uses this after its resolver has already read the
@@ -2200,6 +2154,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
 
       const gen = beginFetchGeneration(tabId)
       const fetchedEtag = fetched.etag
+      const epoch = epochsRef.current.get(tabId)
 
       // Atomic write: refuses the apply if the tab became dirty between
       // our outer existence check and the actual commit (e.g. user typed
@@ -2254,6 +2209,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
             15_000,
             t("previewRequestTimedOut")
           )
+          if (isTransferLocked(tabId) || epochsRef.current.get(tabId) !== epoch)
+            return
           setFileTabs((prev) =>
             prev.map((tab) => {
               if (tab.id !== tabId || tab.kind !== "file") return tab
@@ -2269,7 +2226,14 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         }
       })()
     },
-    [beginFetchGeneration, fetchGitBase, settleFetch, t, isTransferLocked]
+    [
+      isTransferLocked,
+      beginFetchGeneration,
+      setFileTabs,
+      settleFetch,
+      fetchGitBase,
+      t,
+    ]
   )
 
   // Mark a clean open tab as load-failed. Used by the change-detection
@@ -2311,7 +2275,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       )
       settleFetch(tabId, gen)
     },
-    [beginFetchGeneration, settleFetch, t, isTransferLocked]
+    [isTransferLocked, beginFetchGeneration, setFileTabs, settleFetch, t]
   )
 
   const openFilePreview = useCallback(
@@ -2331,6 +2295,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         (typeof targetScope === "number" ? targetScope : undefined)
       const absPath = await resolveOpenAbsolutePath(rawPath, targetFolderId)
       if (!absPath) return null
+      if (isTransferLocked(buildFileTabId({ kind: "file", path: absPath })))
+        return null
       const io = splitAbsPath(absPath)
       if (!io) return null
       // The load runs in an inner closure purely so every early `return`
@@ -2487,8 +2453,10 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     [
       decideLoad,
       fetchGitBase,
+      isTransferLocked,
       rejectTab,
       resolveOpenAbsolutePath,
+      setFileTabs,
       settleFetch,
       t,
     ]
@@ -3026,6 +2994,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   const enqueueExternalConflict = useCallback(
     (conflict: WorkspaceExternalConflict, options?: { force?: boolean }) => {
       const key = conflictKey(conflict.path)
+      if (isTransferLocked(buildFileTabId({ kind: "file", path: key }))) return
       const shown = conflictSignatureByKeyRef.current.get(key)
       if (!options?.force && shown === conflict.signature) return
       conflictSignatureByKeyRef.current.set(key, conflict.signature)
@@ -3039,7 +3008,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return [...prev, conflict]
       })
     },
-    []
+    [isTransferLocked]
   )
 
   // Dequeue the current head. `clearSignature` re-arms the dedup so the
@@ -3127,7 +3096,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       fileTabsRef.current = updateTabs(fileTabsRef.current)
       setFileTabs(updateTabs)
     },
-    [isTransferLocked]
+    [isTransferLocked, setFileTabs]
   )
 
   const updateActiveFileContent = useCallback(
@@ -3159,126 +3128,139 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
 
       const io = splitAbsPath(tab.path)
       if (!io) return false
-
-      // Divergence guard (covers EVERY write path — manual save, 5s
-      // autosave, blur/switch/close saves — because they all funnel here):
-      // `stale` means the watcher observed an external change this buffer
-      // has not reconciled against; a file OUTSIDE every registered folder
-      // has no watcher at all, so its saves ALWAYS pre-verify. Never write
-      // blindly: an equal etag proves the flag was spurious (our own save
-      // echo) and the save proceeds; a different etag is a real divergence
-      // — surface the conflict prompt and refuse the save. `force: true`
-      // (the conflict dialog's own overwrite path) bypasses.
-      const unwatched = !findOwningFolder(
-        tab.path,
-        useAppWorkspaceStore.getState().allFolders
+      if (savingRef.current.has(tabId)) return false
+      savingRef.current.add(tabId)
+      setFileTabs((prev) =>
+        prev.map((candidate) =>
+          candidate.id === tabId
+            ? { ...candidate, saveState: "saving", saveError: null }
+            : candidate
+        )
       )
-      if ((tab.stale || unwatched) && !options?.force) {
-        try {
-          const latest = await readFileForEdit(io.rootPath, io.ioPath)
-          if ((latest.etag ?? null) !== (tab.etag ?? null)) {
-            // Forced: the user just asked to save and the save is being
-            // refused — the dialog must re-appear even if this divergence
-            // was announced before and dismissed/compared.
-            enqueueExternalConflict(
-              {
-                path: tab.path,
-                diskContent: latest.content,
-                unsavedContent: tab.content,
-                signature: latest.etag ?? "",
-              },
-              { force: true }
+      try {
+        // Divergence guard (covers EVERY write path — manual save, 5s
+        // autosave, blur/switch/close saves — because they all funnel here):
+        // `stale` means the watcher observed an external change this buffer
+        // has not reconciled against; a file OUTSIDE every registered folder
+        // has no watcher at all, so its saves ALWAYS pre-verify. Never write
+        // blindly: an equal etag proves the flag was spurious (our own save
+        // echo) and the save proceeds; a different etag is a real divergence
+        // — surface the conflict prompt and refuse the save. `force: true`
+        // (the conflict dialog's own overwrite path) bypasses.
+        const unwatched = !findOwningFolder(
+          tab.path,
+          useAppWorkspaceStore.getState().allFolders
+        )
+        if ((tab.stale || unwatched) && !options?.force) {
+          try {
+            const latest = await readFileForEdit(io.rootPath, io.ioPath)
+            if ((latest.etag ?? null) !== (tab.etag ?? null)) {
+              // Forced: the user just asked to save and the save is being
+              // refused — the dialog must re-appear even if this divergence
+              // was announced before and dismissed/compared.
+              enqueueExternalConflict(
+                {
+                  path: tab.path,
+                  diskContent: latest.content,
+                  unsavedContent: tab.content,
+                  signature: latest.etag ?? "",
+                },
+                { force: true }
+              )
+              setFileTabs((prev) =>
+                prev.map((candidate) =>
+                  candidate.id === tabId
+                    ? { ...candidate, saveState: "idle" }
+                    : candidate
+                )
+              )
+              return false
+            }
+          } catch (error) {
+            // Disk unreadable (deleted/locked). Keep the dirty buffer and
+            // fail the save visibly; the user decides via the error state.
+            const message = toErrorMessage(error)
+            setFileTabs((prev) =>
+              prev.map((candidate) =>
+                candidate.id === tabId
+                  ? { ...candidate, saveState: "error", saveError: message }
+                  : candidate
+              )
             )
             return false
           }
+        }
+
+        const contentAtSaveStart = tab.content
+        const expectedEtag = options?.force ? null : (tab.etag ?? null)
+
+        try {
+          const result = await withTimeout(
+            saveFileContent(
+              io.rootPath,
+              io.ioPath,
+              contentAtSaveStart,
+              expectedEtag
+            ),
+            20_000,
+            t("saveRequestTimedOut")
+          )
+
+          // One-shot echo record: the watcher will see this write as a
+          // change event; suppress that single event for this path.
+          recordSelfWriteEcho(tab.path, result.etag)
+
+          setFileTabs((prev) =>
+            prev.map((candidate) => {
+              if (candidate.id !== tabId || candidate.kind !== "file") {
+                return candidate
+              }
+
+              const savedContent = contentAtSaveStart
+              return {
+                ...candidate,
+                etag: result.etag,
+                mtimeMs: result.mtime_ms,
+                readonly: result.readonly,
+                lineEnding: result.line_ending,
+                savedContent,
+                isDirty: candidate.content !== savedContent,
+                // An optimistic-locked save succeeding means the buffer IS
+                // the disk state now — any prior stale flag is resolved.
+                stale: false,
+                saveState: "idle",
+                saveError: null,
+              }
+            })
+          )
+
+          return true
         } catch (error) {
-          // Disk unreadable (deleted/locked). Keep the dirty buffer and
-          // fail the save visibly; the user decides via the error state.
           const message = toErrorMessage(error)
           setFileTabs((prev) =>
             prev.map((candidate) =>
               candidate.id === tabId
-                ? { ...candidate, saveState: "error", saveError: message }
+                ? {
+                    ...candidate,
+                    saveState: "error",
+                    saveError: message,
+                  }
                 : candidate
             )
           )
           return false
         }
-      }
-
-      const contentAtSaveStart = tab.content
-      const expectedEtag = options?.force ? null : (tab.etag ?? null)
-
-      setFileTabs((prev) =>
-        prev.map((candidate) =>
-          candidate.id === tabId
-            ? {
-                ...candidate,
-                saveState: "saving",
-                saveError: null,
-              }
-            : candidate
-        )
-      )
-
-      try {
-        const result = await withTimeout(
-          saveFileContent(
-            io.rootPath,
-            io.ioPath,
-            contentAtSaveStart,
-            expectedEtag
-          ),
-          20_000,
-          t("saveRequestTimedOut")
-        )
-
-        // One-shot echo record: the watcher will see this write as a
-        // change event; suppress that single event for this path.
-        recordSelfWriteEcho(tab.path, result.etag)
-
-        setFileTabs((prev) =>
-          prev.map((candidate) => {
-            if (candidate.id !== tabId || candidate.kind !== "file") {
-              return candidate
-            }
-
-            const savedContent = contentAtSaveStart
-            return {
-              ...candidate,
-              etag: result.etag,
-              mtimeMs: result.mtime_ms,
-              readonly: result.readonly,
-              lineEnding: result.line_ending,
-              savedContent,
-              isDirty: candidate.content !== savedContent,
-              // An optimistic-locked save succeeding means the buffer IS
-              // the disk state now — any prior stale flag is resolved.
-              stale: false,
-              saveState: "idle",
-              saveError: null,
-            }
-          })
-        )
-
-        return true
-      } catch (error) {
-        const message = toErrorMessage(error)
-        setFileTabs((prev) =>
-          prev.map((candidate) =>
-            candidate.id === tabId
-              ? {
-                  ...candidate,
-                  saveState: "error",
-                  saveError: message,
-                }
-              : candidate
-          )
-        )
-        return false
+      } finally {
+        savingRef.current.delete(tabId)
       }
     },
-    [enqueueExternalConflict, recordSelfWriteEcho, t, isTransferLocked]
+    [
+      isTransferLocked,
+      setFileTabs,
+      enqueueExternalConflict,
+      t,
+      recordSelfWriteEcho,
+    ]
   )
 
   useEffect(() => {
@@ -3295,8 +3277,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       composingFileTabIdsRef.current.delete(tabId)
       const deferredOptions = deferredSaveTabsRef.current.get(tabId)
       if (!deferredOptions) return
-      deferredSaveTabsRef.current.delete(tabId)
       queueMicrotask(() => {
+        deferredSaveTabsRef.current.delete(tabId)
         void saveFileTabRef.current?.(tabId, deferredOptions)
       })
     },
@@ -3322,6 +3304,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       const tabPath = tab.path
       const io = splitAbsPath(tabPath)
       if (!io) return
+      const gen = beginFetchGeneration(tabId)
 
       setFileTabs((prev) =>
         prev.map((candidate) =>
@@ -3345,6 +3328,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
           15_000,
           t("reloadRequestTimedOut")
         )
+        if (!settleFetch(tabId, gen)) return
         setFileTabs((prev) =>
           prev.map((candidate) =>
             candidate.id === tabId
@@ -3370,6 +3354,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
           )
         )
       } catch (error) {
+        if (!settleFetch(tabId, gen)) return
         const message = toErrorMessage(error)
         setFileTabs((prev) =>
           prev.map((candidate) =>
@@ -3385,7 +3370,14 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         )
       }
     },
-    [fetchGitBase, t, isTransferLocked]
+    [
+      isTransferLocked,
+      beginFetchGeneration,
+      setFileTabs,
+      fetchGitBase,
+      t,
+      settleFetch,
+    ]
   )
 
   const reloadActiveFile = useCallback(async () => {
@@ -3508,11 +3500,12 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       })
     },
     [
-      setActiveFileTabId,
+      isTransferLocked,
+      setFileTabs,
+      t,
       activateConversationPane,
       activateFilePane,
-      t,
-      isTransferLocked,
+      setActiveFileTabId,
     ]
   )
 
@@ -3583,7 +3576,13 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return updated
       })
     },
-    [activateConversationPane, activateFilePane, t, isTransferLocked]
+    [
+      t,
+      setFileTabs,
+      isTransferLocked,
+      activateConversationPane,
+      activateFilePane,
+    ]
   )
 
   const closeOtherFileTabs = useCallback(
@@ -3593,6 +3592,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return
       }
       setFileTabs((prev) => {
+        if (prev.some((tab) => tab.id !== tabId && isTransferLocked(tab.id)))
+          return prev
         const remaining = prev.filter((tab) => tab.id === tabId)
         if (remaining.length === 0) return prev
 
@@ -3621,7 +3622,14 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return remaining
       })
     },
-    [setActiveFileTabId, activateFilePane, closeScopeFileTabs, t]
+    [
+      setFileTabs,
+      closeScopeFileTabs,
+      setActiveFileTabId,
+      activateFilePane,
+      isTransferLocked,
+      t,
+    ]
   )
 
   const closeAllFileTabs = useCallback(() => {
@@ -3630,13 +3638,13 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       return
     }
     setFileTabs((prev) => {
+      if (prev.some((tab) => isTransferLocked(tab.id))) return prev
       if (prev.some(isDirtyFileTab)) {
         const confirmed = window.confirm(t("confirmCloseAllDirtyTabs"))
         if (!confirmed) return prev
       }
 
       for (const [tab, slot] of batchCloseSlots(prev)) {
-        if (isTransferLocked(tab.id)) return prev
         const closed = snapshotFileTab(tab, slot)
         if (closed) pushClosedTab(closed)
         if (tab.kind === "browser") {
@@ -3653,21 +3661,34 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       return []
     })
   }, [
+    setFileTabs,
+    closeScopeFileTabs,
     setActiveFileTabId,
     activateConversationPane,
-    closeScopeFileTabs,
-    t,
     isTransferLocked,
+    t,
   ])
 
-  const reorderFileTabs = useCallback((tabs: FileWorkspaceTab[]) => {
-    const folderTabs = useFolderTabsStore.getState()
-    if (folderTabs.enabled) {
-      folderTabs.reorderFiles(tabs.map((tab) => tab.id))
-      return
-    }
-    setFileTabs(tabs)
-  }, [])
+  const reorderFileTabs = useCallback(
+    (tabs: FileWorkspaceTab[]) => {
+      const folderTabs = useFolderTabsStore.getState()
+      if (folderTabs.enabled) {
+        folderTabs.reorderFiles(tabs.map((tab) => tab.id))
+        return
+      }
+      setFileTabs((prev) => {
+        const byId = new Map(prev.map((tab) => [tab.id, tab]))
+        if (
+          tabs.length !== byId.size ||
+          new Set(tabs.map((tab) => tab.id)).size !== byId.size ||
+          tabs.some((tab) => !byId.has(tab.id))
+        )
+          return prev
+        return tabs.map((tab) => byId.get(tab.id)!)
+      })
+    },
+    [setFileTabs]
+  )
 
   const activeFileTab = useMemo(
     () => fileTabs.find((tab) => tab.id === activeFileTabId) ?? null,
@@ -3697,6 +3718,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       .filter(
         (tab) =>
           tab.kind === "file" &&
+          !isTransferLocked(tab.id) &&
           tab.id !== activeFileTabId &&
           !tab.isDirty &&
           !tab.loading &&
@@ -3725,6 +3747,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     setFileTabs((prev) =>
       prev.map((tab) => {
         if (!toUnload.has(tab.id) || tab.kind !== "file") return tab
+        if (isTransferLocked(tab.id)) return tab
         // Atomic re-check: a keystroke/save enqueued in the same batch
         // must win over the eviction.
         if (tab.isDirty || tab.loading || tab.saveState === "saving") {
@@ -3739,7 +3762,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         }
       })
     )
-  }, [fileTabs, activeFileTabId])
+  }, [fileTabs, activeFileTabId, setFileTabs, isTransferLocked])
 
   // Once the active tab is clean and settled (e.g. the user reloaded, or a
   // successful save resolved the divergence), any conflict recorded for
@@ -3782,41 +3805,76 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
     consumeSelfWriteEcho,
   })
 
-  const toggleFileTabPreview = useCallback((tabId: string) => {
-    setPreviewFileTabIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(tabId)) {
-        next.delete(tabId)
-      } else {
-        next.add(tabId)
-      }
-      return next
-    })
-  }, [])
+  const toggleFileTabPreview = useCallback(
+    (tabId: string) => {
+      if (isTransferLocked(tabId)) return
+      flushSync(() =>
+        setPreviewFileTabIds((prev) => {
+          const next = new Set(prev)
+          if (next.has(tabId)) {
+            next.delete(tabId)
+          } else {
+            next.add(tabId)
+          }
+          return next
+        })
+      )
+    },
+    [isTransferLocked]
+  )
 
   // ── 跨窗口页签交接 ─────────────────────────────────────────
-  //
-  // 源先冻结、目标只暂存、原生 reparent 后目标才提交、源最后才移除原件。
-  // 每个动作同步返回是否成功；任何一步失败都只回滚这一步，源原页签始终
-  // 留着。冻结期间所有写路径（编辑/保存/重载/关闭/加载回填）都被拒绝。
   type PreparedTransferOf = PreparedTransfer<FileWorkspaceTab>
-  type PreparedState = {
-    tabId: string
-    transferId: string
-    epoch: number
-    snapshot: WorkspaceTabTransfer
-    index: number
-    sourceWindowId: string
-  }
-  const preparedRef = useRef<Map<string, PreparedState>>(new Map())
-  const stagingRef = useRef(new IncomingStaging<FileWorkspaceTab>())
-  // 每个 stagingToken 的目标浏览器预置信息：只有在原生 reparent 成功、
-  // state 和 claim 都已经写入目标后，commit 才允许放出这个页签。
-  const hydratedRef = useRef<
-    Map<string, import("@/lib/browser/types").BrowserTabState>
-  >(new Map())
-  const epochsRef = useRef<Map<string, number>>(new Map())
+  type Ticket = Pick<
+    WorkspaceTabTransferLock,
+    "tabId" | "epoch" | "sourceWindowId"
+  >
+  const preparedRef = useRef(new Map<string, Ticket>())
+  const retiredRef = useRef(new Map<string, Ticket>())
+  const hydratedRef = useRef(new Map<string, BrowserTabState | null>())
+  const publishedRef = useRef(
+    new Map<string, Ticket & { windowId: string; index: number }>()
+  )
+  const abortedIncomingRef = useRef(new Set<string>())
+  const publishingRef = useRef(new Set<string>())
 
+  // 只有这次插入的记录实际挂载，才写入浏览器 store；在子组件的被动
+  // effect 发起原生创建前完成。迟到的 abort 不会清除已发布页面的 claim。
+  useLayoutEffect(() => {
+    for (const token of publishingRef.current) {
+      const staged = stagingRef.current.get(token)
+      if (!staged) continue
+      const record = staged.snapshot.tab
+      const index = fileTabs.indexOf(record)
+      if (index < 0) continue
+      if (staged.snapshot.preview) {
+        setPreviewFileTabIds((prev) =>
+          prev.has(record.id) ? prev : new Set(prev).add(record.id)
+        )
+      }
+      if (record.kind === "browser") {
+        const state = hydratedRef.current.get(token)
+        const backendId = browserTabBackendId(record.id)!
+        if (state) {
+          claimSurfaceCreation(backendId)
+          setBrowserTabState(state)
+        } else {
+          forgetSurfaceCreation(backendId)
+          removeBrowserTabState(record.id)
+        }
+      }
+      publishedRef.current.set(token, {
+        windowId: staged.windowId,
+        sourceWindowId: staged.sourceWindowId,
+        epoch: staged.sourceEpoch,
+        tabId: record.id,
+        index,
+      })
+      hydratedRef.current.delete(token)
+      stagingRef.current.delete(token)
+      publishingRef.current.delete(token)
+    }
+  }, [fileTabs])
   const addTransferLock = useCallback((lock: WorkspaceTabTransferLock) => {
     flushSync(() => {
       transferLocksRef.current = [...transferLocksRef.current, lock]
@@ -3843,6 +3901,16 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       if (!tab || isTransferLocked(tab.id)) {
         return { ok: false, reason: tab ? "busy" : "unknown" }
       }
+      if (
+        issuedWrites.current !== committedFrame.current.writes ||
+        savingRef.current.has(tab.id) ||
+        inFlightLoadsRef.current.has(tab.id) ||
+        deferredSaveTabsRef.current.has(tab.id) ||
+        (tab.kind === "browser" &&
+          getBrowserCreateOutcome(tab.id)?.kind === "pending")
+      ) {
+        return { ok: false, reason: "busy" }
+      }
       // 加载、保存、输入法组合期间不能转移：这些写操作已经在路上，冻结
       // 也拦不住它们完成后的回填。
       // 浏览器页签的 `loading` 是记录创建时的占位标记（页面加载由 live
@@ -3856,7 +3924,7 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         return { ok: false, reason: "busy" }
       }
       const epoch = (epochsRef.current.get(tab.id) ?? 0) + 1
-      const transferId = newTransferId()
+      const transferId = randomUUID()
       const snapshot: WorkspaceTabTransfer = {
         tab: transferredRecord(tab),
         preview: previewFileTabIdsRef.current.has(tab.id),
@@ -3870,7 +3938,8 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         index,
       }
       preparedRef.current.set(transferId, {
-        ...prepared,
+        tabId: tab.id,
+        epoch,
         sourceWindowId: params.windowId,
       })
       epochsRef.current.set(tab.id, epoch)
@@ -3896,16 +3965,37 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       if (
         !hasWindowId(params?.windowId) ||
         !hasWindowId(params?.sourceWindowId) ||
+        params.windowId === params.sourceWindowId ||
         !prepared ||
         !hasWindowId(prepared.transferId) ||
         !isTransferableRecord(prepared.snapshot?.tab) ||
+        prepared.tabId !== prepared.snapshot.tab.id ||
+        !Number.isSafeInteger(prepared.epoch) ||
+        prepared.epoch <= 0 ||
         (params.index != null && !Number.isInteger(params.index))
       ) {
         return { ok: false, reason: "invalid" }
       }
-      const stagingToken = newStagingToken()
-      const result = stagingRef.current.stage({
-        stagingToken,
+      const stagingToken = prepared.transferId
+      const published = publishedRef.current.get(stagingToken)
+      if (published) {
+        return published.windowId === params.windowId &&
+          published.tabId === prepared.tabId &&
+          published.sourceWindowId === params.sourceWindowId &&
+          published.epoch === prepared.epoch
+          ? { ok: true, stagingToken }
+          : { ok: false, reason: "invalid" }
+      }
+      if (abortedIncomingRef.current.has(stagingToken))
+        return { ok: false, reason: "invalid" }
+      if (
+        !stagingRef.current.get(stagingToken) &&
+        (issuedWrites.current !== committedFrame.current.writes ||
+          inFlightLoadsRef.current.has(prepared.tabId))
+      )
+        return { ok: false, reason: "collision" }
+      return stagingRef.current.stage({
+        windowId: params.windowId,
         transferId: prepared.transferId,
         sourceWindowId: params.sourceWindowId,
         sourceEpoch: prepared.epoch,
@@ -3913,185 +4003,137 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
         index: params.index,
         occupiedTabIds: new Set(fileTabsRef.current.map((tab) => tab.id)),
       })
-      return result
     },
     []
   )
 
   const hydrateBrowserHandoff = useCallback(
-    (params: {
+    ({
+      stagingToken,
+      state,
+    }: {
       stagingToken: string
-      state: import("@/lib/browser/types").BrowserTabState
+      state: BrowserTabState | null
     }): WorkspaceTabHydrateResult => {
-      const staged = stagingRef.current.get(params?.stagingToken)
-      if (!staged || !params?.state) return { ok: false, reason: "invalid" }
-      const record = staged.snapshot.tab
-      if (record.kind !== "browser") return { ok: false, reason: "invalid" }
-      const backendId = browserTabBackendId(record.id)
-      if (!backendId || params.state.tabId !== backendId) {
+      const staged = stagingRef.current.get(stagingToken)
+      if (
+        !staged ||
+        staged.snapshot.tab.kind !== "browser" ||
+        (state !== null &&
+          (state?.tabId !== browserTabBackendId(staged.snapshot.tab.id) ||
+            state.ownerWindow !== staged.windowId))
+      )
         return { ok: false, reason: "invalid" }
-      }
-      // 只预置状态/claim，不创建 native page、不 browserClose。目标宿主看到
-      // 已有 state 就不会重复 open_tab；claim 防止 StrictMode 二次创建。
-      setBrowserTabState(params.state)
-      if (!hasSurfaceClaim(backendId)) claimSurfaceCreation(backendId)
-      hydratedRef.current.set(params.stagingToken, params.state)
+      hydratedRef.current.set(stagingToken, state)
       return { ok: true }
     },
     []
   )
 
   const commitIncomingWorkspaceTab = useCallback(
-    (params: {
+    ({
+      windowId,
+      stagingToken,
+    }: {
       windowId: string
       stagingToken: string
     }): WorkspaceTabCommitResult => {
-      if (!hasWindowId(params?.windowId))
-        return { ok: false, reason: "invalid" }
-      const staged = stagingRef.current.get(params?.stagingToken)
+      const completed = () => {
+        const done = publishedRef.current.get(stagingToken)
+        return done?.windowId === windowId
+          ? { ok: true as const, tabId: done.tabId, index: done.index }
+          : null
+      }
+      const prior = completed()
+      if (prior) return prior
+      const staged = stagingRef.current.get(stagingToken)
       if (!staged) return { ok: false, reason: "missing" }
+      if (staged.windowId !== windowId) return { ok: false, reason: "invalid" }
       const record = staged.snapshot.tab
-      if (!isTransferableRecord(record)) return { ok: false, reason: "invalid" }
-      if (fileTabsRef.current.some((tab) => tab.id === record.id)) {
-        return { ok: false, reason: "collision" }
-      }
       if (
-        record.kind === "browser" &&
-        !hydratedRef.current.has(params.stagingToken)
-      ) {
-        // 没有预置 live state/claim 时提交，只会让目标按 URL 重建页面，
-        // 丢掉表单、JS 状态和 history。
+        issuedWrites.current !== committedFrame.current.writes ||
+        committedFrame.current.tabs.some((tab) => tab.id === record.id)
+      )
+        return { ok: false, reason: "collision" }
+      if (record.kind === "browser" && !hydratedRef.current.has(stagingToken))
         return { ok: false, reason: "browserNotHydrated" }
-      }
-      const at =
-        staged.index == null
-          ? fileTabsRef.current.length
-          : Math.max(0, Math.min(staged.index, fileTabsRef.current.length))
-      // 在同一批 updater 里判定占用：StrictMode 或排队重放不会插入第二份。
-      // 用返回值记录是否真的提交成功，绝不返回虚假 receipt。
-      let committed = false
-      let conflict = false
+      publishingRef.current.add(stagingToken)
       flushSync(() => {
         setFileTabs((prev) => {
-          if (prev.some((tab) => tab.id === record.id)) {
-            conflict = true
-            return prev
-          }
-          committed = true
+          if (prev.some((tab) => tab.id === record.id)) return prev
+          const at = Math.max(
+            0,
+            Math.min(staged.index ?? prev.length, prev.length)
+          )
           return [...prev.slice(0, at), record, ...prev.slice(at)]
         })
       })
-      if (!committed)
-        return { ok: false, reason: conflict ? "collision" : "invalid" }
-      if (staged.snapshot.preview) {
-        setPreviewFileTabIds((prev) => {
-          if (prev.has(record.id)) return prev
-          const next = new Set(prev)
-          next.add(record.id)
-          return next
-        })
-      }
-      useFolderTabsStore
-        .getState()
-        .addFile(record.id, openingScope(record.folderId), false)
-      // 目标提交成功后暂存与预置记录都退役：重放的 commit 不再产出 receipt。
-      stagingRef.current.delete(params.stagingToken)
-      hydratedRef.current.delete(params.stagingToken)
-      return {
-        ok: true,
-        receipt: handoffReceipt(params.windowId, staged.transferId),
-        tabId: record.id,
-        index: at,
-      }
+      const done = completed()
+      if (!done) return { ok: false, reason: "collision" }
+      return done
     },
-    []
+    [setFileTabs]
   )
 
-  const abortIncomingWorkspaceTab = useCallback((stagingToken: string) => {
-    const had = stagingRef.current.get(stagingToken) !== undefined
-    stagingRef.current.delete(stagingToken)
-    hydratedRef.current.delete(stagingToken)
-    return had
+  const abortIncomingWorkspaceTab = useCallback((token: string) => {
+    if (!stagingRef.current.get(token)) return false
+    stagingRef.current.delete(token)
+    hydratedRef.current.delete(token)
+    publishingRef.current.delete(token)
+    abortedIncomingRef.current.add(token)
+    return true
   }, [])
 
   const finishWorkspaceTabHandoff = useCallback(
-    (params: {
+    ({
+      windowId,
+      prepared,
+    }: {
       windowId: string
       prepared: PreparedTransferOf
-      receipt: string
     }): WorkspaceTabReleaseResult => {
-      const accepted = parseHandoffReceipt(params?.receipt)
-      const prepared = params?.prepared
-      if (
-        !accepted ||
-        !prepared ||
-        accepted.harvestId !== prepared.transferId ||
-        !hasWindowId(params?.windowId)
-      ) {
-        return { ok: false, reason: "unconfirmed" }
-      }
-      if (accepted.windowId === params.windowId) {
-        return { ok: false, reason: "sameWindow" }
-      }
-      const ticket = preparedRef.current.get(prepared.transferId)
+      const { tabId, transferId, epoch } = prepared
+      const ticket =
+        preparedRef.current.get(transferId) ??
+        retiredRef.current.get(transferId)
       if (
         !ticket ||
-        ticket.sourceWindowId !== params.windowId ||
-        ticket.epoch !== prepared.epoch ||
-        ticket.tabId !== prepared.tabId ||
-        !sameValue(ticket.snapshot, prepared.snapshot)
-      ) {
-        return { ok: false, reason: "unconfirmed" }
-      }
-      const lock = transferLocksRef.current.find(
-        (item) => item.transferId === prepared.transferId
+        ticket.sourceWindowId !== windowId ||
+        ticket.tabId !== tabId ||
+        ticket.epoch !== epoch
       )
-      if (!lock || lock.epoch !== prepared.epoch) {
         return { ok: false, reason: "unconfirmed" }
-      }
-      // 真正的删除与身份/epoch/值校验必须在同一个 React updater 的 prev
-      // 上完成：这里没有 ref 快照可供绕过，排队的保存/重载更新都会被看到。
-      let removed = false
-      let rejected = false
-      const tabId = prepared.tabId
+      if (retiredRef.current.has(transferId)) return { ok: true, tabId }
+      if (
+        epochsRef.current.get(tabId) !== epoch ||
+        !transferLocksRef.current.some(
+          (lock) => lock.transferId === transferId && lock.tabId === tabId
+        )
+      )
+        return { ok: false, reason: "unconfirmed" }
+      pendingForgetRef.current.add(tabId)
       flushSync(() => {
-        setFileTabs((prev) => {
-          if (!prev.some((tab) => tab.id === tabId)) {
-            rejected = true
-            return prev
-          }
-          const current = prev.find((tab) => tab.id === tabId)!
-          const epoch = epochsRef.current.get(tabId) ?? 0
-          if (
-            epoch !== prepared.epoch ||
-            !sameValue(transferredRecord(current), prepared.snapshot.tab)
-          ) {
-            rejected = true
-            return prev
-          }
-          removed = true
-          return prev.filter((tab) => tab.id !== tabId)
+        setFileTabs((prev) => prev.filter((tab) => tab.id !== tabId))
+        setPreviewFileTabIds((prev) => {
+          if (!prev.has(tabId)) return prev
+          const next = new Set(prev)
+          next.delete(tabId)
+          return next
         })
       })
-      if (!removed) {
-        // 失败保留原件并解锁，上层可以重新 harvest；过期票根作废。
-        preparedRef.current.delete(prepared.transferId)
-        removeTransferLock(prepared.transferId)
-        return { ok: false, reason: rejected ? "changed" : "missing" }
+      if (committedFrame.current.tabs.some((tab) => tab.id === tabId))
+        return { ok: false, reason: "changed" }
+      const backendId = browserTabBackendId(tabId)
+      if (backendId) {
+        forgetSurfaceCreation(backendId)
+        removeBrowserTabState(tabId)
       }
-      preparedRef.current.delete(prepared.transferId)
-      removeTransferLock(prepared.transferId)
-      pendingForgetRef.current.add(tabId)
-      inFlightLoadsRef.current.delete(tabId)
-      setPreviewFileTabIds((prev) => {
-        if (!prev.has(tabId)) return prev
-        const next = new Set(prev)
-        next.delete(tabId)
-        return next
-      })
+      retiredRef.current.set(transferId, ticket)
+      preparedRef.current.delete(transferId)
+      removeTransferLock(transferId)
       return { ok: true, tabId }
     },
-    [removeTransferLock]
+    [removeTransferLock, setFileTabs]
   )
 
   const abortWorkspaceTabHandoff = useCallback(
@@ -4103,99 +4145,6 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       return true
     },
     [removeTransferLock]
-  )
-
-  // 旧三步接口：只作为不能改调用方时的薄包装。receive 等价于 stage，返回
-  // 的 receipt 此时还不能用；正式接线必须换用新的显式 commit/finish 流程。
-  const harvestWorkspaceTab = useCallback(
-    (params: {
-      windowId: string
-      tabId: string
-    }): WorkspaceTabHarvestResult => {
-      const result = prepareWorkspaceTabHandoff(params)
-      if (!result.ok) {
-        return {
-          ok: false,
-          reason: result.reason === "busy" ? "unknown" : "unknown",
-        }
-      }
-      const { prepared } = result
-      return {
-        ok: true,
-        harvestId: prepared.transferId,
-        index: prepared.index,
-        snapshot: prepared.snapshot,
-      }
-    },
-    [prepareWorkspaceTabHandoff]
-  )
-
-  const receiveWorkspaceTab = useCallback(
-    (params: {
-      windowId: string
-      sourceWindowId: string
-      harvestId: string
-      snapshot: WorkspaceTabTransfer
-      index?: number
-    }): WorkspaceTabReceiveResult => {
-      if (!isTransferableRecord(params?.snapshot?.tab)) {
-        return { ok: false, reason: "invalid" }
-      }
-      const staged = stageIncomingWorkspaceTab({
-        windowId: params.windowId,
-        sourceWindowId: params.sourceWindowId,
-        prepared: {
-          transferId: params.harvestId,
-          tabId: params.snapshot?.tab?.id ?? "",
-          epoch: 0,
-          snapshot: params.snapshot,
-          index: params.index ?? 0,
-        },
-        index: params.index,
-      })
-      if (!staged.ok) {
-        return {
-          ok: false,
-          reason: staged.reason === "collision" ? "collision" : "invalid",
-          conflict: fileTabsRef.current.find(
-            (tab) => tab.id === params.snapshot?.tab?.id
-          ),
-        }
-      }
-      return {
-        ok: true,
-        tabId: params.snapshot.tab.id,
-        index: params.index ?? 0,
-        harvestId: params.harvestId,
-        receipt: handoffReceipt(params.windowId, params.harvestId),
-      }
-    },
-    [stageIncomingWorkspaceTab]
-  )
-
-  const releaseWorkspaceTab = useCallback(
-    (params: {
-      windowId: string
-      harvestId: string
-      receipt: string
-    }): WorkspaceTabReleaseResult => {
-      const ticket = preparedRef.current.get(params?.harvestId)
-      if (!ticket) return { ok: false, reason: "unconfirmed" }
-      // 兼容包装没有 prepared 对象，按票根重建；epoch 校验仍在最新
-      // React state updater 内完成。
-      return finishWorkspaceTabHandoff({
-        windowId: params.windowId,
-        prepared: {
-          transferId: params.harvestId,
-          tabId: ticket.tabId,
-          epoch: ticket.epoch,
-          snapshot: ticket.snapshot,
-          index: ticket.index,
-        },
-        receipt: params.receipt,
-      })
-    },
-    [finishWorkspaceTabHandoff]
   )
 
   // Stable for the provider's lifetime: every callback reads mutable state
@@ -4244,9 +4193,6 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       abortIncomingWorkspaceTab,
       finishWorkspaceTabHandoff,
       abortWorkspaceTabHandoff,
-      harvestWorkspaceTab,
-      receiveWorkspaceTab,
-      releaseWorkspaceTab,
     }),
     [
       setActivePane,
@@ -4289,9 +4235,6 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
       abortIncomingWorkspaceTab,
       finishWorkspaceTabHandoff,
       abortWorkspaceTabHandoff,
-      harvestWorkspaceTab,
-      receiveWorkspaceTab,
-      releaseWorkspaceTab,
     ]
   )
 
