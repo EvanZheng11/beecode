@@ -17,7 +17,7 @@ fn offer(source: Endpoint, target: Endpoint, tab_id: &str, now: Instant) -> Tran
         tab_id: tab_id.to_owned(),
         phase: HandoffPhase::Offered,
         snapshot: None,
-        deadline: now + ACTIVE_TTL,
+        deadline: Some(now + ACTIVE_TTL),
     }
 }
 
@@ -127,16 +127,87 @@ fn destruction_clears_only_the_exact_instance_and_never_fabricates_success() {
         }
         transfers.window_closed(endpoint(None), now);
         assert!(transfers.snapshot_bytes > 0);
-        transfers.window_closed(closed, now);
-        assert_eq!(phase(&mut transfers, id, source, Action::Status, now), expected);
-        assert_eq!(phase(&mut transfers, id, source, Action::Finish, now), expected);
+        let close_at = if accepted {
+            now + ACTIVE_TTL + TERMINAL_TTL
+        } else {
+            now
+        };
+        transfers.sweep(close_at);
+        transfers.window_closed(closed, close_at);
+        let survivor = if closed == source { target } else { source };
+        assert_eq!(
+            phase(&mut transfers, id, survivor, Action::Status, close_at),
+            expected
+        );
+        let retry = if closed == source {
+            Action::Ack
+        } else {
+            Action::Finish
+        };
+        assert_eq!(
+            phase(&mut transfers, id, survivor, retry, close_at),
+            expected
+        );
         assert_eq!(transfers.snapshot_bytes, 0);
         assert!(transfers.access(id, target, Action::Claim, now).is_err());
     }
 }
 
 #[test]
-fn expiration_releases_snapshot_but_preserves_terminal_status() {
+fn acceptance_survives_cancel_and_the_active_and_terminal_deadlines() {
+    let (source, target) = (endpoint(None), endpoint(None));
+    let id = Uuid::new_v4();
+    let now = Instant::now();
+    let mut transfers = Transfers::default();
+    transfers
+        .begin(id, offer(source, target, "tab", now), json!("draft"))
+        .unwrap();
+    let near_deadline = now + ACTIVE_TTL - Duration::from_secs(1);
+    phase(&mut transfers, id, target, Action::Claim, near_deadline);
+    assert_eq!(
+        phase(&mut transfers, id, target, Action::Ack, near_deadline),
+        HandoffPhase::Accepted
+    );
+    for (elapsed, caller, action) in [
+        (ACTIVE_TTL - Duration::from_secs(1), source, Action::Cancel),
+        (ACTIVE_TTL + Duration::from_secs(1), source, Action::Status),
+        (ACTIVE_TTL + TERMINAL_TTL, target, Action::Cancel),
+        (ACTIVE_TTL + TERMINAL_TTL, target, Action::Ack),
+    ] {
+        let at = now + elapsed;
+        transfers.sweep(at);
+        assert_eq!(
+            phase(&mut transfers, id, caller, action, at),
+            HandoffPhase::Accepted
+        );
+    }
+    let at = now + ACTIVE_TTL + TERMINAL_TTL;
+    assert_eq!(
+        phase(&mut transfers, id, target, Action::Claim, at),
+        HandoffPhase::Accepted
+    );
+    for (caller, action) in [
+        (source, Action::Finish),
+        (target, Action::Status),
+        (target, Action::Ack),
+        (source, Action::Finish),
+        (source, Action::Cancel),
+    ] {
+        assert_eq!(
+            phase(&mut transfers, id, caller, action, at),
+            HandoffPhase::Finished
+        );
+    }
+    assert_eq!(transfers.snapshot_bytes, 0);
+    transfers.sweep(at + TERMINAL_TTL);
+    let Err(error) = transfers.access(id, source, Action::Finish, at + TERMINAL_TTL) else {
+        panic!("missing transfer must not return a phase");
+    };
+    assert!(serde_json::to_string(&error).unwrap().contains("未知"));
+}
+
+#[test]
+fn unaccepted_expiration_releases_snapshot_but_preserves_terminal_status() {
     let (source, target) = (endpoint(None), endpoint(None));
     let id = Uuid::new_v4();
     let now = Instant::now();
@@ -145,7 +216,6 @@ fn expiration_releases_snapshot_but_preserves_terminal_status() {
         .begin(id, offer(source, target, "tab", now), json!("draft"))
         .unwrap();
     phase(&mut transfers, id, target, Action::Claim, now);
-    phase(&mut transfers, id, target, Action::Ack, now);
     let deadline = now + ACTIVE_TTL;
     transfers.sweep(deadline);
     assert_eq!(transfers.snapshot_bytes, 0);
@@ -155,6 +225,67 @@ fn expiration_releases_snapshot_but_preserves_terminal_status() {
     );
     transfers.sweep(deadline + TERMINAL_TTL);
     assert!(transfers.records.is_empty());
+}
+
+#[test]
+fn unresolved_acceptance_blocks_reverse_and_overlapping_transfers() {
+    let (source, target, other) = (endpoint(None), endpoint(None), endpoint(None));
+    let id = Uuid::new_v4();
+    let now = Instant::now();
+    let mut transfers = Transfers::default();
+    transfers
+        .begin(id, offer(source, target, "tab", now), json!("draft"))
+        .unwrap();
+    phase(&mut transfers, id, target, Action::Claim, now);
+    phase(&mut transfers, id, target, Action::Ack, now);
+    let late = now + ACTIVE_TTL + TERMINAL_TTL;
+    transfers.sweep(late);
+    for (from, to) in [(target, source), (target, other), (other, target)] {
+        assert!(transfers
+            .begin(Uuid::new_v4(), offer(from, to, "tab", late), Value::Null)
+            .is_err());
+    }
+    assert_eq!(
+        phase(&mut transfers, id, source, Action::Finish, late),
+        HandoffPhase::Finished
+    );
+    transfers
+        .begin(
+            Uuid::new_v4(),
+            offer(target, source, "tab", late),
+            json!("draft"),
+        )
+        .unwrap();
+}
+
+#[test]
+fn target_destroyed_before_finish_is_distinct_from_destroyed_after_commit() {
+    let (source, target) = (endpoint(None), endpoint(None));
+    let now = Instant::now();
+    let late = now + ACTIVE_TTL + TERMINAL_TTL;
+    for finish_first in [false, true] {
+        let mut transfers = Transfers::default();
+        let id = Uuid::new_v4();
+        transfers
+            .begin(id, offer(source, target, "tab", now), json!("draft"))
+            .unwrap();
+        phase(&mut transfers, id, target, Action::Claim, now);
+        phase(&mut transfers, id, target, Action::Ack, now);
+        transfers.sweep(late);
+        if finish_first {
+            phase(&mut transfers, id, source, Action::Finish, late);
+        }
+        transfers.window_closed(target, late);
+        let expected = if finish_first {
+            HandoffPhase::Finished
+        } else {
+            HandoffPhase::TargetClosed
+        };
+        for action in [Action::Status, Action::Finish, Action::Cancel] {
+            assert_eq!(phase(&mut transfers, id, source, action, late), expected);
+        }
+        assert_eq!(transfers.snapshot_bytes, 0);
+    }
 }
 
 #[test]
@@ -195,7 +326,7 @@ fn mutex_serializes_competing_begins_and_claim_finish_cancel() {
         for (caller, action) in [
             (target, Action::Claim),
             (source, Action::Finish),
-            (target, Action::Cancel),
+            (source, Action::Cancel),
         ] {
             let (start, transfers) = (&start, &transfers);
             scope.spawn(move || {
@@ -206,7 +337,7 @@ fn mutex_serializes_competing_begins_and_claim_finish_cancel() {
     });
     let mut transfers = transfers.into_inner().unwrap();
     let terminal = phase(&mut transfers, id, source, Action::Status, now);
-    assert!(matches!(terminal, HandoffPhase::Canceled | HandoffPhase::Finished));
+    assert_eq!(terminal, HandoffPhase::Finished);
     assert_eq!(phase(&mut transfers, id, source, Action::Finish, now), terminal);
     assert_eq!(phase(&mut transfers, id, target, Action::Cancel, now), terminal);
     assert_eq!(transfers.snapshot_bytes, 0);
@@ -248,7 +379,7 @@ fn exact_byte_limit_uses_encoded_size_and_global_limit_is_reclaimed() {
 }
 
 #[test]
-fn record_limit_does_not_evict_recent_terminal_metadata() {
+fn capacity_preserves_acceptance_and_reclaims_finished_records_after_retention() {
     let (source, target) = (endpoint(None), endpoint(None));
     let now = Instant::now();
     let mut transfers = Transfers::default();
@@ -256,15 +387,39 @@ fn record_limit_does_not_evict_recent_terminal_metadata() {
     for index in 0..MAX_RECORDS {
         let id = if index == 0 { first } else { Uuid::new_v4() };
         transfers
-            .begin(id, offer(source, target, "tab", now), Value::Null)
+            .begin(
+                id,
+                offer(source, target, &index.to_string(), now),
+                Value::Null,
+            )
             .unwrap();
-        phase(&mut transfers, id, target, Action::Cancel, now);
+        phase(&mut transfers, id, target, Action::Claim, now);
+        phase(&mut transfers, id, target, Action::Ack, now);
     }
     assert!(transfers
         .begin(Uuid::new_v4(), offer(source, target, "tab", now), Value::Null)
         .is_err());
     assert_eq!(
         phase(&mut transfers, first, source, Action::Status, now),
-        HandoffPhase::Canceled
+        HandoffPhase::Accepted
     );
+    let late = now + ACTIVE_TTL + TERMINAL_TTL;
+    transfers.sweep(late);
+    assert_eq!(transfers.records.len(), MAX_RECORDS);
+    assert_eq!(transfers.snapshot_bytes, MAX_RECORDS * b"null".len());
+    phase(&mut transfers, first, source, Action::Finish, late);
+    assert_eq!(transfers.snapshot_bytes, (MAX_RECORDS - 1) * b"null".len());
+    let after_retention = late + TERMINAL_TTL;
+    transfers.sweep(after_retention);
+    assert_eq!(transfers.records.len(), MAX_RECORDS - 1);
+    assert!(transfers
+        .access(first, source, Action::Status, after_retention)
+        .is_err());
+    transfers
+        .begin(
+            Uuid::new_v4(),
+            offer(source, target, "0", after_retention),
+            Value::Null,
+        )
+        .unwrap();
 }

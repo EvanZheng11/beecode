@@ -1,3 +1,14 @@
+//! 源窗口在抓取快照前冻结修改并保留原件；目标窗口按交接 ID 暂存，
+//! 完整恢复且能阻止关闭、修改和再拖动后才 ack。源确认 Finished 后
+//! 退役原件，再通知目标；目标确认 Finished 和源已退役后才开放编辑
+//! 和再次拖动。源只能在退役后注销空窗。
+//! 两端在交接期间阻止关闭、重载和覆盖暂存；提交后目标按未保存内容
+//! 的正常规则处理关闭。窗口被强制销毁或应用退出时，内存协议无法保全草稿。
+//! Canceled、Expired 或 TargetClosed 允许仍持有原件的源解除冻结；
+//! SourceClosedAfterAcceptance 要求目标保留暂存并进入恢复流程。
+//! 查不到结果时保留现有内容与编辑锁，等待核对，不能重发 begin 或自动交还所有权。
+//! 快照超限时保留原件，只能改用可完整恢复的元数据或放弃交接。
+
 use std::{
     collections::HashMap,
     io::{self, Write},
@@ -35,6 +46,12 @@ pub enum HandoffPhase {
     TargetClosed,
 }
 
+impl HandoffPhase {
+    fn is_cancelable(self) -> bool {
+        matches!(self, Self::Offered | Self::Claimed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Endpoint {
     instance: Uuid,
@@ -48,7 +65,7 @@ struct Transfer {
     tab_id: String,
     phase: HandoffPhase,
     snapshot: Option<Arc<[u8]>>,
-    deadline: Instant,
+    deadline: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -63,20 +80,24 @@ impl Transfers {
         if let Some(snapshot) = transfer.snapshot.take() {
             self.snapshot_bytes -= snapshot.len();
             transfer.phase = phase;
-            transfer.deadline = now + TERMINAL_TTL;
+            transfer.deadline = Some(now + TERMINAL_TTL);
         }
     }
 
     fn sweep(&mut self, now: Instant) {
         self.records.retain(|_, entry| {
-            if entry.deadline > now {
+            let Some(deadline) = entry.deadline else {
+                return true;
+            };
+            if deadline > now {
                 return true;
             }
             if let Some(snapshot) = entry.snapshot.take() {
                 self.snapshot_bytes -= snapshot.len();
                 entry.phase = HandoffPhase::Expired;
-                entry.deadline += TERMINAL_TTL;
-                return entry.deadline > now;
+                let terminal_deadline = deadline + TERMINAL_TTL;
+                entry.deadline = Some(terminal_deadline);
+                return terminal_deadline > now;
             }
             false
         });
@@ -136,9 +157,11 @@ impl Transfers {
             return Err(AppCommandError::permission_denied("页签交接窗口作用域不匹配"));
         }
         if self.records.values().any(|entry| {
-            entry.source == transfer.source
+            entry.snapshot.is_some()
                 && entry.tab_id == transfer.tab_id
-                && entry.snapshot.is_some()
+                && [transfer.source, transfer.target]
+                    .iter()
+                    .any(|endpoint| *endpoint == entry.source || *endpoint == entry.target)
         }) {
             return Err(AppCommandError::invalid_input("此页签正在交接"));
         }
@@ -178,7 +201,11 @@ impl Transfers {
                 HandoffPhase::Offered => {
                     return Err(AppCommandError::invalid_input("目标窗口尚未取得页签快照"));
                 }
-                HandoffPhase::Claimed => entry.phase = HandoffPhase::Accepted,
+                HandoffPhase::Claimed => {
+                    entry.phase = HandoffPhase::Accepted;
+                    // 已确认暂存，超时不能再把这次交接判为失败。
+                    entry.deadline = None;
+                }
                 _ => {}
             },
             Action::Finish if source => match entry.phase {
@@ -188,7 +215,10 @@ impl Transfers {
                 HandoffPhase::Accepted => self.terminate(id, HandoffPhase::Finished, now),
                 _ => {}
             },
-            Action::Cancel if source || target => self.terminate(id, HandoffPhase::Canceled, now),
+            Action::Cancel if (source || target) && entry.phase.is_cancelable() => {
+                self.terminate(id, HandoffPhase::Canceled, now);
+            }
+            Action::Cancel if source || target => {}
             _ => return Err(unavailable()),
         }
         Ok(Outcome {
@@ -213,7 +243,7 @@ struct Outcome {
 }
 
 fn unavailable() -> AppCommandError {
-    AppCommandError::not_found("页签交接不可用")
+    AppCommandError::not_found("页签交接结果未知或不可访问")
 }
 
 fn invalid_window() -> AppCommandError {
@@ -393,6 +423,7 @@ pub fn register_detached_tab_window(
 
 /// `transfer_id` 由源窗口为每次操作生成，重试必须复用原 UUID。
 /// 终态保留期间重复调用只返回原 ID，不更新内容，也不重新开启交接。
+/// 超出查询期限后不能用 begin 探测旧事务，调用方应保留原件并核对结果。
 #[tauri::command]
 pub fn begin_detached_tab_handoff(
     app: AppHandle,
@@ -428,7 +459,7 @@ pub fn begin_detached_tab_handoff(
             tab_id,
             phase: HandoffPhase::Offered,
             snapshot: None,
-            deadline: now + ACTIVE_TTL,
+            deadline: Some(now + ACTIVE_TTL),
         },
         snapshot,
     )?;
