@@ -10,9 +10,11 @@ import {
   isWorkspaceHostLabel,
   notePageHandoffPresence,
   PAGE_HANDOFF_PRESENCE_EVENT,
+  PAGE_HANDOFF_PRESENCE_REQUEST_EVENT,
   PAGE_HANDOFF_REPLY_EVENT,
   PAGE_HANDOFF_SEND_EVENT,
   pageHandoffFile,
+  pageHandoffWorkspaceLabel,
   sweepPageHandoffPeers,
   type PageHandoffPresence,
   type PageHandoffSendReply,
@@ -32,8 +34,7 @@ import { getActiveRemoteConnectionId, isDesktop } from "@/lib/transport"
  *
  * 独立窗口（`detached-tabs-*`）只是听：它没有页签栏，也没有会话。
  *
- * 广播是「现状」而不是一次性通知：两边谁先启动、谁重载过文档都无所谓，站到
- * 下一次广播就重新对齐。
+ * 独立窗口会主动请求状态，主窗口在后台时不必依赖它的定时器。
  *
  * 用的是本机事件（`plugin:event`），不是 `getTransport()`：远程工作区窗口的
  * 页面也留在同一台机器上，跨窗口这一趟始终是本机两个 webview 之间的事，不该
@@ -60,41 +61,48 @@ export function BrowserPageHandoffRelay() {
     if (!host && !isDetachedTabsWindow(label)) return
 
     let disposed = false
-    let stopPresence: (() => void) | undefined
-    let stopSend: (() => void) | undefined
+    const listeners: Array<() => void> = []
     let beat: ReturnType<typeof setInterval> | undefined
 
     void (async () => {
       const { emit, emitTo, listen } = await import("@tauri-apps/api/event")
+      const target = { kind: "WebviewWindow", label } as const
       // 卸载可能发生在两次 await 之间：那之后的监听就地注销，不留到窗口关闭。
-      const keep = (off: () => void, scope: "presence" | "send") => {
-        if (disposed) {
-          disposeTauriListener(off, "page-handoff")
-          return
-        }
-        if (scope === "presence") stopPresence = off
-        else stopSend = off
+      const keep = (off: () => void) => {
+        if (disposed) disposeTauriListener(off, "page-handoff")
+        else listeners.push(off)
       }
 
-      const presenceOff = await listen<unknown>(
-        PAGE_HANDOFF_PRESENCE_EVENT,
-        (event) => {
-          if (isPageHandoffPresence(event.payload)) {
-            notePageHandoffPresence(event.payload)
-          }
-        }
-      )
-      keep(presenceOff, "presence")
-      if (disposed) return
       if (!host) {
-        // 独立窗口只等广播：源窗口关掉不会告别，久没再听到就当它不在了，
-        // 入口随之变灰，而不是让人点了之后等一趟超时。
-        beat = setInterval(sweepPageHandoffPeers, BEAT_MS)
+        keep(
+          await listen<unknown>(
+            PAGE_HANDOFF_PRESENCE_EVENT,
+            (event) => {
+              if (isPageHandoffPresence(event.payload)) {
+                notePageHandoffPresence(event.payload)
+              }
+            },
+            { target }
+          )
+        )
+        if (disposed) return
+        const requestPresence = () => {
+          sweepPageHandoffPeers()
+          void emitTo(
+            pageHandoffWorkspaceLabel(getActiveRemoteConnectionId()),
+            PAGE_HANDOFF_PRESENCE_REQUEST_EVENT,
+            label
+          ).catch(() => {})
+        }
+        requestPresence()
+        beat = setInterval(requestPresence, BEAT_MS)
+        window.addEventListener("focus", requestPresence)
+        keep(() => window.removeEventListener("focus", requestPresence))
         return
       }
 
       // 只有工作区窗口有会话，也只有它能广播和在转交时投递。
-      const announce = () => {
+      const announce = (requester?: string) => {
         const {
           tabs: open,
           activeTabId: active,
@@ -112,9 +120,10 @@ export function BrowserPageHandoffRelay() {
               ? activeTab.id
               : null,
         }
-        void emit(PAGE_HANDOFF_PRESENCE_EVENT, presence).catch(() => {
-          /* 下一拍还会广播 */
-        })
+        const delivery = requester
+          ? emitTo(requester, PAGE_HANDOFF_PRESENCE_EVENT, presence)
+          : emit(PAGE_HANDOFF_PRESENCE_EVENT, presence)
+        void delivery.catch(() => {})
       }
       const sendOff = await listen<unknown>(
         PAGE_HANDOFF_SEND_EVENT,
@@ -158,13 +167,24 @@ export function BrowserPageHandoffRelay() {
           )
         },
         // Tauri 的 Any 监听也会收到定向事件，必须明确绑定接收窗口。
-        { target: { kind: "WebviewWindow", label } }
+        { target }
       )
-      keep(sendOff, "send")
+      keep(sendOff)
+      if (disposed) return
+      keep(
+        await listen<unknown>(
+          PAGE_HANDOFF_PRESENCE_REQUEST_EVENT,
+          ({ payload }) => {
+            if (typeof payload === "string" && isDetachedTabsWindow(payload)) {
+              announce(payload)
+            }
+          },
+          { target }
+        )
+      )
       if (disposed) return
       announceRef.current = announce
       announce()
-      beat = setInterval(announce, BEAT_MS)
     })().catch((error: unknown) => {
       console.warn("[page-handoff] 跨窗口接收不可用:", error)
     })
@@ -173,8 +193,7 @@ export function BrowserPageHandoffRelay() {
       disposed = true
       announceRef.current = () => {}
       if (beat) clearInterval(beat)
-      disposeTauriListener(stopPresence, "page-handoff")
-      disposeTauriListener(stopSend, "page-handoff")
+      for (const off of listeners) disposeTauriListener(off, "page-handoff")
     }
   }, [])
 

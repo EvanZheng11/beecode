@@ -53,6 +53,7 @@ vi.mock("@/contexts/tab-context", () => ({
 
 import {
   PAGE_HANDOFF_PRESENCE_EVENT,
+  PAGE_HANDOFF_PRESENCE_REQUEST_EVENT,
   PAGE_HANDOFF_REPLY_EVENT,
   PAGE_HANDOFF_SEND_EVENT,
 } from "@/lib/browser/page-handoff-transfer"
@@ -135,6 +136,38 @@ describe("the workspace window's side of a detached handoff", () => {
       PAGE_HANDOFF_PRESENCE_EVENT,
       expect.anything()
     )
+  })
+
+  it("answers a detached window's request without waiting for a timer", async () => {
+    await mount()
+    act(() => {
+      mocks.listeners.get(PAGE_HANDOFF_PRESENCE_REQUEST_EVENT)?.({
+        payload: "detached-tabs-a",
+      })
+    })
+    expect(mocks.emitTo).toHaveBeenCalledWith(
+      "detached-tabs-a",
+      PAGE_HANDOFF_PRESENCE_EVENT,
+      {
+        windowLabel: "main",
+        remoteConnectionId: null,
+        conversationTabId: "conv-1",
+      }
+    )
+  })
+
+  it("asks only its own workspace when opened or focused", async () => {
+    mocks.windowLabel = "detached-tabs-a"
+    mocks.remoteConnectionId = 7
+    await mount()
+    expect(mocks.emitTo).toHaveBeenCalledWith(
+      "remote-workspace-7",
+      PAGE_HANDOFF_PRESENCE_REQUEST_EVENT,
+      "detached-tabs-a"
+    )
+    mocks.emitTo.mockClear()
+    act(() => window.dispatchEvent(new Event("focus")))
+    expect(mocks.emitTo).toHaveBeenCalledTimes(1)
   })
 
   it("puts a handed-over page in the composer and answers whether one took it", async () => {

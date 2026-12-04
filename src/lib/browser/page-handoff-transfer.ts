@@ -17,6 +17,8 @@ export const DETACHED_TABS_PREFIX = "detached-tabs-"
 
 /** 工作区窗口广播「我这里现在停在哪个会话上」。 */
 export const PAGE_HANDOFF_PRESENCE_EVENT = "codeg:browser-page-handoff-presence"
+export const PAGE_HANDOFF_PRESENCE_REQUEST_EVENT =
+  "codeg:browser-page-handoff-presence-request"
 /** 独立窗口把页面交给工作区窗口。 */
 export const PAGE_HANDOFF_SEND_EVENT = "codeg:browser-page-handoff-send"
 /** 工作区窗口的回答：有没有会话输入框真的收下它。 */
@@ -132,7 +134,9 @@ export function isWorkspaceHostLabel(label: string): boolean {
   return label === "main" || /^remote-workspace-[1-9]\d*$/.test(label)
 }
 
-function workspaceLabel(remoteConnectionId: number | null): string {
+export function pageHandoffWorkspaceLabel(
+  remoteConnectionId: number | null
+): string {
   return remoteConnectionId === null
     ? "main"
     : `remote-workspace-${remoteConnectionId}`
@@ -156,7 +160,7 @@ export function pageHandoffRelay(
   remoteConnectionId: number | null,
   selfLabel: string = getCurrentWindowLabel()
 ): { relayWindow: string; conversationTabId: string } | null {
-  const relayWindow = workspaceLabel(remoteConnectionId)
+  const relayWindow = pageHandoffWorkspaceLabel(remoteConnectionId)
   if (relayWindow === selfLabel) return null
   for (let index = peersNow.length - 1; index >= 0; index--) {
     const peer = peersNow[index]
@@ -300,7 +304,8 @@ export async function deliverPageHandoff(
   }
   if (!isDesktop()) return false
   const remoteConnectionId = getActiveRemoteConnectionId()
-  if (target.relayWindow !== workspaceLabel(remoteConnectionId)) return false
+  if (target.relayWindow !== pageHandoffWorkspaceLabel(remoteConnectionId))
+    return false
   const image = page.image ? await pageHandoffImage(page.image) : undefined
   if (page.image && !image) return false
   return sendPageHandoff(target.relayWindow, remoteConnectionId, {
