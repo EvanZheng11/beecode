@@ -547,6 +547,28 @@ fn live_window(app: &AppHandle, window: &WebviewWindow) -> Result<Window, AppCom
 }
 
 impl Broker {
+    #[cfg(all(target_os = "linux", feature = "browser-child"))]
+    fn browser_visibility_tab(
+        &self,
+        token: Uuid,
+        caller: Endpoint,
+    ) -> Result<Option<&str>, AppCommandError> {
+        let id = self.transfers.record_id(token, caller)?;
+        let entry = &self.transfers.records[&id];
+        if entry.target != caller {
+            return Err(unavailable());
+        }
+        Ok(match entry.phase {
+            HandoffPhase::Offered
+            | HandoffPhase::Claimed
+            | HandoffPhase::Accepted
+            | HandoffPhase::Finalizing
+            | HandoffPhase::SourceClosed
+            | HandoffPhase::SourceClosedAfterAcceptance => entry.tab_id.strip_prefix("browser:"),
+            _ => None,
+        })
+    }
+
     fn endpoint(
         &mut self,
         app: &AppHandle,
@@ -830,6 +852,31 @@ pub async fn finalize_detached_tab_handoff(
 ) -> Result<HandoffPhase, AppCommandError> {
     let token = parse_transfer_id(&transfer_id)?;
     let app = window.app_handle().clone();
+    #[cfg(all(target_os = "linux", feature = "browser-child"))]
+    let visibility = {
+        let tab_id = {
+            let state = app
+                .try_state::<DetachedTabHandoff>()
+                .ok_or_else(invalid_window)?;
+            let mut broker = state.lock()?;
+            let caller = broker.endpoint(&app, &window)?;
+            broker
+                .browser_visibility_tab(token, caller)?
+                .map(str::to_owned)
+        };
+        // 可见性更新也会调用 GTK。等待时不能占用主线程或交接锁。
+        // 拿到锁后，主线程仍按当前窗口身份重新验证交接。
+        if let Some(tab_id) = tab_id {
+            let lock = app
+                .state::<crate::browser::BrowserRegistry>()
+                .visibility_lock(&tab_id);
+            Some(lock.lock_owned().await)
+        } else {
+            None
+        }
+    };
+    #[cfg(not(all(target_os = "linux", feature = "browser-child")))]
+    let visibility = None;
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let result = (|| {
@@ -855,6 +902,7 @@ pub async fn finalize_detached_tab_handoff(
                     r.tab_id.strip_prefix("browser:").expect("浏览器页签"),
                     &r.target_label,
                     r.requires_live_browser,
+                    visibility,
                 )
             })
         })();
