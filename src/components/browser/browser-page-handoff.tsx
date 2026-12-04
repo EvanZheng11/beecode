@@ -3,8 +3,10 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react"
 
@@ -39,17 +41,26 @@ import {
 import { useBrowserConsoleErrors } from "@/lib/browser/browser-tab-store"
 import { captureFile } from "@/lib/browser/capture-file"
 import {
+  deliverPageHandoff,
+  isDetachedTabsWindow,
+  pageHandoffPeers,
+  pageHandoffRelay,
+  subscribePageHandoffPeers,
+  type PageHandoffPresence,
+  type PageHandoffTarget,
+} from "@/lib/browser/page-handoff-transfer"
+import {
   BROWSER_PICK_ELEMENT_REQUEST,
   type BrowserTabState,
   type PageHandoff,
 } from "@/lib/browser/types"
 import { getCurrentWindowLabel } from "@/lib/browser/window-label"
 import { browserTabBackendId } from "@/lib/file-tab-id"
+import { getActiveRemoteConnectionId } from "@/lib/transport"
 import {
   formatShortcutLabel,
   matchShortcutEvent,
 } from "@/lib/keyboard-shortcuts"
-import { emitAttachPageToSession } from "@/lib/session-attachment-events"
 import { cn } from "@/lib/utils"
 
 import { openScreenshotMarkup } from "./browser-screenshot-markup"
@@ -84,6 +95,47 @@ function useTargetConversation(): string | null {
   return active && active.kind === "conversation" ? active.id : null
 }
 
+/** No broadcast heard yet — a stable value for the store snapshot. */
+const EMPTY_PEERS: readonly PageHandoffPresence[] = []
+
+/** Where this window's pages go: its own conversation composer when it has
+ *  one, otherwise the workspace window this detached window was opened from,
+ *  as that window last broadcast it.
+ *
+ *  A detached window is a file column on its own — no tab strip, no composer —
+ *  so the only place its pages can land is the workspace that opened it. That
+ *  window is named by the backend at creation (`detached-tab-handoff`), which
+ *  also gives it the same remote connection; the match below keeps a local
+ *  window's pages out of a remote one and the other way round. Nothing is
+ *  cached: a conversation closed in the host, or the host gone, comes back as
+ *  no target and the control says so instead of dropping the page. */
+function usePageHandoffTarget(): PageHandoffTarget | null {
+  const conversationTabId = useTargetConversation()
+  const detached = isDetachedTabsWindow()
+  const peers = useSyncExternalStore(
+    subscribePageHandoffPeers,
+    pageHandoffPeers,
+    () => EMPTY_PEERS
+  )
+  // Memoised as a whole: a fresh object per render would rebuild every
+  // callback that delivers a page, and the key listener with them.
+  return useMemo(() => {
+    // A detached window has no tab strip and no composer by construction, so
+    // whatever its store happens to hold, its pages go to the window that
+    // opened it — never to a tab id that nothing here renders.
+    if (detached) {
+      const relay = pageHandoffRelay(peers, getActiveRemoteConnectionId())
+      return relay
+        ? {
+            conversationTabId: relay.conversationTabId,
+            relayWindow: relay.relayWindow,
+          }
+        : null
+    }
+    return conversationTabId ? { conversationTabId, relayWindow: null } : null
+  }, [conversationTabId, detached, peers])
+}
+
 /** A `File` for the composer's ordinary image path, when the handoff came
  *  with a picture. */
 function imageFile(handoff: PageHandoff, name: string): File | undefined {
@@ -108,7 +160,7 @@ export function BrowserSendToChatControl({
 }) {
   const t = useTranslations("Browser.handoff")
   const backendId = browserTabBackendId(tab.id)
-  const conversationTabId = useTargetConversation()
+  const target = usePageHandoffTarget()
   const marked = useBrowserConsoleErrors(tab.id)
   const isMac = useIsMac()
   const [picking, setPicking] = useState(false)
@@ -138,15 +190,16 @@ export function BrowserSendToChatControl({
 
   const deliver = useCallback(
     (handoff: PageHandoff, label: string, fileName: string) => {
-      if (!conversationTabId) return
+      if (!target) return
       if (handoff.cancelled) return
       // The conversation this was started for, not whichever is active now —
       // but a person can close it while they are choosing an element, and a
       // composer that is gone hears nothing. The event says whether one took
       // it, so "added to the chat" is never said about a page that went
-      // nowhere.
-      const accepted = emitAttachPageToSession({
-        tabId: conversationTabId,
+      // nowhere. In a detached window the same event is delivered by the
+      // workspace window that owns the conversation (see
+      // `deliverPageHandoff`), and its answer means exactly that.
+      void deliverPageHandoff(target, {
         label: handoff.label || label,
         text: handoff.text,
         uri: handoff.url,
@@ -154,11 +207,12 @@ export function BrowserSendToChatControl({
           handoff,
           safeName(handoff.label || fileName, fileName)
         ),
+      }).then((accepted) => {
+        if (accepted) toast.success(t("sent"))
+        else toast.error(t("gone"))
       })
-      if (accepted) toast.success(t("sent"))
-      else toast.error(t("gone"))
     },
-    [conversationTabId, t]
+    [target, t]
   )
 
   const failed = useCallback(
@@ -169,7 +223,7 @@ export function BrowserSendToChatControl({
   )
 
   const pick = useCallback(() => {
-    if (!ready || !backendId || !conversationTabId) return false
+    if (!ready || !backendId || !target) return false
     if (armed.current) return true
     armed.current = true
     setPicking(true)
@@ -181,7 +235,7 @@ export function BrowserSendToChatControl({
         setPicking(false)
       })
     return true
-  }, [ready, backendId, conversationTabId, deliver, failed, t])
+  }, [ready, backendId, target, deliver, failed, t])
 
   const onPickKeyDown = useCallback(
     (event: KeyboardEvent | ReactKeyboardEvent) => {
@@ -248,11 +302,11 @@ export function BrowserSendToChatControl({
   }, [backendId])
 
   const screenshot = useCallback(() => {
-    if (!backendId || !conversationTabId) return
+    if (!backendId || !target) return
     void browserPageCapture(backendId)
       .then((handoff) => deliver(handoff, t("chipScreenshot"), "screenshot"))
       .catch(failed)
-  }, [backendId, conversationTabId, deliver, failed, t])
+  }, [backendId, target, deliver, failed, t])
 
   // The picture is taken first and marked up after, so what the person draws
   // on is the page as it was when they asked for it — the dialog covers the
@@ -260,8 +314,8 @@ export function BrowserSendToChatControl({
   // meant. The dialog itself lives in the workspace, not in this toolbar (see
   // `BrowserScreenshotMarkupHost`).
   const markUp = useCallback(() => {
-    if (!backendId || !conversationTabId) return
-    const target = conversationTabId
+    if (!backendId || !target) return
+    const conversationTabId = target.conversationTabId
     void browserPageCapture(backendId)
       .then((handoff) => {
         // Nothing to draw on — send what there is, as the plain entry would.
@@ -273,14 +327,15 @@ export function BrowserSendToChatControl({
           capture: handoff.image,
           text: handoff.text,
           uri: handoff.url,
-          conversationTabId: target,
+          conversationTabId,
+          relayWindow: target.relayWindow ?? undefined,
         })
       })
       .catch(failed)
-  }, [backendId, conversationTabId, deliver, failed, t])
+  }, [backendId, target, deliver, failed, t])
 
   const sendConsole = useCallback(() => {
-    if (!backendId || !conversationTabId) return
+    if (!backendId || !target) return
     void browserPageConsole(backendId, true)
       .then((handoff) => {
         if (handoff.count === 0) {
@@ -290,7 +345,7 @@ export function BrowserSendToChatControl({
         deliver(handoff, t("chipConsole", { count: handoff.count }), "console")
       })
       .catch(failed)
-  }, [backendId, conversationTabId, deliver, failed, t])
+  }, [backendId, target, deliver, failed, t])
 
   // While a pick is armed every press inside the page belongs to the picker,
   // so the way out has to be outside it. The control becomes that way out —
@@ -324,9 +379,9 @@ export function BrowserSendToChatControl({
           ref={buttonRef}
           type="button"
           className={cn(FIELD_BTN, "relative")}
-          title={conversationTabId ? t("send") : t("noConversation")}
+          title={target ? t("send") : t("noConversation")}
           aria-label={t("sendLabel")}
-          disabled={!ready || !conversationTabId}
+          disabled={!ready || !target}
         >
           <MousePointerClick className="h-3.5 w-3.5" />
           {/* Something on this page threw. Shown without a number: within one

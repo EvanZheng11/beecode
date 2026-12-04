@@ -34,7 +34,7 @@ import {
 } from "@/lib/browser/screenshot-markup"
 import { captureFile } from "@/lib/browser/capture-file"
 import type { CaptureOutcome } from "@/lib/browser/types"
-import { emitAttachPageToSession } from "@/lib/session-attachment-events"
+import { deliverPageHandoff } from "@/lib/browser/page-handoff-transfer"
 import { cn } from "@/lib/utils"
 
 /** What the person decided to send. */
@@ -404,6 +404,9 @@ export interface ScreenshotMarkupRequest {
   /** The conversation it was taken for — not whichever is active by the
    *  time the person has finished drawing. */
   conversationTabId: string
+  /** Set when that conversation lives in another window (a detached tab
+   *  window shows no composer of its own). See `deliverPageHandoff`. */
+  relayWindow?: string
 }
 
 interface PendingMarkup {
@@ -484,20 +487,29 @@ export function BrowserScreenshotMarkupHost() {
       }}
       onSend={(result) => {
         closeScreenshotMarkup(id)
-        // A composer that is gone hears nothing, and the event says whether
+        // A composer that is gone hears nothing, and the answer says whether
         // one took it — so "added to the chat" is never said about a picture
-        // that went nowhere.
-        const accepted = emitAttachPageToSession({
-          tabId: request.conversationTabId,
-          label: result.image ? t("chipMarkedScreenshot") : t("chipScreenshot"),
-          text: result.text,
-          uri: request.uri,
-          image: result.image
-            ? markedFile(result.image)
-            : captureFile(request.capture, "screenshot"),
+        // that went nowhere. In a detached window the answer comes from the
+        // workspace window that owns the conversation.
+        void deliverPageHandoff(
+          {
+            conversationTabId: request.conversationTabId,
+            relayWindow: request.relayWindow ?? null,
+          },
+          {
+            label: result.image
+              ? t("chipMarkedScreenshot")
+              : t("chipScreenshot"),
+            text: result.text,
+            uri: request.uri,
+            image: result.image
+              ? markedFile(result.image)
+              : captureFile(request.capture, "screenshot"),
+          }
+        ).then((accepted) => {
+          if (accepted) toast.success(t("sent"))
+          else toast.error(t("gone"))
         })
-        if (accepted) toast.success(t("sent"))
-        else toast.error(t("gone"))
       }}
     />
   )
