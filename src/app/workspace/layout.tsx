@@ -7,6 +7,7 @@ import {
 import { leafIds } from "@/lib/tab-group-layout"
 import { useFolderTabsStore } from "@/stores/folder-tabs-store"
 import { BrowserEvalConfirm } from "@/components/browser/browser-eval-confirm"
+import { BrowserPageHandoffRelay } from "@/components/browser/browser-page-handoff-relay"
 import { BrowserEventsBridge } from "@/components/browser/browser-events-bridge"
 import { BrowserScreenshotMarkupHost } from "@/components/browser/browser-screenshot-markup"
 import { BrowserServiceBridge } from "@/components/browser/browser-service-bridge"
@@ -1535,11 +1536,20 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                 <ConversationRuntimeProvider>
                   <WorkspaceProvider>
                     <DetachedTabCoordinator />
+                    {/* 每个窗口都挂：工作区窗口负责广播自己的会话并在转交时
+                        投递，独立窗口负责认出该把页面交给谁。 */}
+                    <BrowserPageHandoffRelay />
                     {detached && (
                       <>
                         <BrowserEventsBridge />
                         <BrowserEvalConfirm />
                         <BrowserTabsSuspender />
+                        {/*
+                          截图标注的宿主：主窗口里它由 TabProvider 内部挂载，
+                          独立窗口没有页签，但它的浏览器工具栏同样会打开这个
+                          对话框，所以这里要自己挂一份。
+                        */}
+                        <BrowserScreenshotMarkupHost />
                         <ExternalConflictDialog />
                         <DetachedTabsWindow />
                       </>
