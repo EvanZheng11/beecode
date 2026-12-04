@@ -7,6 +7,7 @@ const REQUEST_TIMEOUT_MS = 5000
 export type DetachedTabOperation =
   | "ready"
   | "inspect-drop"
+  | "inspect-move-target"
   | "native-drop"
   | "prepare-transfer"
   | "accept-transfer"
@@ -25,6 +26,7 @@ export interface DetachedTabSignal {
   accepted?: boolean
   status?: string
   remoteConnectionId?: number | null
+  caption?: string
 }
 
 interface RequestMessage {
@@ -66,6 +68,7 @@ export type DetachedTabHandler = (
 const OPERATIONS: readonly string[] = [
   "ready",
   "inspect-drop",
+  "inspect-move-target",
   "native-drop",
   "prepare-transfer",
   "accept-transfer",
@@ -82,6 +85,7 @@ function isSignal(value: unknown): value is DetachedTabSignal {
       case "transferId":
       case "gestureId":
       case "status":
+      case "caption":
         return typeof item === "string" && item.length <= 128
       case "tabId":
         return typeof item === "string" && item.length <= 8192

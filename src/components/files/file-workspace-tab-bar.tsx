@@ -14,12 +14,18 @@ import {
   Globe,
 } from "lucide-react"
 import { useTranslations } from "next-intl"
+import { toast } from "sonner"
 import {
   useWorkspaceActions,
   useWorkspaceFileTabs,
   useWorkspaceView,
 } from "@/contexts/workspace-context"
 import { AGENT_MARK } from "@/components/browser/browser-agent-access"
+import {
+  listDetachedTabMoveTargets,
+  moveDetachedTab,
+  type DetachedTabMoveTarget,
+} from "@/components/files/detached-tab-coordinator"
 import { browserListServices } from "@/lib/browser/browser-api"
 import { useBrowserTabState } from "@/lib/browser/browser-tab-store"
 import {
@@ -53,6 +59,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import {
@@ -636,11 +645,85 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
           <ContextMenuItem onSelect={onCloseAll}>
             {closeAllText}
           </ContextMenuItem>
+          {canDetach && isDesktop() && <FileTabWindowMenu tabId={tab.id} />}
         </ContextMenuContent>
       </ContextMenu>
     </Reorder.Item>
   )
 })
+
+function FileTabWindowMenu({ tabId }: { tabId: string }) {
+  const t = useTranslations("Folder.fileWorkspace")
+  const [targets, setTargets] = useState<DetachedTabMoveTarget[] | null>(null)
+
+  useEffect(() => {
+    let disposed = false
+    void listDetachedTabMoveTargets(tabId)
+      .catch((error: unknown) => {
+        console.warn("[detached-tabs] 无法列出目标窗口", error)
+        return []
+      })
+      .then((windows) => {
+        if (!disposed) setTargets(windows)
+      })
+    return () => {
+      disposed = true
+    }
+  }, [tabId])
+
+  const moveTab = (target: string | null) => {
+    void moveDetachedTab(tabId, target).catch((error: unknown) => {
+      console.warn("[detached-tabs] 无法移动页签", error)
+      toast.error(t("moveTabFailed"))
+    })
+  }
+
+  return (
+    <>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={() => moveTab(null)}>
+        {t("openTabInNewWindow")}
+      </ContextMenuItem>
+      <ContextMenuSub>
+        <ContextMenuSubTrigger>{t("mergeTabIntoWindow")}</ContextMenuSubTrigger>
+        <ContextMenuSubContent className="max-h-(--radix-context-menu-content-available-height) max-w-80 overflow-y-auto">
+          {!targets?.length && (
+            <ContextMenuItem disabled>
+              {t(targets ? "noTabMoveTargets" : "loadingTabMoveTargets")}
+            </ContextMenuItem>
+          )}
+          {targets?.map(({ label, caption }, index) => {
+            const detached = label.startsWith("detached-tabs-")
+            const hasUniqueCaption =
+              caption &&
+              !targets.some(
+                (target) => target.label !== label && target.caption === caption
+              )
+            const windowName = detached
+              ? t("detachedTabMoveTarget", { number: index + 1 })
+              : t(
+                  label === "main" ? "mainTabMoveTarget" : "remoteTabMoveTarget"
+                )
+            let name = windowName
+            if (caption) {
+              name =
+                detached && hasUniqueCaption
+                  ? caption
+                  : `${windowName} · ${caption}`
+            }
+            return (
+              <ContextMenuItem key={label} onSelect={() => moveTab(label)}>
+                <span className="truncate" title={name}>
+                  {name}
+                </span>
+              </ContextMenuItem>
+            )
+          })}
+        </ContextMenuSubContent>
+      </ContextMenuSub>
+    </>
+  )
+}
 
 export interface FileTabLabel {
   displayTitle: string

@@ -51,7 +51,12 @@ import {
 
 type Channel = Awaited<ReturnType<typeof openDetachedTabChannel>>
 type Prepared = Extract<WorkspaceHandoffPrepareResult, { ok: true }>["prepared"]
-type DropTarget = { label: string; index: number }
+type DropTarget = { label: string; index?: number }
+
+export interface DetachedTabMoveTarget {
+  label: string
+  caption?: string
+}
 
 interface HandoffSnapshot {
   prepared: Prepared
@@ -64,6 +69,7 @@ interface OutgoingHandoff {
   target: string
   prepared: Prepared
   removed: boolean
+  fromMenu: boolean
 }
 
 interface IncomingHandoff {
@@ -79,6 +85,7 @@ const canceledPhases = new Set<DetachedTabHandoffPhase>([
   "targetClosed",
 ])
 const BROWSER_BRIDGE_READY_EVENT = "detached-tabs:browser-bridge-ready"
+const MOVE_TARGET_TIMEOUT_MS = 1000
 const DROP_CONFIRMATION_DELAY_MS = 400
 const DROP_CONFIRMATION_DURATION_MS = 10_000
 
@@ -87,7 +94,10 @@ function reportFailedDrop(error: unknown) {
 }
 
 // 每个窗口的前端运行在独立文档中，这里只记录本窗口的监听状态。
-let channel: Channel | null = null
+let coordinator: {
+  channel: Channel
+  moveFromMenu: (tabId: string, target: string | null) => Promise<void>
+} | null = null
 let browserBridgeReady = false
 
 export function setDetachedBrowserBridgeReady(ready: boolean): void {
@@ -103,6 +113,84 @@ function isWorkspaceWindow(label: string): boolean {
     label.startsWith("remote-workspace-") ||
     label.startsWith("detached-tabs-")
   )
+}
+
+async function inspectMoveTarget(
+  channel: Channel,
+  label: string,
+  tabId: string,
+  remoteConnectionId: number | null
+) {
+  // 先确认连接一致，再把可能含文件路径的页签标识交给对方检测冲突。
+  const ready = await channel.request(
+    label,
+    "ready",
+    {},
+    MOVE_TARGET_TIMEOUT_MS
+  )
+  if (!ready.accepted || ready.remoteConnectionId !== remoteConnectionId)
+    return null
+  const answer = await channel.request(
+    label,
+    "inspect-move-target",
+    { tabId, remoteConnectionId },
+    MOVE_TARGET_TIMEOUT_MS
+  )
+  return answer.accepted === true &&
+    answer.remoteConnectionId === remoteConnectionId
+    ? answer
+    : null
+}
+
+export async function listDetachedTabMoveTargets(
+  tabId: string
+): Promise<DetachedTabMoveTarget[]> {
+  const current = coordinator
+  if (!isDesktop() || !current) return []
+  const source = getCurrentWindowLabel()
+  const remoteConnectionId = getActiveRemoteConnectionId()
+  const primary =
+    remoteConnectionId === null
+      ? "main"
+      : `remote-workspace-${remoteConnectionId}`
+  const { getAllWindows } = await import("@tauri-apps/api/window")
+  const windows = (await getAllWindows()).filter(
+    ({ label }) =>
+      label !== source &&
+      (label === primary || label.startsWith("detached-tabs-"))
+  )
+  const targets = await Promise.allSettled(
+    windows.map(async (window) => {
+      const { label } = window
+      if (!(await window.isVisible())) return null
+      const answer = await inspectMoveTarget(
+        current.channel,
+        label,
+        tabId,
+        remoteConnectionId
+      )
+      return answer && { label, caption: answer.caption }
+    })
+  )
+  if (
+    coordinator !== current ||
+    getActiveRemoteConnectionId() !== remoteConnectionId
+  )
+    return []
+  return targets
+    .flatMap((target) =>
+      target.status === "fulfilled" && target.value ? [target.value] : []
+    )
+    .sort((a, b) => {
+      if (a.label === primary) return -1
+      if (b.label === primary) return 1
+      return a.label.localeCompare(b.label)
+    })
+}
+
+export async function moveDetachedTab(tabId: string, target: string | null) {
+  if (!coordinator) throw new Error("页签窗口尚未准备好")
+  await coordinator.moveFromMenu(tabId, target)
 }
 
 const inspectControl: DetachedTabHandler = async (operation, payload) => {
@@ -129,8 +217,8 @@ const inspectControl: DetachedTabHandler = async (operation, payload) => {
 
 /** 先由原生层找到光标下的顶层窗口，再由该窗口判断页签栏。 */
 export async function resolveDetachedTabDrop() {
-  if (!isDesktop() || !channel) throw new Error("页签窗口尚未准备好")
-  const current = channel
+  if (!isDesktop() || !coordinator) throw new Error("页签窗口尚未准备好")
+  const current = coordinator.channel
   const hit = await getShellTransport().call<unknown>("detached_tab_hit_test")
   if (!hit || typeof hit !== "object") throw new Error("无法确认页签落点")
   const result = hit as Record<string, unknown>
@@ -214,12 +302,13 @@ async function readyWindow(connection: Channel, label: string) {
 export function DetachedTabCoordinator() {
   const t = useTranslations("Folder.fileWorkspace")
   const actions = useWorkspaceActions()
-  const { allFileTabs, fileTabs } = useWorkspaceFileTabs()
+  const { allFileTabs, fileTabs, activeFileTabId } = useWorkspaceFileTabs()
   const workspace = useRef({
     actions,
     t,
     tabs: allFileTabs ?? fileTabs,
     visibleTabs: fileTabs,
+    activeFileTabId,
   })
   useLayoutEffect(() => {
     workspace.current = {
@@ -227,8 +316,9 @@ export function DetachedTabCoordinator() {
       t,
       tabs: allFileTabs ?? fileTabs,
       visibleTabs: fileTabs,
+      activeFileTabId,
     }
-  }, [actions, allFileTabs, fileTabs, t])
+  }, [actions, allFileTabs, fileTabs, activeFileTabId, t])
 
   useEffect(() => {
     if (!isDesktop()) return
@@ -363,6 +453,30 @@ export function DetachedTabCoordinator() {
       if (operation === "ready" || operation === "inspect-drop") {
         return inspectControl(operation, payload, source)
       }
+      if (operation === "inspect-move-target") {
+        const remoteConnectionId = getActiveRemoteConnectionId()
+        const { tabs, visibleTabs, activeFileTabId } = workspace.current
+        if (
+          disposed ||
+          !browserBridgeReady ||
+          source === label ||
+          !isWorkspaceWindow(source) ||
+          payload.remoteConnectionId !== remoteConnectionId ||
+          !payload.tabId ||
+          tabs.some((tab) => tab.id === payload.tabId)
+        ) {
+          return { accepted: false, remoteConnectionId }
+        }
+        const active = visibleTabs.find((tab) => tab.id === activeFileTabId)
+        const tabTitle =
+          active?.kind === "browser" && getBrowserTabState(active.id)?.title
+        const caption = (tabTitle || active?.title)?.trim().slice(0, 128)
+        return {
+          accepted: true,
+          remoteConnectionId,
+          ...(caption ? { caption } : {}),
+        }
+      }
       if (operation === "native-drop") {
         const { gestureId, index, remoteConnectionId } = payload
         if (
@@ -436,6 +550,7 @@ export function DetachedTabCoordinator() {
           transferId: id,
         })
         outgoing.delete(id)
+        if (transfer.fromMenu) toast.error(workspace.current.t("moveTabFailed"))
         void signal("cancel-transfer")
       }
       if (phase === "published") {
@@ -473,13 +588,41 @@ export function DetachedTabCoordinator() {
         .catch(() => {})
     }
 
-    async function dropTab(tabId: string, explicitTarget?: DropTarget | null) {
+    async function moveFromMenu(tabId: string, target: string | null) {
+      if (target !== null) {
+        const remoteConnectionId = getActiveRemoteConnectionId()
+        if (
+          !owned ||
+          target === label ||
+          !isWorkspaceWindow(target) ||
+          !(await inspectMoveTarget(
+            owned,
+            target,
+            tabId,
+            remoteConnectionId
+          )) ||
+          getActiveRemoteConnectionId() !== remoteConnectionId
+        ) {
+          throw new Error("目标页签窗口不可用")
+        }
+      }
+      await dropTab(tabId, target === null ? null : { label: target }, true)
+    }
+
+    async function dropTab(
+      tabId: string,
+      explicitTarget?: DropTarget | null,
+      fromMenu = false
+    ) {
       if (
+        disposed ||
         !owned ||
         dragging.has(tabId) ||
         !workspace.current.tabs.some((tab) => tab.id === tabId)
-      )
+      ) {
+        if (fromMenu) throw new Error("源页签不可用")
         return
+      }
       dragging.add(tabId)
       try {
         const drop =
@@ -491,7 +634,10 @@ export function DetachedTabCoordinator() {
           windowId: label,
           tabId,
         })
-        if (!result.ok) return
+        if (!result.ok) {
+          if (fromMenu) throw new Error("无法冻结源页签")
+          return
+        }
         const { prepared } = result
         const id = prepared.transferId
         const abort = () =>
@@ -538,11 +684,12 @@ export function DetachedTabCoordinator() {
           const phase = await query(id)
           if (!phase && error && typeof error === "object" && "code" in error) {
             abort()
+            if (fromMenu) throw error
             return
           }
         }
         if (!disposed) {
-          outgoing.set(id, { prepared, target, removed: false })
+          outgoing.set(id, { prepared, target, removed: false, fromMenu })
           reconcile()
         }
       } finally {
@@ -578,7 +725,7 @@ export function DetachedTabCoordinator() {
           return
         }
         owned = opened
-        channel = opened
+        coordinator = { channel: opened, moveFromMenu }
         window.addEventListener(DETACHED_TAB_DRAG_END_EVENT, onDragEnd)
         window.addEventListener("keydown", onKeyDown, true)
         stopNativeRelease = subscribeNativeDetachedTabRelease((release) => {
@@ -650,7 +797,7 @@ export function DetachedTabCoordinator() {
       stopNativeDrops?.()
       stopNativeRelease?.()
       dismissDropConfirmation()
-      if (channel === owned) channel = null
+      if (coordinator?.channel === owned) coordinator = null
       owned?.close()
       browserBridgeReady = false
     }

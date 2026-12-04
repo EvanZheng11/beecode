@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   DetachedTabCoordinator,
+  listDetachedTabMoveTargets,
+  moveDetachedTab,
   resolveDetachedTabDrop,
   setDetachedBrowserBridgeReady,
 } from "./detached-tab-coordinator"
@@ -19,6 +21,7 @@ const state = vi.hoisted(() => ({
   currentLabel: "main",
   remote: null as number | null,
   tabs: [] as Array<{ id: string }>,
+  getAllWindows: vi.fn(),
   request: vi.fn(),
   call: vi.fn(),
   close: vi.fn(),
@@ -86,6 +89,9 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/browser/window-label", () => ({
   getCurrentWindowLabel: () => state.currentLabel,
 }))
+vi.mock("@tauri-apps/api/window", () => ({
+  getAllWindows: state.getAllWindows,
+}))
 vi.mock("@/contexts/workspace-context", () => ({
   useWorkspaceActions: () => state.actions,
   useWorkspaceFileTabs: () => ({ fileTabs: state.tabs }),
@@ -115,6 +121,7 @@ describe("DetachedTabCoordinator", () => {
     state.currentLabel = "main"
     state.remote = null
     state.tabs = []
+    state.getAllWindows.mockReset()
     for (const action of Object.values(state.actions)) action.mockReset()
     state.request.mockReset()
     state.consumeNativeDrag.mockReset()
@@ -191,6 +198,110 @@ describe("DetachedTabCoordinator", () => {
     expect(afterDrag.defaultPrevented).toBe(false)
     expect(cancel).toHaveBeenCalledTimes(1)
   })
+
+  it("窗口菜单只列出可接收该页签的同连接窗口", async () => {
+    state.currentLabel = "detached-tabs-source"
+    state.getAllWindows.mockResolvedValue(
+      [
+        "detached-tabs-source",
+        "detached-tabs-eligible",
+        "detached-tabs-other-connection",
+        "detached-tabs-hidden",
+        "detached-tabs-collision",
+        "main",
+        "remote-workspace-4",
+        "settings",
+      ].map((label) => ({
+        label,
+        isVisible: async () => label !== "detached-tabs-hidden",
+      }))
+    )
+    state.request.mockImplementation(async (label, operation) => {
+      if (label === "detached-tabs-other-connection")
+        return { accepted: true, remoteConnectionId: 4 }
+      if (operation === "ready")
+        return { accepted: true, remoteConnectionId: null }
+      if (label === "detached-tabs-collision")
+        return { accepted: false, remoteConnectionId: null }
+      return { accepted: true, remoteConnectionId: null, caption: "文档" }
+    })
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.handler).toBeDefined())
+
+    await expect(listDetachedTabMoveTargets(prepared.tabId)).resolves.toEqual([
+      { label: "main", caption: "文档" },
+      { label: "detached-tabs-eligible", caption: "文档" },
+    ])
+    expect(
+      state.request.mock.calls.map(([label, operation]) => [label, operation])
+    ).not.toContainEqual([
+      "detached-tabs-other-connection",
+      "inspect-move-target",
+    ])
+  })
+
+  it("已打开的目标窗口在菜单选择时失效则保留源页签", async () => {
+    state.tabs = [prepared.snapshot.tab]
+    state.request.mockResolvedValue({
+      accepted: false,
+      remoteConnectionId: null,
+    })
+    render(<DetachedTabCoordinator />)
+    await waitFor(() => expect(state.handler).toBeDefined())
+
+    await expect(
+      moveDetachedTab(prepared.tabId, "detached-tabs-a")
+    ).rejects.toThrow("目标页签窗口不可用")
+    expect(state.actions.prepareWorkspaceTabHandoff).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["新窗口", null, "detached-tabs-new"],
+    ["指定窗口", "detached-tabs-a", "detached-tabs-a"],
+  ])(
+    "从菜单移动到%s时使用原交接流程",
+    async (_scenario, target, destination) => {
+      state.tabs = [prepared.snapshot.tab]
+      state.actions.prepareWorkspaceTabHandoff.mockReturnValue({
+        ok: true,
+        prepared,
+      })
+      state.request.mockResolvedValue({
+        accepted: true,
+        remoteConnectionId: null,
+      })
+      state.call.mockImplementation(async (command: string) => {
+        switch (command) {
+          case "list_incoming_detached_tab_handoffs":
+            return []
+          case "open_detached_tabs_window":
+            return "detached-tabs-new"
+          case "begin_detached_tab_handoff":
+            return transferId
+          case "status_detached_tab_handoff":
+            return "published"
+        }
+        throw new Error(command)
+      })
+      render(<DetachedTabCoordinator />)
+      await waitFor(() => expect(state.handler).toBeDefined())
+
+      await moveDetachedTab(prepared.tabId, target)
+      expect(state.call).toHaveBeenCalledWith(
+        "begin_detached_tab_handoff",
+        expect.objectContaining({
+          targetWindow: destination,
+          tabId: prepared.tabId,
+          snapshot: expect.objectContaining({ prepared, index: undefined }),
+        })
+      )
+      const opened = state.call.mock.calls.some(
+        ([command]) => command === "open_detached_tabs_window"
+      )
+      expect(opened).toBe(target === null)
+      expect(state.call).not.toHaveBeenCalledWith("detached_tab_hit_test")
+    }
+  )
 
   it("只向原生命中的顶层窗口确认，未响应时不猜测", async () => {
     state.call.mockResolvedValue({

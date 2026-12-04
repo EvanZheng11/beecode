@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   openFilePreview: vi.fn(() => Promise.resolve("/abs/path")),
   openFileDialog: vi.fn(() => Promise.resolve<string | string[] | null>(null)),
   browserListServices: vi.fn(() => Promise.resolve<DetectedService[]>([])),
+  listMoveTargets: vi.fn(),
+  moveTab: vi.fn(),
   stopDrag: vi.fn(),
   fileTabs: [] as FileWorkspaceTab[],
   previewFileTabIds: new Set<string>(),
@@ -79,6 +81,10 @@ vi.mock("@/lib/browser/browser-tab-store", () => ({
 }))
 vi.mock("@/components/browser/browser-agent-access", () => ({
   AGENT_MARK: "agent-mark",
+}))
+vi.mock("@/components/files/detached-tab-coordinator", () => ({
+  listDetachedTabMoveTargets: mocks.listMoveTargets,
+  moveDetachedTab: mocks.moveTab,
 }))
 vi.mock("@/hooks/use-is-coarse-pointer", () => ({
   useIsCoarsePointer: () => false,
@@ -175,6 +181,41 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.openFileDialog.mockResolvedValue(null)
   mocks.browserListServices.mockResolvedValue([])
+  mocks.listMoveTargets.mockReset().mockResolvedValue([])
+  mocks.moveTab.mockReset().mockResolvedValue(undefined)
+})
+
+describe("FileWorkspaceTabBar — 窗口菜单", () => {
+  it("在浏览器页签菜单打开同一页签的新窗口", async () => {
+    const tab = browserTab("https://example.com")
+    mocks.fileTabs = [tab]
+    renderStrip()
+    fireEvent.contextMenu(screen.getByRole("tab"))
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Open in New Window" })
+    )
+    expect(mocks.moveTab).toHaveBeenCalledWith(tab.id, null)
+  })
+
+  it("从文件页签的子菜单选择目标窗口", async () => {
+    mocks.listMoveTargets.mockResolvedValue([
+      { label: "main" },
+      { label: "detached-tabs-a", caption: "Design notes" },
+    ])
+    renderStrip()
+    expect(mocks.listMoveTargets).not.toHaveBeenCalled()
+    fireEvent.contextMenu(screen.getByRole("tab"))
+    const merge = screen.getByRole("menuitem", { name: "Move to Window" })
+    fireEvent.keyDown(merge, { key: "ArrowRight" })
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Design notes/ })
+    )
+    expect(mocks.listMoveTargets).toHaveBeenCalledWith("file:/repo/a.ts")
+    expect(mocks.moveTab).toHaveBeenCalledWith(
+      "file:/repo/a.ts",
+      "detached-tabs-a"
+    )
+  })
 })
 
 describe("FileWorkspaceTabBar — 跨窗口拖拽", () => {
