@@ -132,6 +132,12 @@ export function isWorkspaceHostLabel(label: string): boolean {
   return label === "main" || /^remote-workspace-[1-9]\d*$/.test(label)
 }
 
+function workspaceLabel(remoteConnectionId: number | null): string {
+  return remoteConnectionId === null
+    ? "main"
+    : `remote-workspace-${remoteConnectionId}`
+}
+
 /** 独立页签窗口：没有页签栏，也没有会话，页面只能交给开它的工作区窗口。 */
 export function isDetachedTabsWindow(
   label: string = getCurrentWindowLabel()
@@ -150,14 +156,15 @@ export function pageHandoffRelay(
   remoteConnectionId: number | null,
   selfLabel: string = getCurrentWindowLabel()
 ): { relayWindow: string; conversationTabId: string } | null {
+  const relayWindow = workspaceLabel(remoteConnectionId)
+  if (relayWindow === selfLabel) return null
   for (let index = peersNow.length - 1; index >= 0; index--) {
     const peer = peersNow[index]
-    if (peer.windowLabel === selfLabel) continue
-    if (!isWorkspaceHostLabel(peer.windowLabel)) continue
+    if (peer.windowLabel !== relayWindow) continue
     if (peer.remoteConnectionId !== remoteConnectionId) continue
     if (!peer.conversationTabId) continue
     return {
-      relayWindow: peer.windowLabel,
+      relayWindow,
       conversationTabId: peer.conversationTabId,
     }
   }
@@ -245,8 +252,7 @@ function fromBase64(data: string): Uint8Array {
   return bytes
 }
 
-/** 跨窗口要带图片时把 `File` 换成 base64；事件本身按 JSON 传递。
- *  读不出来就不带图片：文字和地址仍然值得送过去。 */
+/** 跨窗口要带图片时把 `File` 换成 base64；事件本身按 JSON 传递。 */
 export async function pageHandoffImage(
   file: File
 ): Promise<PageHandoffImage | undefined> {
@@ -261,7 +267,7 @@ export async function pageHandoffImage(
   }
 }
 
-/** 接收端把带过来的图片装回 `File`；坏数据返回 undefined，不拖累同一份文字。 */
+/** 接收端把带过来的图片装回 `File`；坏数据返回 undefined。 */
 export function pageHandoffFile(image: PageHandoffImage): File | undefined {
   try {
     return new File([fromBase64(image.data)], image.name, { type: image.mime })
@@ -293,14 +299,17 @@ export async function deliverPageHandoff(
     })
   }
   if (!isDesktop()) return false
-  const image = page.image
-  return sendPageHandoff(target.relayWindow, {
+  const remoteConnectionId = getActiveRemoteConnectionId()
+  if (target.relayWindow !== workspaceLabel(remoteConnectionId)) return false
+  const image = page.image ? await pageHandoffImage(page.image) : undefined
+  if (page.image && !image) return false
+  return sendPageHandoff(target.relayWindow, remoteConnectionId, {
     conversationTabId: target.conversationTabId,
     page: {
       label: page.label,
       text: page.text,
       uri: page.uri,
-      image: image ? await pageHandoffImage(image) : undefined,
+      image,
     },
   })
 }
@@ -308,6 +317,7 @@ export async function deliverPageHandoff(
 /** 交给 `relayWindow` 的会话，并等它的回答。没有回答按没人接收处理。 */
 async function sendPageHandoff(
   relayWindow: string,
+  remoteConnectionId: number | null,
   request: { conversationTabId: string; page: PageHandoffTransfer }
 ): Promise<boolean> {
   const requestId = randomUUID()
@@ -335,12 +345,15 @@ async function sendPageHandoff(
       { target: { kind: "WebviewWindow", label: sourceWindow } }
     )
       .then((off) => {
-        if (settled) disposeTauriListener(off, "page-handoff")
-        else stop = off
+        if (settled) {
+          disposeTauriListener(off, "page-handoff")
+          return
+        }
+        stop = off
         return emitTo(relayWindow, PAGE_HANDOFF_SEND_EVENT, {
           requestId,
           sourceWindow,
-          remoteConnectionId: getActiveRemoteConnectionId(),
+          remoteConnectionId,
           conversationTabId: request.conversationTabId,
           page: request.page,
         } satisfies PageHandoffSendRequest)

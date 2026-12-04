@@ -140,6 +140,11 @@ describe("the workspace window's side of a detached handoff", () => {
   it("puts a handed-over page in the composer and answers whether one took it", async () => {
     const seen = captureComposer()
     await mount()
+    expect(mocks.listen).toHaveBeenCalledWith(
+      PAGE_HANDOFF_SEND_EVENT,
+      expect.any(Function),
+      { target: { kind: "WebviewWindow", label: "main" } }
+    )
     send({
       requestId: "r1",
       sourceWindow: "detached-tabs-a",

@@ -116,10 +116,6 @@ export function BrowserPageHandoffRelay() {
           /* 下一拍还会广播 */
         })
       }
-      announceRef.current = announce
-      announce()
-      beat = setInterval(announce, BEAT_MS)
-
       const sendOff = await listen<unknown>(
         PAGE_HANDOFF_SEND_EVENT,
         (event) => {
@@ -133,7 +129,21 @@ export function BrowserPageHandoffRelay() {
               /* 请求方超时后自己当作没人接收 */
             })
           // 只接收同一个工作区的页面：本机窗口不收远程连接的东西，反之亦然。
-          if (request.remoteConnectionId !== getActiveRemoteConnectionId()) {
+          if (
+            request.remoteConnectionId !== getActiveRemoteConnectionId() ||
+            !state.current.tabs.some(
+              (tab) =>
+                tab.kind === "conversation" &&
+                tab.id === request.conversationTabId
+            )
+          ) {
+            void reply(false)
+            return
+          }
+          const image = request.page.image
+            ? pageHandoffFile(request.page.image)
+            : undefined
+          if (request.page.image && !image) {
             void reply(false)
             return
           }
@@ -143,14 +153,18 @@ export function BrowserPageHandoffRelay() {
               label: request.page.label,
               text: request.page.text,
               uri: request.page.uri,
-              image: request.page.image
-                ? pageHandoffFile(request.page.image)
-                : undefined,
+              image,
             })
           )
-        }
+        },
+        // Tauri 的 Any 监听也会收到定向事件，必须明确绑定接收窗口。
+        { target: { kind: "WebviewWindow", label } }
       )
       keep(sendOff, "send")
+      if (disposed) return
+      announceRef.current = announce
+      announce()
+      beat = setInterval(announce, BEAT_MS)
     })().catch((error: unknown) => {
       console.warn("[page-handoff] 跨窗口接收不可用:", error)
     })
