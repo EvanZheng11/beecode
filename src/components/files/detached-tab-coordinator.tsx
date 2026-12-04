@@ -470,7 +470,10 @@ export function DetachedTabCoordinator() {
         const active = visibleTabs.find((tab) => tab.id === activeFileTabId)
         const tabTitle =
           active?.kind === "browser" && getBrowserTabState(active.id)?.title
-        const caption = (tabTitle || active?.title)?.trim().slice(0, 128)
+        const caption = (tabTitle || active?.title)
+          ?.trim()
+          .slice(0, 128)
+          .replace(/[\uD800-\uDBFF]$/, "")
         return {
           accepted: true,
           remoteConnectionId,

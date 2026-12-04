@@ -655,6 +655,8 @@ const FileWorkspaceTabItem = memo(function FileWorkspaceTabItem({
 function FileTabWindowMenu({ tabId }: { tabId: string }) {
   const t = useTranslations("Folder.fileWorkspace")
   const [targets, setTargets] = useState<DetachedTabMoveTarget[] | null>(null)
+  const firstDetachedIndex =
+    targets?.findIndex(({ label }) => label.startsWith("detached-tabs-")) ?? 0
 
   useEffect(() => {
     let disposed = false
@@ -700,7 +702,9 @@ function FileTabWindowMenu({ tabId }: { tabId: string }) {
                 (target) => target.label !== label && target.caption === caption
               )
             const windowName = detached
-              ? t("detachedTabMoveTarget", { number: index + 1 })
+              ? t("detachedTabMoveTarget", {
+                  number: index - firstDetachedIndex + 1,
+                })
               : t(
                   label === "main" ? "mainTabMoveTarget" : "remoteTabMoveTarget"
                 )
