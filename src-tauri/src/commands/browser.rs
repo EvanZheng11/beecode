@@ -4010,13 +4010,21 @@ pub(crate) fn transfer_detached_browser_tab_on_main(
     tab_id: &str,
     target_window: &str,
     requires_live: bool,
+    visibility: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> Result<(), AppCommandError> {
     #[cfg(all(
         feature = "browser-child",
         any(target_os = "macos", target_os = "windows", target_os = "linux")
     ))]
     {
-        move_browser_tab_on_main(app, source_window, tab_id, target_window, requires_live)?;
+        move_browser_tab_on_main(
+            app,
+            source_window,
+            tab_id,
+            target_window,
+            requires_live,
+            visibility,
+        )?;
         Ok(())
     }
     #[cfg(not(all(
@@ -4024,7 +4032,7 @@ pub(crate) fn transfer_detached_browser_tab_on_main(
         any(target_os = "macos", target_os = "windows", target_os = "linux")
     )))]
     {
-        let _ = (app, source_window, tab_id, target_window, requires_live);
+        let _ = (app, source_window, tab_id, target_window, requires_live, visibility);
         Err(AppCommandError::invalid_input(
             "This build has no transferable browser surfaces",
         ))
@@ -4041,6 +4049,7 @@ fn move_browser_tab_on_main(
     tab_id: &str,
     target_window: &str,
     requires_live: bool,
+    visibility_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 ) -> Result<Option<BrowserTabState>, AppCommandError> {
     if app.get_webview_window(source_window).is_none() {
         return Err(AppCommandError::not_found("Browser source window has closed"));
@@ -4051,9 +4060,16 @@ fn move_browser_tab_on_main(
     let registry = app.state::<BrowserRegistry>();
     // 进行中的可见性操作可能要回到 UI 线程，不能在这里等待它。
     let visibility = registry.visibility_lock(tab_id);
-    let _visibility = visibility
-        .try_lock()
-        .map_err(|_| AppCommandError::invalid_input("Browser tab is still changing visibility"))?;
+    let _visibility = match visibility_guard {
+        Some(guard)
+            if std::sync::Arc::ptr_eq(tokio::sync::OwnedMutexGuard::mutex(&guard), &visibility) =>
+        {
+            guard
+        }
+        _ => visibility.try_lock_owned().map_err(|_| {
+            AppCommandError::invalid_input("Browser tab is still changing visibility")
+        })?,
+    };
     let Some(generation) = registry.read(tab_id, |tab| tab.generation) else {
         if requires_live {
             return Err(AppCommandError::not_found("Browser tab is no longer live"));
@@ -4089,7 +4105,7 @@ pub(crate) async fn transfer_tab_core(
     let target = target_window.to_owned();
     let handle = app.clone();
     crate::browser::surface_child::run_on_main(app, move || {
-        move_browser_tab_on_main(&handle, &source, &id, &target, true)?
+        move_browser_tab_on_main(&handle, &source, &id, &target, true, None)?
             .ok_or_else(|| AppCommandError::not_found("Browser tab is no longer live"))
     })
     .map_err(|err| window_err("Failed to dispatch browser transfer", err))?

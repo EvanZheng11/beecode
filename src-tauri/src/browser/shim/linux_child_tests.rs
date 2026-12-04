@@ -49,6 +49,7 @@ fn linux_browser_regressions() {
                 .manage(BrowserRegistry::default())
                 .manage(BrowserPolicy::default())
                 .manage(BrowserDownloads::default())
+                .manage(crate::commands::detached_tab_handoff::DetachedTabHandoff::default())
                 .build(context)
                 .unwrap();
             app.run_iteration(|_, _| {});
@@ -89,6 +90,7 @@ fn linux_browser_regressions() {
 
 fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri::WebviewWindow) {
     use crate::commands::browser::{close_all_for_owner, set_bounds_core, transfer_tab_core};
+    use crate::commands::detached_tab_handoff as handoff;
 
     let new_window = |label| {
         tauri::WebviewWindowBuilder::new(
@@ -218,12 +220,37 @@ fn browser_transfer_preserves_the_live_page(app: &mut tauri::App, owner: &tauri:
     registry.allow_transfer_startup(owner.label());
     let token = registry.begin_transfer_startup(owner.label()).unwrap();
     registry.mark_transfer_ready(owner.label(), &token).unwrap();
-    assert_eq!(
-        tauri::async_runtime::block_on(transfer_tab_core(&handle, target_label, id, owner.label()))
-            .unwrap()
-            .owner_window,
-        owner.label()
-    );
+    handoff::register_detached_tab_window(owner, &target).unwrap();
+    tauri::async_runtime::block_on(async {
+        let state = handle.state::<handoff::DetachedTabHandoff>();
+        let token = handoff::begin_detached_tab_handoff(
+            handle.clone(),
+            target.clone(),
+            state,
+            owner.label().to_owned(),
+            format!("browser:{id}"),
+            uuid::Uuid::new_v4().to_string(),
+            serde_json::json!({"kind": "browser"}),
+            Some(true),
+        )
+        .unwrap();
+        let broker = || handle.state::<handoff::DetachedTabHandoff>();
+        handoff::claim_detached_tab_handoff(owner.clone(), broker(), token.clone()).unwrap();
+        handoff::ack_detached_tab_handoff(owner.clone(), broker(), token.clone()).unwrap();
+        handoff::finish_detached_tab_handoff(target.clone(), broker(), token.clone()).unwrap();
+
+        let visibility = registry.visibility_lock(id).try_lock_owned().unwrap();
+        let finalize = handoff::finalize_detached_tab_handoff(owner.clone(), token);
+        let mut finalize = std::pin::pin!(finalize);
+        assert!(std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(std::future::Future::poll(finalize.as_mut(), cx).is_pending())
+        })
+        .await);
+        assert_eq!(registry.state(id).unwrap().owner_window, target_label);
+        drop(visibility);
+        assert_eq!(finalize.await.unwrap(), handoff::HandoffPhase::Finished);
+        assert_eq!(registry.state(id).unwrap().owner_window, owner.label());
+    });
     target.destroy().unwrap();
     pump_until(app, "detached source destroyed", || handle.get_webview_window(target_label).is_none());
     assert_eq!(handle.state::<BrowserRegistry>().list_for_owner(owner.label()).len(), 1);
