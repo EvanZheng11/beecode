@@ -4096,7 +4096,12 @@
         "remoteResync": "Resynchroniser",
         "remoteConnectionDeleted": "Connexion distante supprimée",
         "remoteOpenFailed": "Impossible d’ouvrir l’espace de travail distant",
-        "remoteResyncFailed": "Resynchronisation impossible"
+        "remoteResyncFailed": "Resynchronisation impossible",
+        "closeLocal": "Terminer la sous-tâche",
+        "closeLocalTitle": "Terminer cette sous-tâche ?",
+        "closeLocalDescription": "Si la sous-tâche est en cours, elle sera annulée. Son historique de conversation sera conservé.",
+        "closeLocalBack": "Retour",
+        "closeLocalFailed": "Impossible de terminer la sous-tâche"
       },
       "contentParts": {
         "offset": "Décalage : {offset}",

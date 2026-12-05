@@ -2772,7 +2772,10 @@ export function MessageListView({
     // the virtualizer instead of sitting inside it — and it covers the
     // inline SubAgentOverlay's rows too. (The Session Details side panel's
     // sub-agent rows sit in another tree and bring their own host.)
-    <SessionViewerHost>
+    <SessionViewerHost
+      parentConversationId={session?.dbConversationId ?? conversationId}
+      parentRuntimeKey={conversationId}
+    >
       <div
         ref={selectionBoxRef}
         className="chat-motion-scope relative flex h-full min-h-0 flex-col"

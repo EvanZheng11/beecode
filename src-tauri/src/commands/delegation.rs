@@ -27,7 +27,7 @@ use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 
 use crate::acp::delegation::broker::{DelegationBroker, DelegationConfig};
-use crate::acp::delegation::types::AgentDelegationDefaults;
+use crate::acp::delegation::types::{AgentDelegationDefaults, DelegationTaskReport};
 use crate::app_error::AppCommandError;
 use crate::db::service::app_metadata_service;
 use crate::models::AgentType;
@@ -331,6 +331,43 @@ pub async fn remote_delegation_resync(
         .await
         .unwrap_or_default();
     Ok(broker.resync_remote_task(&parent_connection, row.parent_conversation_id, &task_id).await)
+}
+
+#[derive(Deserialize)]
+pub struct CloseLocalDelegationParams {
+    pub parent_conversation_id: i32,
+    pub child_conversation_id: i32,
+    pub task_id: String,
+    pub child_connection_id: Option<String>,
+}
+
+pub async fn close_local_delegation_core(
+    db: &DatabaseConnection,
+    broker: &DelegationBroker,
+    manager: &crate::acp::manager::ConnectionManager,
+    params: CloseLocalDelegationParams,
+) -> Result<DelegationTaskReport, AppCommandError> {
+    broker
+        .close_local_task(
+            db,
+            manager,
+            params.parent_conversation_id,
+            params.child_conversation_id,
+            &params.task_id,
+            params.child_connection_id.as_deref(),
+        )
+        .await
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn close_local_delegation(
+    db: tauri::State<'_, crate::db::AppDatabase>,
+    broker: tauri::State<'_, Arc<DelegationBroker>>,
+    manager: tauri::State<'_, crate::acp::manager::ConnectionManager>,
+    params: CloseLocalDelegationParams,
+) -> Result<DelegationTaskReport, AppCommandError> {
+    close_local_delegation_core(&db.conn, broker.inner(), manager.inner(), params).await
 }
 
 // -------- Tauri commands -----------------------------------------------------

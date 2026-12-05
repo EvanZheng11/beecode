@@ -4096,7 +4096,12 @@
         "remoteResync": "Neu synchronisieren",
         "remoteConnectionDeleted": "Remote-Verbindung gelöscht",
         "remoteOpenFailed": "Remote-Arbeitsbereich konnte nicht geöffnet werden",
-        "remoteResyncFailed": "Neu synchronisieren fehlgeschlagen"
+        "remoteResyncFailed": "Neu synchronisieren fehlgeschlagen",
+        "closeLocal": "Teilaufgabe beenden",
+        "closeLocalTitle": "Diese Teilaufgabe beenden?",
+        "closeLocalDescription": "Eine laufende Teilaufgabe wird abgebrochen. Der Gesprächsverlauf bleibt erhalten.",
+        "closeLocalBack": "Zurück",
+        "closeLocalFailed": "Teilaufgabe konnte nicht beendet werden"
       },
       "contentParts": {
         "offset": "Versatz: {offset}",

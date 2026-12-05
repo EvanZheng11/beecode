@@ -4096,7 +4096,12 @@
         "remoteResync": "Ressincronizar",
         "remoteConnectionDeleted": "Conexão remota excluída",
         "remoteOpenFailed": "Não foi possível abrir o espaço de trabalho remoto",
-        "remoteResyncFailed": "Não foi possível ressincronizar"
+        "remoteResyncFailed": "Não foi possível ressincronizar",
+        "closeLocal": "Encerrar subtarefa",
+        "closeLocalTitle": "Encerrar esta subtarefa?",
+        "closeLocalDescription": "Se a subtarefa ainda estiver em execução, ela será cancelada. O histórico da conversa será mantido.",
+        "closeLocalBack": "Voltar",
+        "closeLocalFailed": "Não foi possível encerrar a subtarefa"
       },
       "contentParts": {
         "offset": "Deslocamento: {offset}",

@@ -4096,7 +4096,12 @@
         "remoteResync": "再同期",
         "remoteConnectionDeleted": "リモート接続が削除されました",
         "remoteOpenFailed": "リモートワークスペースを開けませんでした",
-        "remoteResyncFailed": "再同期できませんでした"
+        "remoteResyncFailed": "再同期できませんでした",
+        "closeLocal": "サブタスクを終了",
+        "closeLocalTitle": "このサブタスクを終了しますか？",
+        "closeLocalDescription": "実行中の場合はキャンセルされます。会話履歴は保持されます。",
+        "closeLocalBack": "戻る",
+        "closeLocalFailed": "サブタスクを終了できませんでした"
       },
       "contentParts": {
         "offset": "オフセット: {offset}",

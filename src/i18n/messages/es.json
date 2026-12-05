@@ -4096,7 +4096,12 @@
         "remoteResync": "Resincronizar",
         "remoteConnectionDeleted": "Conexión remota eliminada",
         "remoteOpenFailed": "No se pudo abrir el espacio de trabajo remoto",
-        "remoteResyncFailed": "No se pudo resincronizar"
+        "remoteResyncFailed": "No se pudo resincronizar",
+        "closeLocal": "Finalizar subtarea",
+        "closeLocalTitle": "¿Finalizar esta subtarea?",
+        "closeLocalDescription": "Si la subtarea sigue en ejecución, se cancelará. Se conservará el historial de la conversación.",
+        "closeLocalBack": "Volver",
+        "closeLocalFailed": "No se pudo finalizar la subtarea"
       },
       "contentParts": {
         "offset": "Desplazamiento: {offset}",

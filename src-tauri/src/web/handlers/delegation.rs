@@ -10,12 +10,33 @@ use std::sync::Arc;
 use axum::{extract::Extension, Json};
 use serde::Deserialize;
 
+use crate::acp::delegation::types::DelegationTaskReport;
 use crate::app_error::AppCommandError;
 use crate::app_state::AppState;
 use crate::commands::delegation::NotifyDelegationCompletionResult;
 use crate::commands::delegation::{
-    load_delegation_settings, set_delegation_settings_core, DelegationSettings,
+    close_local_delegation_core, load_delegation_settings, set_delegation_settings_core,
+    CloseLocalDelegationParams, DelegationSettings,
 };
+
+pub async fn close_local_delegation(
+    Extension(state): Extension<Arc<AppState>>,
+    Json(body): Json<CloseLocalDelegationBody>,
+) -> Result<Json<DelegationTaskReport>, AppCommandError> {
+    close_local_delegation_core(
+        &state.db.conn,
+        &state.delegation_broker,
+        &state.connection_manager,
+        body.params,
+    )
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+pub struct CloseLocalDelegationBody {
+    params: CloseLocalDelegationParams,
+}
 
 pub async fn get_delegation_settings(
     Extension(state): Extension<Arc<AppState>>,

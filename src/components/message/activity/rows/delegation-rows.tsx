@@ -20,6 +20,7 @@ import {
   delegationStepStatus,
 } from "@/components/message/delegation-status-badge"
 import { DelegationStatusRow } from "@/components/message/delegation-status-row"
+import { CloseDelegationButton } from "@/components/message/close-delegation-button"
 import { useSessionViewerHost } from "@/components/message/session-viewer-host-context"
 import { SubAgentSessionDialog } from "@/components/message/sub-agent-session-dialog"
 import {
@@ -452,7 +453,9 @@ function DelegationStepRow({
                 onJump={handleRemoteJump}
                 onResync={handleRemoteResync}
               />
-            ) : null}
+            ) : (
+              <CloseDelegationButton model={model} />
+            )}
           </>
         }
         detail={() => (

@@ -182,7 +182,7 @@ async fn handle_event_with_retry(
     db_conn: &DatabaseConnection,
     manager: &ConnectionManager,
     envelope: &EventEnvelope,
-    broker: Option<&Arc<DelegationBroker>>,
+    broker: Option<&DelegationBroker>,
     known: Option<&ConnHandle>,
 ) {
     match handle_event(db_conn, manager, envelope, broker, known).await {
@@ -336,7 +336,7 @@ pub(crate) async fn handle_event(
     db_conn: &DatabaseConnection,
     manager: &ConnectionManager,
     envelope: &EventEnvelope,
-    broker: Option<&Arc<DelegationBroker>>,
+    broker: Option<&DelegationBroker>,
     known: Option<&ConnHandle>,
 ) -> Result<(), DbError> {
     match &envelope.payload {
@@ -483,22 +483,47 @@ pub(crate) async fn handle_event(
                 }
                 return Ok(());
             }
-            if claimed {
-                write_turn_status(db_conn, &state_arc, &emitter, cid, stop_reason).await?;
-            }
-
             // If this conversation was spawned by a delegation, resolve the
             // pending broker call. The broker maps the outcome onto the
             // parent's `tool_use_id` via the registered `call_id`.
             if let Some(b) = broker.filter(|_| *origin == TurnCompletionOrigin::Prompt) {
-                forward_turn_complete_to_broker(
-                    db_conn,
-                    b.as_ref(),
-                    cid,
-                    stop_reason.as_str(),
-                    last_text,
-                )
-                .await;
+                let row = conversation_service::get_by_id(db_conn, cid).await?;
+                if let Some(call_id) = row.delegation_call_id.as_deref() {
+                    if let Some(status) = turn_complete_status(stop_reason).filter(|_| claimed) {
+                        if conversation_service::update_status_if(
+                            db_conn,
+                            cid,
+                            ConversationStatus::InProgress,
+                            status.clone(),
+                        )
+                        .await?
+                        {
+                            emit_with_state(
+                                &state_arc,
+                                &emitter,
+                                AcpEvent::ConversationStatusChanged {
+                                    conversation_id: cid,
+                                    status,
+                                },
+                            )
+                            .await;
+                        }
+                    }
+                    forward_turn_complete_to_broker(
+                        b,
+                        call_id,
+                        &envelope.connection_id,
+                        cid,
+                        row.agent_type,
+                        stop_reason,
+                        last_text,
+                    )
+                    .await;
+                    return Ok(());
+                }
+            }
+            if claimed {
+                write_turn_status(db_conn, &state_arc, &emitter, cid, stop_reason).await?;
             }
             Ok(())
         }
@@ -606,34 +631,14 @@ pub(crate) async fn handle_event(
 /// also surface the event — see
 /// `.docs/issues/2026-05-24-delegation-termination-cascade.md`.
 async fn forward_turn_complete_to_broker(
-    db_conn: &DatabaseConnection,
     broker: &DelegationBroker,
+    call_id: &str,
+    child_connection_id: &str,
     conversation_id: i32,
+    agent_type: crate::models::AgentType,
     stop_reason: &str,
     last_text: Option<String>,
 ) {
-    let row = match conversation_service::get_by_id(db_conn, conversation_id).await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::error!(
-                "[delegation][lifecycle] couldn't fetch child conversation \
-                 {conversation_id} for outcome routing: {e}"
-            );
-            return;
-        }
-    };
-    let call_id = match row.delegation_call_id.clone() {
-        Some(id) => id,
-        None => return, // not a delegation child; nothing to do.
-    };
-    if row.parent_tool_use_id.is_none() {
-        tracing::info!(
-            "[delegation][lifecycle] conversation {conversation_id} has \
-             delegation_call_id but no parent_tool_use_id; dropping"
-        );
-        return;
-    }
-    let agent_type = row.agent_type;
     let outcome = match stop_reason {
         "end_turn" => DelegationOutcome::Ok(DelegationSuccess {
             text: last_text.unwrap_or_default(),
@@ -675,7 +680,50 @@ async fn forward_turn_complete_to_broker(
             Some(conversation_id),
         ),
     };
-    broker.complete_call(&call_id, outcome).await;
+    broker
+        .complete_local_call(call_id, Some(child_connection_id), outcome)
+        .await;
+}
+
+/// 总线积压可丢掉整个回合终态。只从当前子连接重放真实的 prompt 终态，
+/// 不读取会话正文，也不使用自主回合或仍在运行的连接。
+pub(crate) async fn replay_delegation_turn_end(
+    db: &DatabaseConnection,
+    manager: &ConnectionManager,
+    broker: &DelegationBroker,
+    child_connection_id: &str,
+) {
+    let Some(state) = manager.get_state(child_connection_id).await else {
+        return;
+    };
+    let end = {
+        let state = state.read().await;
+        if state.turn_in_flight {
+            return;
+        }
+        state
+            .recent_events_retained_after(0)
+            .into_iter()
+            .rev()
+            .find(|event| {
+                matches!(
+                    event.payload,
+                    AcpEvent::TurnComplete { .. } | AcpEvent::UserMessage { .. }
+                )
+            })
+            .filter(|event| {
+                matches!(
+                    event.payload,
+                    AcpEvent::TurnComplete {
+                        origin: TurnCompletionOrigin::Prompt,
+                        ..
+                    }
+                )
+            })
+    };
+    if let Some(end) = end {
+        handle_event_with_retry(db, manager, &end, Some(broker), None).await;
+    }
 }
 
 /// Snapshot the connection's `(state, emitter)` into the lifecycle cache when
@@ -3673,7 +3721,7 @@ async fn connection_worker_loop(
                     &db,
                     &manager,
                     envelope,
-                    broker.as_ref(),
+                    broker.as_deref(),
                     selection_handle.as_ref(),
                 )
                 .await;
@@ -3845,6 +3893,14 @@ pub fn lifecycle_subscriber_task(
                     // state" recovery the pet aggregator does on lag.
                     if let Some(b) = broker.as_ref() {
                         b.note_blocking_changed();
+                        let broker = b.clone();
+                        let db = db_conn.clone();
+                        let manager = manager.clone_ref();
+                        tokio::spawn(async move {
+                            for child in broker.local_child_connections().await {
+                                replay_delegation_turn_end(&db, &manager, &broker, &child).await;
+                            }
+                        });
                     }
                     if let Some(s) = lag_throttle.record(skipped) {
                         tracing::warn!(
@@ -5620,6 +5676,120 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         (broker, driver)
+    }
+
+    #[tokio::test]
+    async fn delegation_prompt_end_survives_internal_bus_lag() {
+        let db = test_helpers::fresh_in_memory_db().await;
+        let folder = test_helpers::seed_folder(&db, "/tmp/delegate-bus-lag").await;
+        let parent = conversation_service::create(&db.conn, folder, AgentType::Pi, None, None)
+            .await
+            .unwrap();
+        let child_connection_id = "lagged-child";
+        let (broker, driver) = stage_pending_delegation(child_connection_id, parent.id + 1).await;
+        let task_id = broker.peek_first_pending_call_id().await.unwrap();
+        let child = conversation_service::create_with_delegation(
+            &db.conn,
+            folder,
+            AgentType::Pi,
+            None,
+            None,
+            Some(crate::acp::delegation::spawner::DelegationLink {
+                parent_conversation_id: parent.id,
+                parent_tool_use_id: "tu-lagged-child".into(),
+                delegation_call_id: task_id,
+                assistant: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(child.id, parent.id + 1);
+        let manager = ConnectionManager::new();
+        let conn = fake_connection_with_state(child_connection_id, Some(child.id));
+        let state = conn.state.clone();
+        manager.connections.lock().await.insert(child_connection_id.into(), conn);
+
+        let metrics = Arc::new(EventBusMetrics::default());
+        let bus = Arc::new(InternalEventBus::new(metrics.clone()));
+        let dispatcher = lifecycle_subscriber_task(
+            db.conn.clone(),
+            manager.clone_ref(),
+            bus.clone(),
+            Some(broker),
+        );
+        let completion = AcpEvent::TurnComplete {
+            origin: TurnCompletionOrigin::Prompt,
+            session_id: "pi-session".into(),
+            stop_reason: "end_turn".into(),
+            agent_type: "pi".into(),
+        };
+        emit_with_state(&state, &EventEmitter::Noop, completion).await;
+        let end = state.read().await.recent_events_retained_after(0).pop().unwrap();
+        bus.send(end);
+        for seq in 2..=8192 {
+            bus.send(Arc::new(EventEnvelope {
+                seq,
+                connection_id: "busy-neighbor".into(),
+                payload: AcpEvent::ContentDelta { text: "x".into(), parent_tool_use_id: None },
+            }));
+        }
+        let dispatcher = tokio::spawn(dispatcher);
+        let outcome = tokio::time::timeout(Duration::from_secs(2), driver).await;
+        dispatcher.abort();
+        let _ = dispatcher.await;
+        assert!(matches!(outcome.unwrap().unwrap(), DelegationOutcome::Ok(_)));
+        assert!(metrics.lagged_count.load(Ordering::Relaxed) > 0);
+        assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::PendingReview);
+    }
+
+    #[tokio::test]
+    async fn manual_close_checks_ownership_and_only_settles_the_named_run() {
+        use crate::acp::delegation::types::TaskStatus;
+        let db = test_helpers::fresh_in_memory_db().await;
+        let folder = test_helpers::seed_folder(&db, "/tmp/delegate-manual-close").await;
+        let parent = conversation_service::create(&db.conn, folder, AgentType::Pi, None, None)
+            .await
+            .unwrap();
+        let (broker, driver) = stage_pending_delegation("child-current", parent.id + 1).await;
+        let manager = ConnectionManager::new();
+        let task_id = broker.peek_first_pending_call_id().await.unwrap();
+        let create_child = |id: String| {
+            conversation_service::create_with_delegation(
+                &db.conn,
+                folder,
+                AgentType::OpenCode,
+                None,
+                None,
+                Some(crate::acp::delegation::spawner::DelegationLink {
+                    parent_conversation_id: parent.id,
+                    parent_tool_use_id: id.clone(),
+                    delegation_call_id: id,
+                    assistant: None,
+                }),
+            )
+        };
+        let child = create_child(task_id.clone()).await.unwrap();
+        let sibling = create_child("sibling".into()).await.unwrap();
+        let orphan = create_child("orphan".into()).await.unwrap();
+        assert!(broker.close_local_task(&db.conn, &manager, sibling.id, child.id, &task_id, Some("child-current")).await.is_err());
+        assert!(broker.close_local_task(&db.conn, &manager, parent.id, child.id, &task_id, Some("child-before-resume")).await.is_err());
+        assert_eq!(broker.pending_count().await, 1);
+        let (first, repeat) = tokio::join!(
+            broker.close_local_task(&db.conn, &manager, parent.id, child.id, &task_id, Some("child-current")),
+            broker.close_local_task(&db.conn, &manager, parent.id, child.id, &task_id, Some("child-current")),
+        );
+        assert_eq!(first.unwrap().status, TaskStatus::Canceled);
+        assert_eq!(repeat.unwrap().status, TaskStatus::Canceled);
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(2), driver).await.unwrap().unwrap(),
+            DelegationOutcome::Err { code, .. } if code == "canceled"
+        ));
+        let report = broker.close_local_task(&db.conn, &manager, parent.id, orphan.id, "orphan", None).await.unwrap();
+        assert_eq!(report.status, TaskStatus::Canceled);
+        assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::Cancelled);
+        assert_eq!(read_row_status(&db, orphan.id).await, ConversationStatus::Cancelled);
+        assert_eq!(read_row_status(&db, sibling.id).await, ConversationStatus::InProgress);
+        assert_eq!(read_row_status(&db, parent.id).await, ConversationStatus::InProgress);
     }
 
     /// `Error` alone must NOT drain the broker. The pending entry stays

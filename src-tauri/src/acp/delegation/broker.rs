@@ -566,7 +566,7 @@ impl PendingInner {
     /// another terminal path), so the buffer only ever holds genuine
     /// pre-registration races.
     fn buffer_early_complete(&mut self, call_id: &str, outcome: DelegationOutcome) {
-        if self.setups.contains_key(call_id) {
+        if self.setups.contains_key(call_id) && !self.early_completes.contains_key(call_id) {
             let stamp = self.tick();
             self.early_completes
                 .insert(call_id.to_string(), (stamp, outcome));
@@ -4201,17 +4201,15 @@ impl DelegationBroker {
     /// the `call_id` is no longer reserved the call was already resolved by
     /// another terminal path, so the buffer is skipped (silent no-op).
     pub async fn complete_call(&self, call_id: &str, outcome: DelegationOutcome) {
-        if self
-            .pending
-            .inner
-            .lock()
-            .await
-            .running
-            .get(call_id)
-            .is_some_and(|t| t.child.remote().is_some())
-        {
-            return;
-        }
+        self.complete_local_call(call_id, None, outcome).await;
+    }
+
+    pub(crate) async fn complete_local_call(
+        &self,
+        call_id: &str,
+        expected_child: Option<&str>,
+        outcome: DelegationOutcome,
+    ) {
         // What the child got through, for the finished report. Read with the
         // pending lock released — the child's `SessionState` lock never nests
         // inside it (see the live-reply lock-ordering note) — and before the
@@ -4230,6 +4228,17 @@ impl DelegationBroker {
         };
         let task = {
             let mut inner = self.pending.inner.lock().await;
+            if let Some(running) = inner.running.get(call_id) {
+                if running.child.remote().is_some()
+                    || expected_child.is_some_and(|id| running.child.local_connection() != Some(id))
+                {
+                    return;
+                }
+            } else if expected_child.is_some_and(|id| {
+                inner.setups.get(call_id).map(String::as_str) != Some(id)
+            }) {
+                return;
+            }
             match inner.running.remove(call_id) {
                 Some(task) => {
                     // Atomic running → completed so a concurrent status query
@@ -4295,6 +4304,22 @@ impl DelegationBroker {
                 "委托终态收尾完成"
             );
         }
+    }
+
+    pub(crate) async fn local_child_connections(&self) -> Vec<String> {
+        let inner = self.pending.inner.lock().await;
+        inner
+            .setups
+            .values()
+            .map(String::as_str)
+            .chain(
+                inner
+                    .running
+                    .values()
+                    .filter_map(|task| task.child.local_connection()),
+            )
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Write the terminal meta, emit `DelegationCompleted`, and tear down the
@@ -4431,11 +4456,7 @@ impl DelegationBroker {
     /// `DelegationChildRunning` is not skipped: the parent still has to know
     /// the child is done.
     ///
-    /// Every terminal path funnels through here, so this is also where the
-    /// parent's LLM is told the task is done (see `notify_parent_on_completion`).
-    /// That notice deliberately runs BEFORE the synthetic-id guard: a
-    /// delegation whose tool_call never got a real id still has a parent LLM
-    /// waiting on a poll, and only the UI emit depends on the id.
+    /// 父会话的完成通知独立投递，避免父端适配器阻塞子会话终态和断开。
     #[allow(clippy::too_many_arguments)]
     async fn emit_completed_if_real(
         &self,
@@ -4448,8 +4469,6 @@ impl DelegationBroker {
         result: DelegationResultSummary,
         task_id: &str,
     ) {
-        self.notify_parent_on_completion(parent_connection_id, task_id, &result)
-            .await;
         self.event_emitter
             .emit_child_running(parent_connection_id, child_connection_id, false)
             .await;
@@ -4464,20 +4483,27 @@ impl DelegationBroker {
                     .await;
             });
         }
-        if is_synthetic_parent_tool_use_id(parent_tool_use_id) {
-            return;
+        if !is_synthetic_parent_tool_use_id(parent_tool_use_id) {
+            self.event_emitter
+                .emit_completed(
+                    parent_connection_id,
+                    parent_tool_use_id,
+                    child_connection_id,
+                    child_conversation_id,
+                    agent_type,
+                    assistant,
+                    result.clone(),
+                )
+                .await;
         }
-        self.event_emitter
-            .emit_completed(
-                parent_connection_id,
-                parent_tool_use_id,
-                child_connection_id,
-                child_conversation_id,
-                agent_type,
-                assistant,
-                result,
-            )
-            .await;
+        if self.completion_notifier.is_some() && !task_id.is_empty() {
+            let broker = self.clone();
+            let parent = parent_connection_id.to_owned();
+            let task = task_id.to_owned();
+            tokio::spawn(async move {
+                broker.notify_parent_on_completion(&parent, &task, &result).await;
+            });
+        }
     }
 
     /// Deliver the completion notice to the parent's LLM when the setting is
@@ -5348,6 +5374,133 @@ impl DelegationBroker {
                 self.status_from_db(parent_conversation_id, task_id).await
             }
         }
+    }
+
+    /// 用户通过会话卡片收尾。以 DB 的父子关联授权，以子连接 ID 防止旧卡停止续作。
+    pub async fn close_local_task(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        manager: &crate::acp::manager::ConnectionManager,
+        parent_id: i32,
+        child_id: i32,
+        task_id: &str,
+        expected_child_connection: Option<&str>,
+    ) -> Result<DelegationTaskReport, crate::app_error::AppCommandError> {
+        use crate::app_error::AppCommandError;
+        use crate::db::entities::conversation::{ConversationKind, ConversationStatus};
+        use crate::db::service::conversation_service;
+
+        let not_found = || AppCommandError::not_found("本机委派任务不存在");
+        let changed = || AppCommandError::invalid_input("子任务运行已变化，请刷新会话后再试");
+        let record = conversation_service::get_by_delegation_call_id(db, task_id)
+            .await?
+            .filter(|row| {
+                row.kind == ConversationKind::Delegate
+                    && row.parent_id == Some(parent_id)
+                    && row.id == child_id
+            })
+            .ok_or_else(not_found)?;
+        if let Some(connection_id) = expected_child_connection {
+            let current = self
+                .pending
+                .inner
+                .lock()
+                .await
+                .running
+                .get(task_id)
+                .is_some_and(|task| {
+                    task.child.local_conversation() == Some(child_id)
+                        && task.child.local_connection() == Some(connection_id)
+                });
+            if current {
+                // 用户可能在终态事件抵达生命周期订阅者之前点击。先消费可信回合结果。
+                crate::acp::lifecycle::replay_delegation_turn_end(db, manager, self, connection_id)
+                    .await;
+            }
+        }
+        let live = self.spawner.has_live_connection_for_conversation(child_id).await;
+        let (report, drained) = {
+            let mut inner = self.pending.inner.lock().await;
+            if inner.resuming.contains(task_id) || inner.setups.contains_key(task_id) {
+                return Err(changed());
+            }
+            if let Some(cached) = inner.completed.get(task_id) {
+                if cached.child.local_conversation() != Some(child_id) {
+                    return Err(not_found());
+                }
+                return Ok(completed_report(task_id, cached));
+            }
+            let running = inner.running.get(task_id);
+            if let Some(task) = running {
+                if task.child.local_conversation() != Some(child_id) {
+                    return Err(not_found());
+                }
+                if task.child.local_connection() != expected_child_connection {
+                    return Err(changed());
+                }
+            } else if live {
+                return Err(changed());
+            }
+
+            // 与续作和 broker 终态共用锁，避免孤立记录的 CAS 落到新一轮执行。
+            // 先写入 DB，失败时保留原任务，用户可以重试。
+            let canceled = conversation_service::update_status_if(
+                db,
+                child_id,
+                ConversationStatus::InProgress,
+                ConversationStatus::Cancelled,
+            )
+            .await?;
+            if !canceled {
+                let current = conversation_service::get_by_delegation_call_id(db, task_id)
+                    .await?
+                    .filter(|row| row.parent_id == Some(parent_id) && row.id == child_id)
+                    .ok_or_else(not_found)?;
+                return Ok(db_report(
+                    task_id,
+                    &ChildStatusRecord {
+                        child_conversation_id: child_id,
+                        status: task_status_from_row(&current.status),
+                        agent_type: current.agent_type,
+                        parent_id: Some(parent_id),
+                        assistant: None,
+                    },
+                    false,
+                ));
+            }
+            let drained = if running.is_some() {
+                let drained = drain_and_record_canceled(
+                    &mut inner,
+                    vec![task_id.to_owned()],
+                    "closed by user",
+                )
+                .pop();
+                inner.teardown_pending.insert(task_id.to_owned());
+                drained
+            } else {
+                None
+            };
+            let status_record = ChildStatusRecord {
+                child_conversation_id: child_id,
+                status: TaskStatus::Canceled,
+                agent_type: record.agent_type,
+                parent_id: Some(parent_id),
+                assistant: None,
+            };
+            let report = inner.completed.get(task_id).map_or_else(
+                || db_report(task_id, &status_record, false),
+                |cached| completed_report(task_id, cached),
+            );
+            (report, drained)
+        };
+        self.result_notify.notify_waiters();
+        if let Some(drained) = drained {
+            let broker = self.clone();
+            tokio::spawn(async move {
+                broker.finalize_parent_cancel(vec![drained]).await;
+            });
+        }
+        Ok(report)
     }
 
     /// DB status fallback for a task evicted from / never in the in-memory maps.

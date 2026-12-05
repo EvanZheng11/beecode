@@ -4096,7 +4096,12 @@
         "remoteResync": "다시 동기화",
         "remoteConnectionDeleted": "원격 연결이 삭제되었습니다",
         "remoteOpenFailed": "원격 워크스페이스를 열지 못했습니다",
-        "remoteResyncFailed": "다시 동기화하지 못했습니다"
+        "remoteResyncFailed": "다시 동기화하지 못했습니다",
+        "closeLocal": "하위 작업 종료",
+        "closeLocalTitle": "이 하위 작업을 종료할까요?",
+        "closeLocalDescription": "실행 중인 하위 작업은 취소됩니다. 대화 기록은 유지됩니다.",
+        "closeLocalBack": "돌아가기",
+        "closeLocalFailed": "하위 작업을 종료하지 못했습니다"
       },
       "contentParts": {
         "offset": "오프셋: {offset}",
