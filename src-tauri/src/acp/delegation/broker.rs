@@ -541,6 +541,8 @@ struct LocalSetup {
 
 pub(crate) struct LocalPromptEnd<'a> {
     pub db: &'a sea_orm::DatabaseConnection,
+    pub manager: &'a crate::acp::manager::ConnectionManager,
+    pub state: &'a Arc<tokio::sync::RwLock<crate::acp::session_state::SessionState>>,
     pub connection_id: &'a str,
     pub conversation_id: i32,
     pub seq: u64,
@@ -614,7 +616,7 @@ impl PendingInner {
     /// teardown). Stores the pre-computed cancel reason so the park rebuilds the
     /// same wording the parked `cancel_by_child_connection` path produces.
     fn buffer_child_failure(&mut self, child_connection_id: &str, detail: Option<String>) {
-        if self.is_child_reserved(child_connection_id) {
+        if self.is_child_reserved(child_connection_id) && !self.early_cancels.contains_key(child_connection_id) {
             let stamp = self.tick();
             self.early_cancels.insert(
                 child_connection_id.to_string(),
@@ -4278,6 +4280,11 @@ impl DelegationBroker {
             None => None,
         };
         let (task, written) = {
+            // 与手动关闭一致，先取 prompt 门控，再锁 broker；收尾 I/O 在两把锁之外。
+            let owners = match &prompt_end {
+                Some(end) => Some(end.manager.delegation_close_gate.read().await),
+                None => None,
+            };
             let mut inner = self.pending.inner.lock().await;
             let running = inner.running.get(call_id);
             if running.is_some_and(|task| task.child.remote().is_some()) {
@@ -4310,7 +4317,9 @@ impl DelegationBroker {
                 {
                     return Ok(None);
                 }
-                if let Some(status) = end.status {
+                if let Some(status) = end.status.filter(|_| {
+                    owners.as_ref().is_some_and(|owners| owners.owns(end.conversation_id, end.state))
+                }) {
                     if crate::db::service::conversation_service::update_status_if(
                         end.db,
                         end.conversation_id,
@@ -10171,12 +10180,19 @@ mod tests {
         let broker = DelegationBroker::new(spawner, shallow_lookup());
         let call_id = "resumed-task";
         let connection = "reused-child";
+        let manager = crate::acp::manager::ConnectionManager::new();
+        let state = Arc::new(tokio::sync::RwLock::new(crate::acp::session_state::SessionState::new(
+            connection.into(), AgentType::Pi, None, String::new(), Some(folder),
+        )));
+        manager.delegation_close_gate.write().await.claim(row.id, &state);
         let boundary = broker.pending.inner.lock().await.reserve(call_id, connection, 0);
         let complete = |connection_id, seq| {
             broker.complete_local_call(
                 call_id,
                 Some(LocalPromptEnd {
                     db: &db.conn,
+                    manager: &manager,
+                    state: &state,
                     connection_id,
                     conversation_id: row.id,
                     seq,

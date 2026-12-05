@@ -28,6 +28,7 @@ use crate::acp::question::{
     QuestionSpec, RegisteredQuestion, SessionQuestionAccess, QUESTION_EXTEND_SECONDS,
 };
 use crate::acp::terminal_runtime::TerminalShellRuntimeConfig;
+use crate::acp::SessionState;
 use crate::acp::types::{
     AcpEvent, AgentOptionsSnapshot, ConfigStaleKind, ConnectionInfo, ConnectionStatus,
     ForkResultInfo, PermissionAnswerOrigin, PromptCapabilitiesInfo, PromptInputBlock,
@@ -429,10 +430,24 @@ pub struct SessionGlance {
     pub last_activity_at: chrono::DateTime<chrono::Utc>,
 }
 
+#[derive(Default)]
+pub(crate) struct PromptStatusOwners(HashMap<i32, std::sync::Weak<tokio::sync::RwLock<SessionState>>>);
+
+impl PromptStatusOwners {
+    pub(crate) fn claim(&mut self, cid: i32, state: &Arc<tokio::sync::RwLock<SessionState>>) {
+        self.0.retain(|_, owner| owner.strong_count() > 0);
+        self.0.insert(cid, Arc::downgrade(state));
+    }
+
+    pub(crate) fn owns(&self, cid: i32, state: &Arc<tokio::sync::RwLock<SessionState>>) -> bool {
+        self.0.get(&cid).is_some_and(|owner| owner.ptr_eq(&Arc::downgrade(state)))
+    }
+}
+
 pub struct ConnectionManager {
     pub(crate) connections: Arc<Mutex<HashMap<String, AgentConnection>>>,
-    /// 孤立委派的存活检查与取消写入，和普通 prompt 的状态写入互斥。
-    pub(crate) delegation_close_gate: Arc<tokio::sync::RwLock<()>>,
+    /// 与关闭操作共用门控。即使连接先移出 connections，仍能辨认最后写入运行态的连接。
+    pub(crate) delegation_close_gate: Arc<tokio::sync::RwLock<PromptStatusOwners>>,
     /// Connections whose teardown was requested but whose child process has
     /// not been reaped yet.
     ///
@@ -1241,13 +1256,12 @@ impl ConnectionManager {
             runtime_env,
             owner_window_label,
             emitter,
-            self.connections.clone(),
+            self.clone_ref(),
             preferred_mode_id,
             preferred_config_values,
             self.delegation_snapshot(),
             self.terminal_shell_config.clone(),
             seed,
-            Some(self.selection.clone()),
         )
         .await?;
 
@@ -1628,6 +1642,7 @@ impl ConnectionManager {
             s.question_timed_out = false;
             s.turn_in_flight = true;
             s.prompt_start_seq = Some(s.event_seq);
+            s.delegation_prompt_end = None;
             if let Some(boundary) = prompt_boundary {
                 let _ = boundary.set(s.event_seq);
                 s.delegation_prompt_owned = true;
@@ -2466,10 +2481,11 @@ impl ConnectionManager {
                 }
             }
             {
-                let _close = self.delegation_close_gate.read().await;
+                let mut owners = self.delegation_close_gate.write().await;
                 conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
                     .await
                     .map_err(|e| AcpError::protocol(e.to_string()))?;
+                owners.claim(cid, &state_arc);
             }
             emit_with_state(
                 &state_arc,
@@ -2604,32 +2620,13 @@ impl ConnectionManager {
             }
             Err(send_err) => {
                 if let Some(cid) = conversation_id_for_status {
-                    match conversation_service::update_status(
-                        &db.conn,
-                        cid,
-                        ConversationStatus::Cancelled,
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            emit_with_state(
-                                &state_arc,
-                                &emitter,
-                                AcpEvent::ConversationStatusChanged {
-                                    conversation_id: cid,
-                                    status: ConversationStatus::Cancelled,
-                                },
-                            )
-                            .await;
-                        }
-                        Err(rollback_err) => {
-                            // Best-effort: original send error is the load-bearing
-                            // signal; rollback failure is logged but not surfaced.
-                            tracing::error!(
-                                "[ACP][ERROR] failed to mark conversation {cid} cancelled \
-                                 after send failure (original={send_err}): {rollback_err}"
-                            );
-                        }
+                    if let Err(rollback_err) = crate::acp::lifecycle::cancel_owned_status(
+                        &db.conn, self, cid, &state_arc, &emitter,
+                    ).await {
+                        tracing::error!(
+                            "[ACP][ERROR] failed to mark conversation {cid} cancelled \
+                             after send failure (original={send_err}): {rollback_err}"
+                        );
                     }
                 }
                 Err(send_err)
