@@ -1028,6 +1028,10 @@ pub struct SessionState {
     /// Which writer owns the conversation-status write of a `TurnComplete`,
     /// keyed by that event's envelope `seq`. See [`Self::claim_turn_status`].
     pub turn_status_claim: Option<(u64, TurnStatusWriter)>,
+    /// 本连接最近一次入队的 prompt 之前的事件序号。
+    pub(crate) prompt_start_seq: Option<u64>,
+    /// 委派 prompt 入队后，连接由 broker 管到断开，避免终态收尾中途被普通 prompt 接管。
+    pub(crate) delegation_prompt_owned: bool,
 }
 
 /// The two writers of a `TurnComplete`'s conversation status.
@@ -1190,6 +1194,8 @@ impl SessionState {
             personal_agent: false,
             reply_turns: Default::default(),
             turn_status_claim: None,
+            prompt_start_seq: None,
+            delegation_prompt_owned: false,
         }
     }
 
