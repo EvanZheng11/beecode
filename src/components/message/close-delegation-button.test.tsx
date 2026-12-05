@@ -27,6 +27,7 @@ const model: DelegationCardModel = {
   task: "Review",
   taskId: "task-historical",
   status: "running",
+  errorCode: undefined,
   childConversationId: 20,
   childConnectionId: null,
   remote: null,
