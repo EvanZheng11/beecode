@@ -13,6 +13,7 @@ import {
   DelegationProvider,
   useDelegation,
 } from "@/contexts/delegation-context"
+import { buildDelegationSeedEnvelopes } from "@/lib/delegation-seed"
 import type { EventEnvelope } from "@/lib/types"
 
 // Capture the envelope handler the provider registers via `useAcpEvent` so
@@ -211,6 +212,88 @@ describe("DelegationProvider", () => {
     })
     act(() => vi.advanceTimersByTime(2_000))
     expect(mockDetach).toHaveBeenCalledExactlyOnceWith("c1")
+  })
+
+  it("keeps the same run across reconnect and ignores a snapshot older than a close", () => {
+    const { result } = renderHook(useDelegation, {
+      wrapper: DelegationProvider,
+    })
+    const started: EventEnvelope = {
+      type: "delegation_started",
+      seq: 1,
+      connection_id: "p1",
+      parent_connection_id: "p1",
+      parent_tool_use_id: "pt-1",
+      child_connection_id: "c1",
+      child_conversation_id: 99,
+      agent_type: "codex",
+      task_id: "close-task",
+    }
+    dispatch(started)
+    const binding = result.current.findByTaskId("close-task")!
+    const [snapshotStart] = buildDelegationSeedEnvelopes(
+      "p1",
+      [
+        {
+          parent_tool_use_id: "pt-1",
+          child_connection_id: "c1",
+          child_conversation_id: 99,
+          agent_type: "codex",
+          task_id: "close-task",
+          started_seq: 1,
+        },
+      ],
+      10
+    )
+    const replay = () =>
+      capturedHandler!(snapshotStart, { seededFromSnapshot: true })
+    act(replay)
+    expect(result.current.findByTaskId("close-task")).toBe(binding)
+
+    vi.useFakeTimers()
+    act(() =>
+      result.current.recordLocalEnd?.(binding, binding, { status: "ok" })
+    )
+    act(replay)
+    expect(result.current.findByTaskId("close-task")?.status).toBe("ok")
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(mockDetach).toHaveBeenCalledExactlyOnceWith("c1")
+  })
+
+  it("replaces the provisional history binding when a resumed task starts under its live key", () => {
+    const { result } = renderHook(useDelegation, {
+      wrapper: DelegationProvider,
+    })
+    const historical = {
+      parentToolUseId: "call_history",
+      taskId: "close-task",
+      childConversationId: 99,
+      childConnectionId: "c2",
+    }
+    vi.useFakeTimers()
+    act(() =>
+      result.current.recordLocalEnd?.(historical, undefined, { status: "err" })
+    )
+    expect(result.current.findByTaskId("close-task")?.status).toBe("err")
+    dispatch({
+      type: "delegation_started",
+      seq: 10,
+      connection_id: "p1",
+      parent_connection_id: "p1",
+      parent_tool_use_id: "exec-live",
+      child_connection_id: "c2",
+      child_conversation_id: 99,
+      agent_type: "codex",
+      task_id: "close-task",
+    })
+    expect(result.current.findByParentToolUseId("call_history")).toBeUndefined()
+    expect(result.current.findByTaskId("close-task")).toMatchObject({
+      status: "running",
+      parentToolUseId: "exec-live",
+      childConnectionId: "c2",
+    })
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(mockDetach).not.toHaveBeenCalled()
   })
 
   it("flips binding to err when delegation_completed arrives with kind=err and schedules a detach", async () => {

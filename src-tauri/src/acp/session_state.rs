@@ -229,6 +229,9 @@ pub struct ActiveDelegationState {
     pub child_connection_id: String,
     pub child_conversation_id: i32,
     pub agent_type: AgentType,
+    /// 父连接上本轮 DelegationStarted 的序号，用于识别重连快照里的同一轮执行。
+    #[serde(default)]
+    pub started_seq: u64,
     /// Bounded task text preview + broker task id, mirrored from
     /// `DelegationStarted` so a snapshot re-attach mid-delegation reseeds the
     /// frontend binding WITH its label — required on hosts whose parent tool
@@ -2042,6 +2045,7 @@ impl SessionState {
                         child_connection_id: child_connection_id.clone(),
                         child_conversation_id: *child_conversation_id,
                         agent_type: *agent_type,
+                        started_seq: self.event_seq + 1,
                         task_preview: task_preview.clone(),
                         task_id: task_id.clone(),
                         assistant_id: *assistant_id,
@@ -6299,6 +6303,7 @@ mod tests {
         assert_eq!(back.active_delegations.len(), 1);
         assert_eq!(back.active_delegations[0].parent_tool_use_id, "pt-1");
         assert_eq!(back.active_delegations[0].child_conversation_id, 99);
+        assert_eq!(back.active_delegations[0].started_seq, 1);
     }
 
     /// Lifecycle accounting for every delegation, card or not: running children

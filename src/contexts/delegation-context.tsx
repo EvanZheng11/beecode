@@ -121,6 +121,7 @@ function remoteBindingFrom(
 export interface DelegationBinding {
   parentConnectionId: string
   parentToolUseId: string
+  startedSeq?: number
   /** 本机子连接；远程委派没有本机子连接，为 `null`。 */
   childConnectionId: string | null
   /** 本机子会话 id；远程委派为 `null`（远程会话 id 在 `remote.conversationId`）。 */
@@ -251,9 +252,24 @@ function stampPendingRemoteUpdate(
 
 export function DelegationProvider({ children }: { children: ReactNode }) {
   const { attachDelegationChild, detachDelegationChild } = useAcpActions()
-  const [byToolUseId, setByToolUseId] = useState<
+  const [byToolUseId, publishBindings] = useState<
     Map<string, DelegationBinding>
   >(() => new Map())
+  const currentBindings = useRef(byToolUseId)
+  const setByToolUseId = useCallback(
+    (
+      update: (
+        prev: Map<string, DelegationBinding>
+      ) => Map<string, DelegationBinding>
+    ) => {
+      const prev = currentBindings.current
+      const next = update(prev)
+      if (next === prev) return
+      currentBindings.current = next
+      publishBindings(next)
+    },
+    []
+  )
 
   // Stable refs so the event-subscription effect doesn't tear down on
   // every action identity change (the actions object is memoized but
@@ -292,44 +308,51 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
 
   const recordLocalEnd = useCallback<
     NonNullable<DelegationContextValue["recordLocalEnd"]>
-  >((target, expected, result) => {
-    if (!target.taskId || target.childConversationId == null) return
-    setByToolUseId((prev) => {
-      const current =
-        prev.get(expected?.parentToolUseId ?? target.parentToolUseId) ??
-        [...prev.values()].find((binding) => binding.taskId === target.taskId)
-      // 请求发出后的 started 事件会创建新绑定，即便续作用的是同一个连接。
-      if (
-        current !== expected ||
-        current?.remote ||
-        (current?.taskId && current.taskId !== target.taskId)
-      ) {
-        return prev
-      }
-      const key = current?.parentToolUseId ?? target.parentToolUseId
-      const next = new Map(prev)
-      next.set(key, {
-        parentConnectionId: "",
-        agentType: null,
-        task: null,
-        assistantId: null,
-        assistantName: null,
-        botUid: null,
-        ...target,
-        ...current,
-        ...result,
-        taskId: target.taskId,
+  >(
+    (target, expected, result) => {
+      if (!target.taskId || target.childConversationId == null) return
+      setByToolUseId((prev) => {
+        const current =
+          prev.get(expected?.parentToolUseId ?? target.parentToolUseId) ??
+          [...prev.values()].find((binding) => binding.taskId === target.taskId)
+        // 续作会创建新绑定，即便它沿用同一个连接。
+        if (
+          current !== expected ||
+          current?.remote ||
+          (current?.taskId && current.taskId !== target.taskId)
+        ) {
+          return prev
+        }
+        const key = current?.parentToolUseId ?? target.parentToolUseId
+        const next = new Map(prev)
+        next.set(key, {
+          parentConnectionId: "",
+          agentType: null,
+          task: null,
+          assistantId: null,
+          assistantName: null,
+          botUid: null,
+          ...target,
+          ...current,
+          ...result,
+          taskId: target.taskId,
+        })
+        return next
       })
-      return next
-    })
-  }, [])
+    },
+    [setByToolUseId]
+  )
 
   const handleEnvelope = useCallback(
     (envelope: EventEnvelope, delivery?: AcpEventDelivery) => {
       if (envelope.type === "delegation_started") {
+        const startedSeq = delivery?.seededFromSnapshot
+          ? envelope.started_seq
+          : envelope.seq
         const next: DelegationBinding = {
           parentConnectionId: envelope.parent_connection_id,
           parentToolUseId: envelope.parent_tool_use_id,
+          startedSeq,
           childConnectionId: envelope.child_connection_id,
           childConversationId: envelope.child_conversation_id,
           agentType: envelope.agent_type,
@@ -340,11 +363,49 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
           assistantName: envelope.assistant_name ?? null,
           botUid: envelope.bot_uid ?? null,
         }
-        setByToolUseId((prev) => {
-          const m = new Map(prev)
-          m.set(envelope.parent_tool_use_id, next)
-          return m
-        })
+        const current = currentBindings.current.get(next.parentToolUseId)
+        const sameParent =
+          current?.parentConnectionId === next.parentConnectionId
+        if (
+          sameParent &&
+          current.startedSeq != null &&
+          startedSeq != null &&
+          current.startedSeq > startedSeq
+        ) {
+          return
+        }
+        const sameRun =
+          sameParent &&
+          current.childConnectionId === next.childConnectionId &&
+          current.childConversationId === next.childConversationId &&
+          current.taskId === next.taskId &&
+          (startedSeq != null
+            ? current.startedSeq === startedSeq
+            : delivery?.seededFromSnapshot === true)
+        if (sameRun) {
+          if (current.status !== "running") return
+        } else {
+          setByToolUseId((prev) => {
+            const m = new Map(prev)
+            // 无绑定的历史卡会暂存终态。真实续作可能换用另一个工具调用 ID。
+            if (next.taskId) {
+              for (const [key, binding] of prev) {
+                if (
+                  binding.parentConnectionId === "" &&
+                  binding.taskId === next.taskId &&
+                  binding.childConversationId === next.childConversationId
+                ) {
+                  m.delete(key)
+                  if (binding.childConnectionId === next.childConnectionId) {
+                    cancelDetachTimer(key)
+                  }
+                }
+              }
+            }
+            m.set(next.parentToolUseId, next)
+            return m
+          })
+        }
         // Cancel any pending detach for this parent_tool_use_id —
         // delegation_started can be replayed after a partial flow
         // (e.g. reconnect), and an in-flight detach would tear the
@@ -372,7 +433,10 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
             existing &&
             (existing.remote ||
               existing.childConnectionId !== envelope.child_connection_id ||
-              existing.childConversationId !== envelope.child_conversation_id)
+              existing.childConversationId !== envelope.child_conversation_id ||
+              (existing.parentConnectionId === envelope.parent_connection_id &&
+                existing.startedSeq != null &&
+                envelope.seq < existing.startedSeq))
           ) {
             return prev
           }
@@ -530,7 +594,7 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
         return
       }
     },
-    [cancelDetachTimer]
+    [cancelDetachTimer, setByToolUseId]
   )
 
   // Single subscription via the provider's fanout. `useAcpEvent` fires for

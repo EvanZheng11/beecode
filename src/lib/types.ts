@@ -6270,6 +6270,8 @@ export type AcpEvent =
       child_connection_id: string
       child_conversation_id: number
       agent_type: AgentType
+      /** 快照回放时的原始开始序号，实时事件使用信封的 seq。 */
+      started_seq?: number
       /** Bounded preview of the delegated task text. Labels the card on
        *  hosts whose parent tool call never carries the arguments in
        *  `raw_input` (Cursor). Optional for older-backend tolerance. */
@@ -6623,6 +6625,8 @@ export interface ActiveDelegationState {
   child_connection_id: string
   child_conversation_id: number
   agent_type: AgentType
+  /** 父连接上本轮委派开始时的事件序号。 */
+  started_seq?: number
   /** Task label + broker task id mirrored from `delegation_started` so a
    *  snapshot re-attach reseeds the binding WITH its label (required on
    *  hosts whose tool call `raw_input` never carries the arguments). */
