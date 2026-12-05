@@ -1035,6 +1035,7 @@ mod tests {
                 agent_type: crate::models::agent::AgentType::Codex,
                 task_preview: "run the tests".into(),
                 task_id: "task-pet-1".into(),
+                initial_run: true,
                 assistant_id: None,
                 assistant_name: None,
                 bot_uid: None,

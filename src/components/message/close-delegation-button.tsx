@@ -36,12 +36,13 @@ export function CloseDelegationButton({
   const {
     taskId,
     childConversationId,
-    childConnectionId,
+    closeConnectionId,
+    closeStartedSeq,
     status,
     remote,
     recordClosed,
   } = model
-  const run = `${taskId}:${childConnectionId ?? ""}`
+  const run = `${taskId}:${closeConnectionId ?? ""}:${closeStartedSeq ?? ""}`
   if (
     remote ||
     parentId == null ||
@@ -106,7 +107,7 @@ export function CloseDelegationButton({
                 parent_conversation_id: parentId,
                 child_conversation_id: childConversationId,
                 task_id: taskId,
-                child_connection_id: childConnectionId,
+                child_connection_id: closeConnectionId ?? null,
               })
             }
           >

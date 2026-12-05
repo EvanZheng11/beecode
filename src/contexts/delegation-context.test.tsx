@@ -285,6 +285,7 @@ describe("DelegationProvider", () => {
       child_conversation_id: 99,
       agent_type: "codex",
       task_id: "close-task",
+      initial_run: false,
     })
     expect(result.current.findByParentToolUseId("call_history")).toBeUndefined()
     expect(result.current.findByTaskId("close-task")).toMatchObject({
@@ -295,6 +296,53 @@ describe("DelegationProvider", () => {
     act(() => vi.advanceTimersByTime(2_000))
     expect(mockDetach).not.toHaveBeenCalled()
   })
+
+  it.each(["snapshot first", "response first"])(
+    "settles a run closed from history with %s",
+    (order) => {
+      const { result } = renderHook(useDelegation, {
+        wrapper: DelegationProvider,
+      })
+      const target = {
+        parentToolUseId: "call_history",
+        taskId: "close-task",
+        childConnectionId: null,
+        childConversationId: 99,
+      }
+      const [snapshotStart] = buildDelegationSeedEnvelopes(
+        "p1",
+        [
+          {
+            parent_tool_use_id: "exec-live",
+            child_connection_id: "c1",
+            child_conversation_id: 99,
+            agent_type: "codex",
+            task_id: "close-task",
+            started_seq: 1,
+            initial_run: true,
+          },
+        ],
+        10
+      )
+      const replay = () =>
+        act(() => capturedHandler!(snapshotStart, { seededFromSnapshot: true }))
+      const close = () =>
+        act(() =>
+          result.current.recordLocalEnd?.(target, undefined, { status: "ok" })
+        )
+      vi.useFakeTimers()
+      if (order === "snapshot first") replay()
+      close()
+      if (order === "response first") replay()
+      expect(result.current.findByTaskId("close-task")).toMatchObject({
+        parentToolUseId: "exec-live",
+        childConnectionId: "c1",
+        status: "ok",
+      })
+      act(() => vi.advanceTimersByTime(2_000))
+      expect(mockDetach).toHaveBeenCalledExactlyOnceWith("c1")
+    }
+  )
 
   it("flips binding to err when delegation_completed arrives with kind=err and schedules a detach", async () => {
     // Regression for the termination-cascade gap

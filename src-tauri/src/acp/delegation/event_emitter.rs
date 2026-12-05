@@ -70,6 +70,7 @@ pub trait DelegationEventEmitter: Send + Sync {
         assistant: Option<&AssistantRef>,
         task_preview: &str,
         task_id: &str,
+        initial_run: bool,
     );
 
     #[allow(clippy::too_many_arguments)]
@@ -119,6 +120,7 @@ impl DelegationEventEmitter for NoopEventEmitter {
         _assistant: Option<&AssistantRef>,
         _task_preview: &str,
         _task_id: &str,
+        _initial_run: bool,
     ) {
     }
 
@@ -161,6 +163,7 @@ impl DelegationEventEmitter for ConnectionManagerEventEmitter {
         assistant: Option<&AssistantRef>,
         task_preview: &str,
         task_id: &str,
+        initial_run: bool,
     ) {
         let Some((state_arc, emitter)) = self
             .manager
@@ -180,6 +183,7 @@ impl DelegationEventEmitter for ConnectionManagerEventEmitter {
                 agent_type,
                 task_preview: task_preview.to_string(),
                 task_id: task_id.to_string(),
+                initial_run,
                 assistant_id: assistant.map(|a| a.id),
                 assistant_name: assistant.map(|a| a.name.clone()),
                 bot_uid: assistant.and_then(|a| a.bot_uid.clone()),
@@ -699,6 +703,7 @@ pub mod mock {
             assistant: Option<&AssistantRef>,
             task_preview: &str,
             task_id: &str,
+            _initial_run: bool,
         ) {
             self.started_calls.lock().await.push(EmitStartedCall {
                 parent_connection_id: parent_connection_id.to_string(),

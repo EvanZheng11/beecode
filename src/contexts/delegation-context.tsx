@@ -122,6 +122,7 @@ export interface DelegationBinding {
   parentConnectionId: string
   parentToolUseId: string
   startedSeq?: number
+  initialRun?: boolean
   /** 本机子连接；远程委派没有本机子连接，为 `null`。 */
   childConnectionId: string | null
   /** 本机子会话 id；远程委派为 `null`（远程会话 id 在 `remote.conversationId`）。 */
@@ -315,9 +316,17 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
         const current =
           prev.get(expected?.parentToolUseId ?? target.parentToolUseId) ??
           [...prev.values()].find((binding) => binding.taskId === target.taskId)
+        // 后端只允许无连接标识的历史卡关闭正在运行的首轮。
+        const initialRunFromHistory =
+          !expected &&
+          target.childConnectionId == null &&
+          current?.initialRun === true &&
+          current.status === "running" &&
+          current.taskId === target.taskId &&
+          current.childConversationId === target.childConversationId
         // 续作会创建新绑定，即便它沿用同一个连接。
         if (
-          current !== expected ||
+          (current !== expected && !initialRunFromHistory) ||
           current?.remote ||
           (current?.taskId && current.taskId !== target.taskId)
         ) {
@@ -353,6 +362,7 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
           parentConnectionId: envelope.parent_connection_id,
           parentToolUseId: envelope.parent_tool_use_id,
           startedSeq,
+          initialRun: envelope.initial_run,
           childConnectionId: envelope.child_connection_id,
           childConversationId: envelope.child_conversation_id,
           agentType: envelope.agent_type,
@@ -395,6 +405,10 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
                   binding.taskId === next.taskId &&
                   binding.childConversationId === next.childConversationId
                 ) {
+                  if (next.initialRun && binding.status !== "running") {
+                    next.status = binding.status
+                    next.errorCode = binding.errorCode
+                  }
                   m.delete(key)
                   if (binding.childConnectionId === next.childConnectionId) {
                     cancelDetachTimer(key)
@@ -406,6 +420,7 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
             return m
           })
         }
+        if (next.status !== "running") return
         // Cancel any pending detach for this parent_tool_use_id —
         // delegation_started can be replayed after a partial flow
         // (e.g. reconnect), and an in-flight detach would tear the

@@ -40,6 +40,7 @@ export function buildDelegationSeedEnvelopes(
       child_conversation_id: d.child_conversation_id,
       agent_type: d.agent_type,
       ...(d.started_seq ? { started_seq: d.started_seq } : {}),
+      ...(d.initial_run != null ? { initial_run: d.initial_run } : {}),
       task_preview: d.task_preview ?? null,
       task_id: d.task_id ?? null,
       assistant_id: d.assistant_id ?? null,

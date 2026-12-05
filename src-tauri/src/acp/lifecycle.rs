@@ -5935,6 +5935,20 @@ mod tests {
         assert!(broker.close_local_task(&db.conn, &manager, sibling.id, child.id, &task_id, Some("child-current")).await.is_err());
         assert!(broker.close_local_task(&db.conn, &manager, parent.id, child.id, &task_id, Some("child-before-resume")).await.is_err());
         assert_eq!(broker.pending_count().await, 1);
+        // 子连接已经移除时，关闭请求须给退出回调留下提交真实终态的机会。
+        assert!(broker
+            .close_local_task(&db.conn, &manager, parent.id, child.id, &task_id, None)
+            .await
+            .is_err());
+        assert_eq!(
+            read_row_status(&db, child.id).await,
+            ConversationStatus::InProgress
+        );
+        assert_eq!(broker.pending_count().await, 1);
+        manager.connections.lock().await.insert(
+            "child-current".into(),
+            fake_connection_with_state("child-current", Some(child.id)),
+        );
         let (first, repeat) = tokio::join!(
             broker.close_local_task(&db.conn, &manager, parent.id, child.id, &task_id, None),
             broker.close_local_task(&db.conn, &manager, parent.id, child.id, &task_id, Some("child-current")),

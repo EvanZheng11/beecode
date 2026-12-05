@@ -3941,6 +3941,7 @@ impl DelegationBroker {
             identity.as_ref(),
             &task_preview,
             &call_id,
+            true,
         )
         .await;
 
@@ -4544,6 +4545,7 @@ impl DelegationBroker {
         assistant: Option<&AssistantRef>,
         task_preview: &str,
         task_id: &str,
+        initial_run: bool,
     ) {
         // Every delegation counts for the parent's lifecycle, card or not.
         self.event_emitter
@@ -4562,6 +4564,7 @@ impl DelegationBroker {
                 assistant,
                 task_preview,
                 task_id,
+                initial_run,
             )
             .await;
     }
@@ -5573,13 +5576,16 @@ impl DelegationBroker {
 
             // 与续作和 broker 终态共用锁，避免孤立记录的 CAS 落到新一轮执行。
             // 先写入 DB，失败时保留原任务，用户可以重试。
-            let canceled = conversation_service::update_status_if(
-                db,
-                child_id,
-                ConversationStatus::InProgress,
-                ConversationStatus::Cancelled,
-            )
-            .await?;
+            // broker 里仍有执行项但连接已移除时，退出处理可能还持有最后的成功结果。
+            // 此时只读取已经提交的终态，写入由该连接的退出处理负责。
+            let canceled = (running.is_none() || live.is_some())
+                && conversation_service::update_status_if(
+                    db,
+                    child_id,
+                    ConversationStatus::InProgress,
+                    ConversationStatus::Cancelled,
+                )
+                .await?;
             let status = if canceled {
                 TaskStatus::Canceled
             } else {
@@ -6296,6 +6302,7 @@ impl DelegationBroker {
             identity.as_ref(),
             &task_preview,
             &call_id,
+            false,
         )
         .await;
 

@@ -889,6 +889,9 @@ pub enum AcpEvent {
         child_connection_id: String,
         child_conversation_id: i32,
         agent_type: crate::models::agent::AgentType,
+        /// 只有首轮可以由尚未建立实时绑定的历史卡发起关闭。
+        #[serde(default)]
+        initial_run: bool,
         /// Bounded preview of the delegated task text (broker's
         /// `TASK_PREVIEW_CAP`). Lets the live card show WHAT was delegated even
         /// when the parent tool call's `raw_input` never carries the arguments

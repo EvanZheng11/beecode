@@ -232,6 +232,8 @@ pub struct ActiveDelegationState {
     /// 父连接上本轮 DelegationStarted 的序号，用于识别重连快照里的同一轮执行。
     #[serde(default)]
     pub started_seq: u64,
+    #[serde(default)]
+    pub initial_run: bool,
     /// Bounded task text preview + broker task id, mirrored from
     /// `DelegationStarted` so a snapshot re-attach mid-delegation reseeds the
     /// frontend binding WITH its label — required on hosts whose parent tool
@@ -2035,6 +2037,7 @@ impl SessionState {
                 child_connection_id,
                 child_conversation_id,
                 agent_type,
+                initial_run,
                 task_preview,
                 task_id,
                 assistant_id,
@@ -2056,6 +2059,7 @@ impl SessionState {
                         child_conversation_id: *child_conversation_id,
                         agent_type: *agent_type,
                         started_seq: self.event_seq + 1,
+                        initial_run: *initial_run,
                         task_preview: task_preview.clone(),
                         task_id: task_id.clone(),
                         assistant_id: *assistant_id,
@@ -6268,6 +6272,7 @@ mod tests {
             agent_type: AgentType::Codex,
             task_preview: "run the tests".into(),
             task_id: "task-ss-1".into(),
+            initial_run: true,
             assistant_id: None,
             assistant_name: None,
             bot_uid: None,

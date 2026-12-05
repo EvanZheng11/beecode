@@ -116,6 +116,8 @@ export interface DelegationCardModel {
   errorCode: string | undefined
   childConversationId: number | null
   childConnectionId: string | null
+  closeConnectionId?: string | null
+  closeStartedSeq?: number
   recordClosed?: (status: "ok" | "err", errorCode?: string) => void
   /** 远程委派视图；非远程委派为 `null`。 */
   remote: RemoteDelegationView | null
@@ -370,6 +372,7 @@ export function useDelegationCardModel(
     undefined
   const resolvedTaskId =
     taskId ?? taskIdHint ?? binding?.taskId ?? parsedMeta?.taskId ?? null
+  const closeConnectionId = binding?.childConnectionId ?? null
 
   return {
     agentType,
@@ -385,6 +388,8 @@ export function useDelegationCardModel(
     childConversationId,
     childConnectionId:
       status === "ok" || status === "err" ? null : childConnectionId,
+    closeConnectionId,
+    closeStartedSeq: binding?.startedSeq,
     recordClosed: recordLocalEnd
       ? (status, errorCode) =>
           recordLocalEnd(
@@ -392,7 +397,7 @@ export function useDelegationCardModel(
               parentToolUseId,
               taskId: resolvedTaskId,
               childConversationId,
-              childConnectionId,
+              childConnectionId: closeConnectionId,
             },
             binding,
             { status, errorCode }
