@@ -481,7 +481,7 @@ pub(crate) async fn handle_event(
             let Some(cid) = conversation_id else {
                 return Ok(());
             };
-            if !live {
+            if !live && !(delegation_owned && broker.is_some()) {
                 if claimed {
                     write_dropped_turn_status(db_conn, &state_arc, &emitter, cid, stop_reason)
                         .await?;
@@ -506,6 +506,8 @@ pub(crate) async fn handle_event(
                                 call_id,
                                 Some(crate::acp::delegation::broker::LocalPromptEnd {
                                     db: db_conn,
+                                    manager,
+                                    state: &state_arc,
                                     connection_id: &envelope.connection_id,
                                     conversation_id: cid,
                                     seq: envelope.seq,
@@ -717,7 +719,7 @@ pub(crate) async fn replay_delegation_turn_end(
         if state.turn_in_flight {
             return;
         }
-        state
+        state.delegation_prompt_end.clone().or_else(|| state
             .recent_events_retained_after(state.prompt_start_seq.unwrap_or(0))
             .into_iter()
             .rev()
@@ -738,7 +740,7 @@ pub(crate) async fn replay_delegation_turn_end(
                         ..
                     }
                 )
-            })
+            }))
     };
     if let Some(end) = end {
         handle_event_with_retry(db, manager, &end, Some(broker), None).await;
@@ -788,6 +790,7 @@ async fn try_cache_link(
 /// don't pay a redundant DB read.
 async fn handle_terminal_event(
     db_conn: &DatabaseConnection,
+    manager: &ConnectionManager,
     cache: &mut HashMap<String, CachedConn>,
     connection_id: &str,
 ) -> Result<(), DbError> {
@@ -795,6 +798,20 @@ async fn handle_terminal_event(
         return Ok(());
     };
     let cid = entry.conversation_id;
+    cancel_owned_status(db_conn, manager, cid, &entry.state, &entry.emitter).await
+}
+
+pub(crate) async fn cancel_owned_status(
+    db_conn: &DatabaseConnection,
+    manager: &ConnectionManager,
+    cid: i32,
+    state: &Arc<RwLock<SessionState>>,
+    emitter: &EventEmitter,
+) -> Result<(), DbError> {
+    let owners = manager.delegation_close_gate.read().await;
+    if !owners.owns(cid, state) {
+        return Ok(());
+    }
     let changed = conversation_service::update_status_if(
         db_conn,
         cid,
@@ -806,8 +823,8 @@ async fn handle_terminal_event(
         return Ok(());
     }
     emit_with_state(
-        &entry.state,
-        &entry.emitter,
+        state,
+        emitter,
         AcpEvent::ConversationStatusChanged {
             conversation_id: cid,
             status: ConversationStatus::Cancelled,
@@ -815,6 +832,31 @@ async fn handle_terminal_event(
     )
     .await;
     Ok(())
+}
+
+/// 驱动已经退出，但仍持有自己的状态。先结算本轮真实终态，再按连接 ID 收尾运行或 setup 项。
+pub(crate) async fn settle_exiting_child(
+    manager: &ConnectionManager,
+    broker: &DelegationBroker,
+    connection_id: &str,
+    state: &Arc<RwLock<SessionState>>,
+    emitter: &EventEmitter,
+    detail: Option<&str>,
+) {
+    let (cid, end, delegated) = {
+        let s = state.read().await;
+        (s.conversation_id, s.delegation_prompt_end.clone(), s.delegation_prompt_owned)
+    };
+    if let (true, Some(cid), Some(db)) = (delegated, cid, manager.selection.db()) {
+        if let Some(end) = end {
+            let known = (state.clone(), emitter.clone());
+            handle_event_with_retry(db, manager, &end, Some(broker), Some(&known)).await;
+        }
+        if let Err(error) = cancel_owned_status(db, manager, cid, state, emitter).await {
+            tracing::error!(%error, %connection_id, "子连接退出状态写入失败");
+        }
+    }
+    broker.cancel_by_child_connection(connection_id, detail).await;
 }
 
 /// On a non-TurnComplete terminal event (Disconnected / Error) for a
@@ -843,7 +885,7 @@ async fn forward_disconnect_to_broker(
 /// (so the parent agent sees both the machine-readable bucket and the
 /// human-readable text). Trims trailing whitespace; returns `message`
 /// verbatim when no code is provided.
-fn format_terminal_error(message: &str, code: Option<&str>) -> String {
+pub(crate) fn format_terminal_error(message: &str, code: Option<&str>) -> String {
     let trimmed = message.trim();
     match code {
         Some(c) if !c.trim().is_empty() => format!("[{c}] {trimmed}"),
@@ -3684,7 +3726,7 @@ async fn connection_worker_loop(
                 if terminal_dispatched {
                     continue;
                 }
-                if let Err(e) = handle_terminal_event(&db, &mut cache, &connection_id).await {
+                if let Err(e) = handle_terminal_event(&db, &manager, &mut cache, &connection_id).await {
                     tracing::error!("[lifecycle][ERROR] terminal event for {connection_id}: {e}");
                 }
                 if let Some(b) = broker.as_ref() {
@@ -3726,7 +3768,7 @@ async fn connection_worker_loop(
                 // (`cancel_by_child_connection` no-ops on empty pending),
                 // so the subsequent Disconnected will short-circuit on
                 // `terminal_dispatched`.
-                if let Err(e) = handle_terminal_event(&db, &mut cache, &connection_id).await {
+                if let Err(e) = handle_terminal_event(&db, &manager, &mut cache, &connection_id).await {
                     tracing::error!("[lifecycle][ERROR] terminal event for {connection_id}: {e}");
                 }
                 if let Some(b) = broker.as_ref() {
@@ -4744,6 +4786,8 @@ mod tests {
         conversation_id: i32,
     ) {
         try_cache_link(cache, manager, connection_id, conversation_id).await;
+        let state = &cache.get(connection_id).unwrap().state;
+        manager.delegation_close_gate.write().await.claim(conversation_id, state);
     }
 
     #[tokio::test]
@@ -4775,7 +4819,7 @@ mod tests {
             "ConversationLinked should populate cache"
         );
 
-        handle_terminal_event(&db.conn, &mut cache, "c1")
+        handle_terminal_event(&db.conn, &mgr, &mut cache, "c1")
             .await
             .unwrap();
         assert_eq!(
@@ -4813,7 +4857,7 @@ mod tests {
         let mut cache: HashMap<String, CachedConn> = HashMap::new();
         seed_cache(&mut cache, &mgr, "c1", conv.id).await;
 
-        handle_terminal_event(&db.conn, &mut cache, "c1")
+        handle_terminal_event(&db.conn, &mgr, &mut cache, "c1")
             .await
             .unwrap();
         assert_eq!(
@@ -4849,7 +4893,7 @@ mod tests {
         let mut cache: HashMap<String, CachedConn> = HashMap::new();
         seed_cache(&mut cache, &mgr, "c1", conv.id).await;
 
-        handle_terminal_event(&db.conn, &mut cache, "c1")
+        handle_terminal_event(&db.conn, &mgr, &mut cache, "c1")
             .await
             .unwrap();
         assert_eq!(
@@ -4911,12 +4955,12 @@ mod tests {
         seed_cache(&mut cache, &mgr, "c1", conv.id).await;
 
         // First terminal event: cancels, drains.
-        handle_terminal_event(&db.conn, &mut cache, "c1")
+        handle_terminal_event(&db.conn, &mgr, &mut cache, "c1")
             .await
             .unwrap();
         assert!(!cache.contains_key("c1"));
         // Second terminal event: empty cache, returns Ok with no DB writes.
-        handle_terminal_event(&db.conn, &mut cache, "c1")
+        handle_terminal_event(&db.conn, &mgr, &mut cache, "c1")
             .await
             .unwrap();
         assert_eq!(
@@ -4938,7 +4982,7 @@ mod tests {
         assert_eq!(sentinel.status, ConversationStatus::InProgress);
 
         let mut cache: HashMap<String, CachedConn> = HashMap::new();
-        handle_terminal_event(&db.conn, &mut cache, "ghost-connection")
+        handle_terminal_event(&db.conn, &ConnectionManager::new(), &mut cache, "ghost-connection")
             .await
             .unwrap();
         assert_eq!(
@@ -5699,6 +5743,16 @@ mod tests {
 
     #[tokio::test]
     async fn delegation_prompt_end_survives_internal_bus_lag() {
+        exercise_lagged_child(false, true).await;
+    }
+
+    #[tokio::test]
+    async fn exited_child_survives_removal_and_internal_bus_lag() {
+        exercise_lagged_child(true, true).await;
+        exercise_lagged_child(true, false).await;
+    }
+
+    async fn exercise_lagged_child(removed: bool, completed: bool) {
         let db = test_helpers::fresh_in_memory_db().await;
         let folder = test_helpers::seed_folder(&db, "/tmp/delegate-bus-lag").await;
         let parent = conversation_service::create(&db.conn, folder, AgentType::Pi, None, None)
@@ -5726,6 +5780,13 @@ mod tests {
         let manager = ConnectionManager::new();
         let conn = fake_connection_with_state(child_connection_id, Some(child.id));
         let state = conn.state.clone();
+        {
+            let mut s = state.write().await;
+            s.prompt_start_seq = Some(0);
+            s.delegation_prompt_owned = true;
+            s.turn_in_flight = true;
+        }
+        manager.delegation_close_gate.write().await.claim(child.id, &state);
         manager.connections.lock().await.insert(child_connection_id.into(), conn);
 
         let metrics = Arc::new(EventBusMetrics::default());
@@ -5734,7 +5795,7 @@ mod tests {
             db.conn.clone(),
             manager.clone_ref(),
             bus.clone(),
-            Some(broker),
+            Some(broker.clone()),
         );
         let completion = AcpEvent::TurnComplete {
             origin: TurnCompletionOrigin::Prompt,
@@ -5742,7 +5803,15 @@ mod tests {
             stop_reason: "end_turn".into(),
             agent_type: "pi".into(),
         };
-        emit_with_state(&state, &EventEmitter::Noop, completion).await;
+        if completed {
+            emit_with_state(&state, &EventEmitter::Noop, completion).await;
+        }
+        if removed {
+            manager.disconnect(child_connection_id).await.unwrap();
+            emit_with_state(&state, &EventEmitter::Noop, AcpEvent::StatusChanged {
+                status: ConnectionStatus::Disconnected,
+            }).await;
+        }
         let end = state.read().await.recent_events_retained_after(0).pop().unwrap();
         bus.send(end);
         for seq in 2..=8192 {
@@ -5753,12 +5822,85 @@ mod tests {
             }));
         }
         let dispatcher = tokio::spawn(dispatcher);
+        if removed {
+            assert!(manager.get_state(child_connection_id).await.is_none());
+            // 生产驱动持有的退出回调，测试通过同一个入口结算。
+            settle_exiting_child(&manager, &broker, child_connection_id, &state, &EventEmitter::Noop, None).await;
+        }
         let outcome = tokio::time::timeout(Duration::from_secs(2), driver).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while metrics.lagged_count.load(Ordering::Relaxed) == 0 {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
         dispatcher.abort();
         let _ = dispatcher.await;
-        assert!(matches!(outcome.unwrap().unwrap(), DelegationOutcome::Ok(_)));
-        assert!(metrics.lagged_count.load(Ordering::Relaxed) > 0);
-        assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::PendingReview);
+        let outcome = outcome.unwrap().unwrap();
+        if completed {
+            assert!(matches!(outcome, DelegationOutcome::Ok(_)));
+            assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::PendingReview);
+        } else {
+            assert!(matches!(outcome, DelegationOutcome::Err { code, .. } if code == "canceled"));
+            assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::Cancelled);
+        }
+        assert_eq!(broker.pending_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn late_child_exit_after_next_prompt_keeps_new_owner_running() {
+        for payload in [
+            AcpEvent::StatusChanged { status: ConnectionStatus::Disconnected },
+            AcpEvent::Error { message: "transport closed".into(), agent_type: "pi".into(),
+                code: None, details: None, terminal: true },
+        ] {
+            let db = test_helpers::fresh_in_memory_db().await;
+            let folder = test_helpers::seed_folder(&db, "/tmp/late-child-exit").await;
+            let parent = conversation_service::create(&db.conn, folder, AgentType::Pi, None, None).await.unwrap();
+            let (broker, waiter) = stage_pending_delegation("new-child", parent.id + 1).await;
+            let child = conversation_service::create_with_delegation(
+                &db.conn, folder, AgentType::Pi, None, None,
+                Some(crate::acp::delegation::spawner::DelegationLink {
+                    parent_conversation_id: parent.id,
+                    parent_tool_use_id: "tu-new-child".into(),
+                    delegation_call_id: broker.peek_first_pending_call_id().await.unwrap(),
+                    assistant: None,
+                }),
+            ).await.unwrap();
+            let manager = ConnectionManager::new();
+            let old = fake_connection_with_state("old-child", Some(child.id));
+            manager.delegation_close_gate.write().await.claim(child.id, &old.state);
+            manager.connections.lock().await.insert("old-child".into(), old);
+            let (tx, rx) = mpsc::channel(4);
+            let worker = tokio::spawn(connection_worker_loop(
+                "old-child".into(), db.conn.clone(), manager.clone_ref(), Some(broker.clone()), rx,
+            ));
+            let send = |seq, payload| tx.send(Arc::new(EventEnvelope {
+                seq, connection_id: "old-child".into(), payload,
+            }));
+            send(1, AcpEvent::ConversationLinked {
+                conversation_id: child.id, folder_id: folder,
+                parent_conversation_id: Some(parent.id), parent_tool_use_id: None,
+            }).await.unwrap();
+            send(2, AcpEvent::SessionStarted { session_id: "seen-old-link".into() }).await.unwrap();
+            assert_eq!(poll_external_id(&db, child.id, "seen-old-link", Duration::from_secs(2)).await.as_deref(), Some("seen-old-link"));
+            manager.disconnect("old-child").await.unwrap();
+            let mut new = fake_connection_with_state("new-child", Some(child.id));
+            let (prompt_tx, mut prompt_rx) = mpsc::channel(1);
+            new.cmd_tx = prompt_tx;
+            manager.connections.lock().await.insert("new-child".into(), new);
+            manager.send_prompt_linked(&db, "new-child", vec![crate::acp::types::PromptInputBlock::Text {
+                text: "continue".into(),
+            }], Some(folder), Some(child.id), None).await.unwrap();
+            assert!(prompt_rx.try_recv().is_ok());
+            send(3, payload).await.unwrap();
+            drop(tx);
+            worker.await.unwrap();
+            assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::InProgress);
+            assert_eq!(broker.pending_count().await, 1);
+            assert!(!waiter.is_finished());
+            broker.cancel_by_child_connection("new-child", None).await;
+            waiter.await.unwrap();
+        }
     }
 
     #[tokio::test]

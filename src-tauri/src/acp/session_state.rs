@@ -1032,6 +1032,8 @@ pub struct SessionState {
     pub(crate) prompt_start_seq: Option<u64>,
     /// 委派 prompt 入队后，连接由 broker 管到断开，避免终态收尾中途被普通 prompt 接管。
     pub(crate) delegation_prompt_owned: bool,
+    /// 单独保留本轮委派的终态；断开时事件可能已经从广播和回放缓冲同时淘汰。
+    pub(crate) delegation_prompt_end: Option<Arc<EventEnvelope>>,
 }
 
 /// The two writers of a `TurnComplete`'s conversation status.
@@ -1196,6 +1198,7 @@ impl SessionState {
             turn_status_claim: None,
             prompt_start_seq: None,
             delegation_prompt_owned: false,
+            delegation_prompt_end: None,
         }
     }
 
@@ -1227,6 +1230,13 @@ impl SessionState {
     /// `EventBusMetrics::ring_buffer_evict_count` counter.
     #[must_use = "evicted count feeds the ring_buffer_evict_count metric"]
     pub(crate) fn push_recent_event(&mut self, envelope: Arc<EventEnvelope>) -> usize {
+        if self.delegation_prompt_owned && matches!(
+            envelope.payload, AcpEvent::TurnComplete {
+                origin: crate::acp::types::TurnCompletionOrigin::Prompt, ..
+            }
+        ) {
+            self.delegation_prompt_end = Some(envelope.clone());
+        }
         self.recent_events.push(envelope)
     }
 

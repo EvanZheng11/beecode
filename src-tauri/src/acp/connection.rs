@@ -2764,13 +2764,12 @@ pub async fn spawn_agent_connection(
     runtime_env: BTreeMap<String, String>,
     owner_window_label: String,
     emitter: EventEmitter,
-    connections: Arc<tokio::sync::Mutex<HashMap<String, AgentConnection>>>,
+    manager: crate::acp::manager::ConnectionManager,
     preferred_mode_id: Option<String>,
     preferred_config_values: BTreeMap<String, String>,
     delegation_injection: Option<DelegationInjection>,
     terminal_shell_config: TerminalShellRuntimeConfig,
     seed: SpawnSeed,
-    selection: Option<Arc<crate::acp::selection::SelectionPersister>>,
 ) -> Result<tokio::sync::oneshot::Receiver<()>, AcpError> {
     // Use the same cwd for launch settings, the subprocess and session/new.
     let launch_cwd = resolve_working_dir(working_dir.as_deref());
@@ -3004,7 +3003,7 @@ pub async fn spawn_agent_connection(
     let handshake = CancellationToken::new();
     let conn_id = connection_id.clone();
     let emitter_clone = emitter.clone();
-    let cleanup_connections = connections.clone();
+    let cleanup_connections = manager.connections.clone();
     let cleanup_connection_id = connection_id.clone();
     let state_clone = Arc::clone(&session_state);
 
@@ -3018,7 +3017,7 @@ pub async fn spawn_agent_connection(
     // Insert the entry BEFORE spawning the background task so that a
     // fast-failing `run_connection` can never remove it before it was
     // inserted (would otherwise leak the entry).
-    connections.lock().await.insert(
+    manager.connections.lock().await.insert(
         connection_id.clone(),
         AgentConnection {
             id: connection_id,
@@ -3088,15 +3087,19 @@ pub async fn spawn_agent_connection(
         // was applied: close the selection admission barrier and flush the
         // conversation's final selection with the state this driver owns —
         // not from the lifecycle worker, which may never have cached it.
-        if let Some(selection) = selection.as_ref() {
-            selection.finalize(&conn_id, &state_clone).await;
-        }
+        manager.selection.finalize(&conn_id, &state_clone).await;
 
         // Revoke the per-launch token + cascade cancel any still-pending
         // delegations AND questions owned by this parent connection. All are
         // best-effort: a missing token entry is a no-op, and both
         // `cancel_by_parent` calls are safe on an empty pending map.
         if let Some(inj) = delegation_for_cleanup {
+            let detail = result.as_ref().err().map(|e| {
+                crate::acp::lifecycle::format_terminal_error(&e.to_string(), e.code())
+            });
+            crate::acp::lifecycle::settle_exiting_child(
+                &manager, &inj.broker, &conn_id, &state_clone, &emitter_clone, detail.as_deref(),
+            ).await;
             let token = {
                 let snap = state_clone.read().await;
                 snap.delegation_token.clone()
