@@ -5743,16 +5743,21 @@ mod tests {
 
     #[tokio::test]
     async fn delegation_prompt_end_survives_internal_bus_lag() {
-        exercise_lagged_child(false, true).await;
+        exercise_lagged_child(false, true, false).await;
     }
 
     #[tokio::test]
     async fn exited_child_survives_removal_and_internal_bus_lag() {
-        exercise_lagged_child(true, true).await;
-        exercise_lagged_child(true, false).await;
+        exercise_lagged_child(true, true, false).await;
+        exercise_lagged_child(true, false, false).await;
     }
 
-    async fn exercise_lagged_child(removed: bool, completed: bool) {
+    #[tokio::test]
+    async fn close_request_preserves_success_recorded_after_its_initial_replay() {
+        exercise_lagged_child(false, true, true).await;
+    }
+
+    async fn exercise_lagged_child(removed: bool, completed: bool, close_before_result: bool) {
         let db = test_helpers::fresh_in_memory_db().await;
         let folder = test_helpers::seed_folder(&db, "/tmp/delegate-bus-lag").await;
         let parent = conversation_service::create(&db.conn, folder, AgentType::Pi, None, None)
@@ -5770,7 +5775,7 @@ mod tests {
             Some(crate::acp::delegation::spawner::DelegationLink {
                 parent_conversation_id: parent.id,
                 parent_tool_use_id: "tu-lagged-child".into(),
-                delegation_call_id: task_id,
+                delegation_call_id: task_id.clone(),
                 assistant: None,
             }),
         )
@@ -5803,7 +5808,28 @@ mod tests {
             stop_reason: "end_turn".into(),
             agent_type: "pi".into(),
         };
-        if completed {
+        if close_before_result {
+            let gate = manager.delegation_close_gate.read().await;
+            let close = broker.close_local_task(
+                &db.conn, &manager, parent.id, child.id, &task_id, None,
+            );
+            let record_result = async {
+                // 写锁排队说明关闭请求已完成第一次终态回放。
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while manager.delegation_close_gate.try_read().is_ok() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("close reached the final state check");
+                emit_with_state(&state, &EventEmitter::Noop, completion).await;
+                drop(gate);
+            };
+            let (closed, ()) = tokio::join!(close, record_result);
+            assert!(closed.is_err());
+            assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::InProgress);
+            assert_eq!(broker.pending_count().await, 1);
+        } else if completed {
             emit_with_state(&state, &EventEmitter::Noop, completion).await;
         }
         if removed {

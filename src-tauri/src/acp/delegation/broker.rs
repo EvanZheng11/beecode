@@ -5541,6 +5541,15 @@ impl DelegationBroker {
         let (report, drained) = {
             let _prompt_gate = manager.delegation_close_gate.write().await;
             let live = manager.find_connection_by_conversation_id(child_id).await;
+            let live_state = match live.as_deref() {
+                Some(id) => manager.get_state(id).await,
+                None => None,
+            };
+            // TurnComplete 在状态写锁下记录。取消持读锁到写完终态，不能覆盖先到的回合结果。
+            let live_child = match live_state.as_ref() {
+                Some(state) => Some(state.read().await),
+                None => None,
+            };
             let mut inner = self.pending.inner.lock().await;
             if inner.resuming.contains(task_id) || inner.setups.contains_key(task_id) {
                 return Err(changed());
@@ -5576,9 +5585,12 @@ impl DelegationBroker {
 
             // 与续作和 broker 终态共用锁，避免孤立记录的 CAS 落到新一轮执行。
             // 先写入 DB，失败时保留原任务，用户可以重试。
-            // broker 里仍有执行项但连接已移除时，退出处理可能还持有最后的成功结果。
-            // 此时只读取已经提交的终态，写入由该连接的退出处理负责。
-            let canceled = (running.is_none() || live.is_some())
+            // 连接已移除或已收到回合终态时，只读取已经落库的结果。
+            let can_cancel = running.is_none()
+                || live_child.as_ref().is_some_and(|state| {
+                    state.conversation_id == Some(child_id) && state.delegation_prompt_end.is_none()
+                });
+            let canceled = can_cancel
                 && conversation_service::update_status_if(
                     db,
                     child_id,
