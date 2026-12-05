@@ -61,7 +61,7 @@
 //! ([`DelegationBroker::detach_parent_turn`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -86,6 +86,8 @@ use crate::acp::delegation::types::{
     DelegationTaskReport, ResumeDelegationRequest, TaskStatus,
 };
 use crate::acp::types::DelegationResultSummary;
+use crate::db::entities::conversation::ConversationStatus;
+use crate::db::error::DbError;
 use crate::db::service::remote_delegation_service as remote_store;
 use crate::models::AgentType;
 
@@ -325,6 +327,7 @@ impl ChildHandle {
 
 struct RunningTask {
     child: ChildHandle,
+    local_run: Option<LocalRun>,
     parent_connection_id: String,
     parent_tool_use_id: String,
     /// Target agent — surfaced in status reports.
@@ -468,7 +471,7 @@ struct PendingInner {
     /// buffer) from the normal post-resolution teardown that fires on every
     /// completion (no longer reserved → ignore). Removed at park / on the
     /// send-failure path.
-    setups: HashMap<String, String>,
+    setups: HashMap<String, LocalSetup>,
     /// Completion outcomes captured by a `TurnComplete` that beat registration
     /// (gated by `setups`), keyed by `call_id`. Each carries the `seq` arrival
     /// stamp taken when it buffered, so the park can order it against a racing
@@ -525,6 +528,25 @@ struct InflightSetup {
     canceled_at: Option<u64>,
 }
 
+struct LocalRun {
+    prompt_boundary: Arc<OnceLock<u64>>,
+    resumed: bool,
+}
+
+struct LocalSetup {
+    connection_id: String,
+    prompt_boundary: Arc<OnceLock<u64>>,
+    inflight_id: u64,
+}
+
+pub(crate) struct LocalPromptEnd<'a> {
+    pub db: &'a sea_orm::DatabaseConnection,
+    pub connection_id: &'a str,
+    pub conversation_id: i32,
+    pub seq: u64,
+    pub status: Option<ConversationStatus>,
+}
+
 impl PendingInner {
     /// Mark a delegation as setting-up (spawned + id minted, not yet parked) so
     /// a terminal event racing the park is buffered rather than dropped.
@@ -536,9 +558,22 @@ impl PendingInner {
     /// A cap here would be actively unsafe: every reservation is live, so
     /// evicting one to make room would drop a real in-flight delegation's race
     /// guard and reopen the very hang this machinery exists to prevent.
-    fn reserve(&mut self, call_id: &str, child_connection_id: &str) {
-        self.setups
-            .insert(call_id.to_string(), child_connection_id.to_string());
+    fn reserve(
+        &mut self,
+        call_id: &str,
+        child_connection_id: &str,
+        inflight_id: u64,
+    ) -> Arc<OnceLock<u64>> {
+        let boundary = Arc::new(OnceLock::new());
+        self.setups.insert(
+            call_id.to_owned(),
+            LocalSetup {
+                connection_id: child_connection_id.to_owned(),
+                prompt_boundary: boundary.clone(),
+                inflight_id,
+            },
+        );
+        boundary
     }
 
     /// Release a delegation's reservation and discard any un-drained buffered
@@ -557,7 +592,7 @@ impl PendingInner {
     fn is_child_reserved(&self, child_connection_id: &str) -> bool {
         self.setups
             .values()
-            .any(|child| child == child_connection_id)
+            .any(|setup| setup.connection_id == child_connection_id)
     }
 
     /// Buffer a completion for a still-reserved delegation, stamped with the
@@ -1998,6 +2033,7 @@ impl DelegationBroker {
                 inner.running.insert(
                     task_id.clone(),
                     RunningTask {
+                        local_run: None,
                         child: ChildHandle::Remote {
                             info: remote_run::info(&current),
                         },
@@ -2464,6 +2500,7 @@ impl DelegationBroker {
                 .running
                 .entry(row.task_id.clone())
                 .or_insert_with(|| RunningTask {
+                    local_run: None,
                     child: ChildHandle::Remote {
                         info: remote_run::info(&row),
                     },
@@ -2527,6 +2564,7 @@ impl DelegationBroker {
             .running
             .entry(task_id.into())
             .or_insert_with(|| RunningTask {
+                local_run: None,
                 child: ChildHandle::Remote {
                     info: remote_run::info(&row),
                 },
@@ -3820,15 +3858,22 @@ impl DelegationBroker {
         // `child_connection_id` lets each resolver gate on the id it holds —
         // `complete_call` the `call_id`, `cancel_by_child_connection` the
         // `child_connection_id`.
-        self.pending
+        let prompt_boundary = self
+            .pending
             .inner
             .lock()
             .await
-            .reserve(&call_id, &child_connection_id);
+            .reserve(&call_id, &child_connection_id, inflight_id);
 
         let child_conversation_id = match self
             .spawner
-            .send_prompt_linked_for_delegation(&child_connection_id, req.task.clone(), link, brief)
+            .send_prompt_linked_for_delegation(
+                &child_connection_id,
+                req.task.clone(),
+                link,
+                brief,
+                prompt_boundary.clone(),
+            )
             .await
         {
             Ok(cid) => cid,
@@ -4010,6 +4055,10 @@ impl DelegationBroker {
                                 connection_id: child_connection_id.clone(),
                                 conversation_id: child_conversation_id,
                             },
+                            local_run: Some(LocalRun {
+                                prompt_boundary,
+                                resumed: false,
+                            }),
                             parent_connection_id: req.parent_connection_id.clone(),
                             parent_tool_use_id: req.parent_tool_use_id.clone(),
                             agent_type: req.agent_type,
@@ -4184,8 +4233,14 @@ impl DelegationBroker {
         running_ack(call_id, child_conversation_id, req.agent_type)
     }
 
-    /// Called by the child-session lifecycle subscriber on `TurnComplete`
-    /// (success path) or by error mappers (failure path).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn complete_call(&self, call_id: &str, outcome: DelegationOutcome) {
+        self.complete_local_call(call_id, None, outcome)
+            .await
+            .unwrap();
+    }
+
+    /// Called by the child-session lifecycle subscriber on `TurnComplete`.
     ///
     /// 将任务从 `running` 原子迁移到 `completed`，释放 pending 锁后立即
     /// 唤醒状态 waiter，再执行终态 meta、`DelegationCompleted` 事件和子连接
@@ -4200,16 +4255,12 @@ impl DelegationBroker {
     /// loop emits `TurnComplete` independently, so a completion CAN beat it. When
     /// the `call_id` is no longer reserved the call was already resolved by
     /// another terminal path, so the buffer is skipped (silent no-op).
-    pub async fn complete_call(&self, call_id: &str, outcome: DelegationOutcome) {
-        self.complete_local_call(call_id, None, outcome).await;
-    }
-
     pub(crate) async fn complete_local_call(
         &self,
         call_id: &str,
-        expected_child: Option<&str>,
+        prompt_end: Option<LocalPromptEnd<'_>>,
         outcome: DelegationOutcome,
-    ) {
+    ) -> Result<Option<ConversationStatus>, DbError> {
         // What the child got through, for the finished report. Read with the
         // pending lock released — the child's `SessionState` lock never nests
         // inside it (see the live-reply lock-ordering note) — and before the
@@ -4226,20 +4277,53 @@ impl DelegationBroker {
             Some(child) => self.live_reply_lookup.progress(child).await,
             None => None,
         };
-        let task = {
+        let (task, written) = {
             let mut inner = self.pending.inner.lock().await;
-            if let Some(running) = inner.running.get(call_id) {
-                if running.child.remote().is_some()
-                    || expected_child.is_some_and(|id| running.child.local_connection() != Some(id))
-                {
-                    return;
-                }
-            } else if expected_child.is_some_and(|id| {
-                inner.setups.get(call_id).map(String::as_str) != Some(id)
-            }) {
-                return;
+            let running = inner.running.get(call_id);
+            if running.is_some_and(|task| task.child.remote().is_some()) {
+                return Ok(None);
             }
-            match inner.running.remove(call_id) {
+            let mut written = None;
+            if let Some(end) = prompt_end {
+                let boundary = if let Some(task) = running {
+                    task.local_run
+                        .as_ref()
+                        .filter(|_| {
+                            task.child.local_connection() == Some(end.connection_id)
+                                && task.child.local_conversation() == Some(end.conversation_id)
+                        })
+                        .map(|run| &run.prompt_boundary)
+                } else {
+                    inner
+                        .setups
+                        .get(call_id)
+                        .filter(|setup| {
+                            setup.connection_id == end.connection_id
+                                && inner.inflight_canceled_at(setup.inflight_id).is_none()
+                        })
+                        .map(|setup| &setup.prompt_boundary)
+                };
+                let current = boundary
+                    .and_then(|boundary| boundary.get())
+                    .is_some_and(|seq| end.seq > *seq);
+                if !current || inner.early_completes.contains_key(call_id)
+                {
+                    return Ok(None);
+                }
+                if let Some(status) = end.status {
+                    if crate::db::service::conversation_service::update_status_if(
+                        end.db,
+                        end.conversation_id,
+                        ConversationStatus::InProgress,
+                        status.clone(),
+                    )
+                    .await?
+                    {
+                        written = Some(status);
+                    }
+                }
+            }
+            let task = match inner.running.remove(call_id) {
                 Some(task) => {
                     // Atomic running → completed so a concurrent status query
                     // never sees the task as neither running nor completed.
@@ -4252,8 +4336,10 @@ impl DelegationBroker {
                         duration_ms,
                         &outcome,
                     );
+                    completed.child = task.child.clone();
                     completed.progress = progress;
                     inner.insert_completed(call_id, completed);
+                    inner.teardown_pending.insert(call_id.to_owned());
                     Some((task, duration_ms))
                 }
                 None => {
@@ -4263,7 +4349,8 @@ impl DelegationBroker {
                     inner.buffer_early_complete(call_id, outcome.clone());
                     None
                 }
-            }
+            };
+            (task, written)
         };
         if let Some((task, duration_ms)) = task {
             let terminal_status = match &outcome {
@@ -4280,30 +4367,52 @@ impl DelegationBroker {
                 "委托已进入 completed 缓存，先唤醒状态等待再执行终态收尾"
             );
             self.result_notify.notify_waiters();
-            self.finalize_delegation(
-                &task.parent_connection_id,
-                &task.parent_tool_use_id,
-                task.child
-                    .local_connection()
-                    .expect("本机路径不接受远程任务"),
-                task.child.local_conversation().unwrap_or(0),
-                task.agent_type,
-                task.assistant.as_ref(),
-                duration_ms,
-                &outcome,
-                &task.task_preview,
-                &task.task_id,
-            )
+            let broker = self.clone();
+            let task_id = task.task_id.clone();
+            // 请求在回放期间取消时，也要完成已取得所有权的收尾。
+            let settled = tokio::spawn(async move {
+                broker.finalize_drained_local_task(task, duration_ms, &outcome).await;
+            })
             .await;
+            if let Err(error) = settled {
+                tracing::error!(%task_id, %error, "委托终态收尾失败");
+            }
             tracing::debug!(
-                task_id = %task.task_id,
-                parent_connection_id = %task.parent_connection_id,
+                %task_id,
                 terminal_status = %terminal_status,
                 wakeup_phase = "completed_cache_visible",
                 finalize_phase = "finished",
                 "委托终态收尾完成"
             );
         }
+        Ok(written)
+    }
+
+    async fn finalize_drained_local_task(
+        &self,
+        task: RunningTask,
+        duration_ms: u64,
+        outcome: &DelegationOutcome,
+    ) {
+        self.finalize_delegation(
+            &task.parent_connection_id,
+            &task.parent_tool_use_id,
+            task.child.local_connection().expect("本机委派"),
+            task.child.local_conversation().expect("本机委派"),
+            task.agent_type,
+            task.assistant.as_ref(),
+            duration_ms,
+            outcome,
+            &task.task_preview,
+            &task.task_id,
+        )
+        .await;
+        self.pending
+            .inner
+            .lock()
+            .await
+            .teardown_pending
+            .remove(&task.task_id);
     }
 
     pub(crate) async fn local_child_connections(&self) -> Vec<String> {
@@ -4311,7 +4420,7 @@ impl DelegationBroker {
         inner
             .setups
             .values()
-            .map(String::as_str)
+            .map(|setup| setup.connection_id.as_str())
             .chain(
                 inner
                     .running
@@ -5387,7 +5496,7 @@ impl DelegationBroker {
         expected_child_connection: Option<&str>,
     ) -> Result<DelegationTaskReport, crate::app_error::AppCommandError> {
         use crate::app_error::AppCommandError;
-        use crate::db::entities::conversation::{ConversationKind, ConversationStatus};
+        use crate::db::entities::conversation::ConversationKind;
         use crate::db::service::conversation_service;
 
         let not_found = || AppCommandError::not_found("本机委派任务不存在");
@@ -5400,26 +5509,26 @@ impl DelegationBroker {
                     && row.id == child_id
             })
             .ok_or_else(not_found)?;
-        if let Some(connection_id) = expected_child_connection {
-            let current = self
-                .pending
-                .inner
-                .lock()
-                .await
+        let matches_run = |task: &RunningTask| match expected_child_connection {
+            Some(id) => task.child.local_connection() == Some(id),
+            None => task.local_run.as_ref().is_some_and(|run| !run.resumed),
+        };
+        let replay_connection = {
+            let inner = self.pending.inner.lock().await;
+            inner
                 .running
                 .get(task_id)
-                .is_some_and(|task| {
-                    task.child.local_conversation() == Some(child_id)
-                        && task.child.local_connection() == Some(connection_id)
-                });
-            if current {
-                // 用户可能在终态事件抵达生命周期订阅者之前点击。先消费可信回合结果。
-                crate::acp::lifecycle::replay_delegation_turn_end(db, manager, self, connection_id)
-                    .await;
-            }
+                .filter(|task| task.child.local_conversation() == Some(child_id) && matches_run(task))
+                .and_then(|task| task.child.local_connection().map(str::to_owned))
+        };
+        if let Some(connection_id) = &replay_connection {
+            // 用户可能在终态事件抵达生命周期订阅者之前点击。先消费可信回合结果。
+            crate::acp::lifecycle::replay_delegation_turn_end(db, manager, self, connection_id)
+                .await;
         }
-        let live = self.spawner.has_live_connection_for_conversation(child_id).await;
         let (report, drained) = {
+            let _prompt_gate = manager.delegation_close_gate.write().await;
+            let live = manager.find_connection_by_conversation_id(child_id).await;
             let mut inner = self.pending.inner.lock().await;
             if inner.resuming.contains(task_id) || inner.setups.contains_key(task_id) {
                 return Err(changed());
@@ -5428,6 +5537,13 @@ impl DelegationBroker {
                 if cached.child.local_conversation() != Some(child_id) {
                     return Err(not_found());
                 }
+                if let (Some(actual), Some(expected)) =
+                    (cached.child.local_connection(), expected_child_connection)
+                {
+                    if !actual.is_empty() && actual != expected {
+                        return Err(changed());
+                    }
+                }
                 return Ok(completed_report(task_id, cached));
             }
             let running = inner.running.get(task_id);
@@ -5435,10 +5551,14 @@ impl DelegationBroker {
                 if task.child.local_conversation() != Some(child_id) {
                     return Err(not_found());
                 }
-                if task.child.local_connection() != expected_child_connection {
+                if !matches_run(task)
+                    || live
+                        .as_deref()
+                        .is_some_and(|id| task.child.local_connection() != Some(id))
+                {
                     return Err(changed());
                 }
-            } else if live {
+            } else if live.is_some() {
                 return Err(changed());
             }
 
@@ -5451,38 +5571,65 @@ impl DelegationBroker {
                 ConversationStatus::Cancelled,
             )
             .await?;
-            if !canceled {
+            let status = if canceled {
+                TaskStatus::Canceled
+            } else {
                 let current = conversation_service::get_by_delegation_call_id(db, task_id)
                     .await?
-                    .filter(|row| row.parent_id == Some(parent_id) && row.id == child_id)
+                    .filter(|row| {
+                        row.kind == ConversationKind::Delegate
+                            && row.parent_id == Some(parent_id)
+                            && row.id == child_id
+                    })
                     .ok_or_else(not_found)?;
-                return Ok(db_report(
-                    task_id,
-                    &ChildStatusRecord {
-                        child_conversation_id: child_id,
-                        status: task_status_from_row(&current.status),
-                        agent_type: current.agent_type,
-                        parent_id: Some(parent_id),
-                        assistant: None,
-                    },
-                    false,
-                ));
+                task_status_from_row(&current.status)
+            };
+            if !matches!(status, TaskStatus::Completed | TaskStatus::Canceled) {
+                return Err(changed());
             }
-            let drained = if running.is_some() {
-                let drained = drain_and_record_canceled(
-                    &mut inner,
-                    vec![task_id.to_owned()],
-                    "closed by user",
-                )
-                .pop();
+            let drained = if let Some(task) = inner.running.remove(task_id) {
+                let duration_ms = task.started_at.elapsed().as_millis() as u64;
+                let outcome = if status == TaskStatus::Completed {
+                    DelegationOutcome::Ok(super::types::DelegationSuccess {
+                        text: String::new(),
+                        child_conversation_id: child_id,
+                        child_agent_type: task.agent_type,
+                        turn_count: 1,
+                        duration_ms,
+                        token_usage: None,
+                    })
+                } else {
+                    let reason = if canceled {
+                        "closed by user"
+                    } else {
+                        "child session was cancelled"
+                    };
+                    canceled_outcome(child_id, reason)
+                };
+                let mut completed = build_completed(
+                    &task.parent_connection_id,
+                    child_id,
+                    task.agent_type,
+                    task.assistant.as_ref(),
+                    duration_ms,
+                    &outcome,
+                );
+                completed.child = task.child.clone();
+                if status == TaskStatus::Completed {
+                    completed.text = None;
+                    completed.message = Some(format!(
+                        "Result no longer cached; open child session {child_id} for the full output."
+                    ));
+                }
+                inner.insert_completed(task_id, completed);
                 inner.teardown_pending.insert(task_id.to_owned());
-                drained
+                Some((task, duration_ms, outcome, canceled))
             } else {
                 None
             };
             let status_record = ChildStatusRecord {
                 child_conversation_id: child_id,
-                status: TaskStatus::Canceled,
+                status,
                 agent_type: record.agent_type,
                 parent_id: Some(parent_id),
                 assistant: None,
@@ -5494,10 +5641,16 @@ impl DelegationBroker {
             (report, drained)
         };
         self.result_notify.notify_waiters();
-        if let Some(drained) = drained {
+        if let Some((task, duration_ms, outcome, canceled)) = drained {
             let broker = self.clone();
             tokio::spawn(async move {
-                broker.finalize_parent_cancel(vec![drained]).await;
+                if canceled {
+                    broker.finalize_parent_cancel(vec![(task, duration_ms)]).await;
+                    return;
+                }
+                broker
+                    .finalize_drained_local_task(task, duration_ms, &outcome)
+                    .await;
             });
         }
         Ok(report)
@@ -6053,11 +6206,12 @@ impl DelegationBroker {
         // child failure (`cancel_by_child_connection`, keyed by connection) can
         // fire before the entry is parked; the reservation buffers either for
         // the disposition block to drain.
-        self.pending
+        let prompt_boundary = self
+            .pending
             .inner
             .lock()
             .await
-            .reserve(&call_id, &child_connection_id);
+            .reserve(&call_id, &child_connection_id, inflight_id);
 
         if let Err(e) = self
             .spawner
@@ -6070,6 +6224,7 @@ impl DelegationBroker {
                 // instructions costs nothing, and an agent that lost the
                 // session's history would otherwise lose them with it.
                 assistant.and_then(|a| render_assistant_brief(&a.name, &a.instructions)),
+                prompt_boundary.clone(),
             )
             .await
         {
@@ -6217,6 +6372,10 @@ impl DelegationBroker {
                                 connection_id: child_connection_id.clone(),
                                 conversation_id: ctx.child_conversation_id,
                             },
+                            local_run: Some(LocalRun {
+                                prompt_boundary,
+                                resumed: true,
+                            }),
                             parent_connection_id: req.parent_connection_id.clone(),
                             parent_tool_use_id: parent_tool_use_id.clone(),
                             agent_type: ctx.agent_type,
@@ -9999,6 +10158,57 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn reused_child_only_accepts_completion_after_this_prompt_was_enqueued() {
+        use crate::db::service::conversation_service;
+
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let folder = crate::db::test_helpers::seed_folder(&db, "/tmp/delegation-prompt-boundary").await;
+        let row = conversation_service::create(&db.conn, folder, AgentType::Pi, None, None)
+            .await
+            .unwrap();
+        let spawner = Arc::new(MockSpawner::new());
+        let broker = DelegationBroker::new(spawner, shallow_lookup());
+        let call_id = "resumed-task";
+        let connection = "reused-child";
+        let boundary = broker.pending.inner.lock().await.reserve(call_id, connection, 0);
+        let complete = |connection_id, seq| {
+            broker.complete_local_call(
+                call_id,
+                Some(LocalPromptEnd {
+                    db: &db.conn,
+                    connection_id,
+                    conversation_id: row.id,
+                    seq,
+                    status: Some(ConversationStatus::PendingReview),
+                }),
+                DelegationOutcome::Ok(DelegationSuccess {
+                    text: "done".into(),
+                    child_conversation_id: row.id,
+                    child_agent_type: AgentType::Pi,
+                    turn_count: 1,
+                    duration_ms: 0,
+                    token_usage: None,
+                }),
+            )
+        };
+        assert_eq!(complete(connection, 40).await.unwrap(), None);
+        boundary.set(40).unwrap();
+        assert_eq!(complete(connection, 40).await.unwrap(), None);
+        assert_eq!(complete("previous-connection", 41).await.unwrap(), None);
+        assert_eq!(broker.early_complete_count().await, 0);
+        assert_eq!(
+            conversation_service::get_by_id(&db.conn, row.id).await.unwrap().status,
+            "in_progress"
+        );
+        assert_eq!(
+            complete(connection, 41).await.unwrap(),
+            Some(ConversationStatus::PendingReview)
+        );
+        assert_eq!(broker.early_complete_count().await, 1);
+        assert_eq!(complete(connection, 41).await.unwrap(), None);
+    }
+
     /// The reservation is released at park, and a SUCCESSFUL completion buffers
     /// nothing. The child's post-completion disconnect (normal v1 one-shot
     /// teardown) finds the child un-reserved and must NOT buffer a spurious
@@ -12335,6 +12545,7 @@ mod tests {
             let broker = broker.clone();
             let offline = rows[0].clone();
             let task = RunningTask {
+                local_run: None,
                 child: ChildHandle::Remote {
                     info: remote_run::info(&offline),
                 },
@@ -12482,6 +12693,7 @@ mod tests {
             .running
             .entry(row.task_id.clone())
             .or_insert_with(|| RunningTask {
+                local_run: None,
                 child: ChildHandle::Remote {
                     info: remote_run::info(&row),
                 },

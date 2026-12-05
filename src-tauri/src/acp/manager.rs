@@ -431,6 +431,8 @@ pub struct SessionGlance {
 
 pub struct ConnectionManager {
     pub(crate) connections: Arc<Mutex<HashMap<String, AgentConnection>>>,
+    /// 孤立委派的存活检查与取消写入，和普通 prompt 的状态写入互斥。
+    pub(crate) delegation_close_gate: Arc<tokio::sync::RwLock<()>>,
     /// Connections whose teardown was requested but whose child process has
     /// not been reaped yet.
     ///
@@ -775,7 +777,7 @@ fn check_prompt_admission(
     blocks: &[PromptInputBlock],
     explicit_user_resume: bool,
 ) -> Result<(), AcpError> {
-    if state.prompt_barrier {
+    if state.prompt_barrier || state.delegation_prompt_owned {
         return Err(AcpError::TurnInProgress);
     }
     if state.notice_hold > 0 && crate::acp::turn_replace::blocks_are_completion_notice(blocks) {
@@ -800,6 +802,7 @@ impl ConnectionManager {
     pub fn new() -> Self {
         Self {
             connections: Arc::new(Mutex::new(HashMap::new())),
+            delegation_close_gate: Default::default(),
             external_restore_lock: Arc::new(tokio::sync::RwLock::new(())),
             draining: Arc::new(Mutex::new(Vec::new())),
             spawn_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -821,6 +824,7 @@ impl ConnectionManager {
     pub fn clone_ref(&self) -> Self {
         Self {
             connections: self.connections.clone(),
+            delegation_close_gate: self.delegation_close_gate.clone(),
             external_restore_lock: self.external_restore_lock.clone(),
             draining: self.draining.clone(),
             spawn_locks: self.spawn_locks.clone(),
@@ -906,6 +910,7 @@ impl ConnectionManager {
     fn with_spawn_handshake_timeout(timeout: Duration) -> Self {
         Self {
             connections: Arc::new(Mutex::new(HashMap::new())),
+            delegation_close_gate: Default::default(),
             external_restore_lock: Arc::new(tokio::sync::RwLock::new(())),
             draining: Arc::new(Mutex::new(Vec::new())),
             spawn_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -1548,6 +1553,7 @@ impl ConnectionManager {
         // The token of a `RewindHold` this prompt is the edited message for.
         hold_token: Option<&str>,
         explicit_user_resume: bool,
+        prompt_boundary: Option<&std::sync::OnceLock<u64>>,
     ) -> Result<(), AcpError> {
         // Reject an empty prompt BEFORE touching the concurrency gate. An empty
         // prompt produces no turn — and thus no `TurnComplete` to clear the gate
@@ -1621,6 +1627,11 @@ impl ConnectionManager {
             let resuming = s.question_timed_out;
             s.question_timed_out = false;
             s.turn_in_flight = true;
+            s.prompt_start_seq = Some(s.event_seq);
+            if let Some(boundary) = prompt_boundary {
+                let _ = boundary.set(s.event_seq);
+                s.delegation_prompt_owned = true;
+            }
             // 入队与恢复事件共用状态锁，取消调用方也不会漏发终态变化。
             permit.send(ConnectionCommand::Prompt {
                 blocks,
@@ -1638,7 +1649,7 @@ impl ConnectionManager {
     /// Clone the connection's `prompt_lock` under a short connections-map lock.
     /// Returned Arc allows the caller to hold the prompt lock without
     /// keeping the connections map locked.
-    async fn clone_prompt_lock(
+    pub(crate) async fn clone_prompt_lock(
         &self,
         conn_id: &str,
     ) -> Result<Arc<tokio::sync::Mutex<()>>, AcpError> {
@@ -1674,6 +1685,7 @@ impl ConnectionManager {
             None,
             None,
             explicit_user_resume,
+            None,
         )
         .await
     }
@@ -1750,6 +1762,7 @@ impl ConnectionManager {
             None,
             None,
             None,
+            None,
         )
         .await
     }
@@ -1777,6 +1790,7 @@ impl ConnectionManager {
             Vec::new(),
             explicit_user_resume,
             false,
+            None,
             None,
             None,
             None,
@@ -1810,6 +1824,7 @@ impl ConnectionManager {
             reply_token,
             None,
             None,
+            None,
         )
         .await
     }
@@ -1837,6 +1852,7 @@ impl ConnectionManager {
             Vec::new(),
             explicit_user_resume,
             true,
+            None,
             None,
             None,
             None,
@@ -1874,6 +1890,7 @@ impl ConnectionManager {
             None,
             Some(receipt),
             None,
+            None,
         )
         .await
     }
@@ -1908,6 +1925,7 @@ impl ConnectionManager {
             None,
             None,
             None,
+            None,
         )
         .await
     }
@@ -1930,6 +1948,7 @@ impl ConnectionManager {
         // An edited message's rewind, done in the same step as its admission
         // (see `send_prompt_linked_rewinding`).
         rewind: Option<crate::acp::rewind::RewindTarget>,
+        prompt_boundary: Option<&std::sync::OnceLock<u64>>,
     ) -> Result<Option<i32>, AcpError> {
         // Reject an empty prompt up front, BEFORE any side effects: linking /
         // creating the conversation row, flipping it to InProgress, or emitting
@@ -2446,9 +2465,12 @@ impl ConnectionManager {
                     );
                 }
             }
-            conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
-                .await
-                .map_err(|e| AcpError::protocol(e.to_string()))?;
+            {
+                let _close = self.delegation_close_gate.read().await;
+                conversation_service::update_status(&db.conn, cid, ConversationStatus::InProgress)
+                    .await
+                    .map_err(|e| AcpError::protocol(e.to_string()))?;
+            }
             emit_with_state(
                 &state_arc,
                 &emitter,
@@ -2535,6 +2557,7 @@ impl ConnectionManager {
                 receipt,
                 hold_token.as_deref(),
                 explicit_user_resume,
+                prompt_boundary,
             )
             .await
         {
@@ -2877,6 +2900,7 @@ impl ConnectionManager {
             None,
             None,
             Some(rewind),
+            None,
         )
         .await
     }
@@ -6418,6 +6442,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         task: String,
         link: crate::acp::delegation::spawner::DelegationLink,
         brief: Option<String>,
+        prompt_boundary: Arc<std::sync::OnceLock<u64>>,
     ) -> Result<i32, crate::acp::delegation::spawner::SpawnerError> {
         use crate::acp::delegation::spawner::SpawnerError;
         // The child has no caller-supplied conversation_id (it's brand new).
@@ -6453,14 +6478,21 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
 
         let result = self
             .manager
-            .send_prompt_linked_with_suffix(
+            .send_prompt_linked_full(
                 &self.db,
                 conn_id,
                 vec![PromptInputBlock::Text { text: task }],
                 Some(folder.id),
                 None,
                 Some(link),
+                None,
                 brief_suffix(brief),
+                false,
+                false,
+                None,
+                None,
+                None,
+                Some(&prompt_boundary),
             )
             .await
             .map_err(|e| SpawnerError::Send(e.to_string()))?;
@@ -6560,6 +6592,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         folder_id: i32,
         child_conversation_id: i32,
         brief: Option<String>,
+        prompt_boundary: Arc<std::sync::OnceLock<u64>>,
     ) -> Result<(), crate::acp::delegation::spawner::SpawnerError> {
         use crate::acp::delegation::spawner::SpawnerError;
         // Adopt the child's EXISTING row (caller-supplied path) — no delegation
@@ -6568,14 +6601,21 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         // `send_prompt_linked` rejects a link combined with an explicit
         // conversation_id precisely because adopted rows own their linkage.
         self.manager
-            .send_prompt_linked_with_suffix(
+            .send_prompt_linked_full(
                 &self.db,
                 conn_id,
                 vec![PromptInputBlock::Text { text: prompt }],
                 Some(folder_id),
                 Some(child_conversation_id),
                 None,
+                None,
                 brief_suffix(brief),
+                false,
+                false,
+                None,
+                None,
+                None,
+                Some(&prompt_boundary),
             )
             .await
             .map(|_| ())
@@ -8194,7 +8234,7 @@ mod tests {
             let mut commands = insert_live_connection(&manager, id, AgentType::Codex, None).await;
             let suffix = vec![PromptInputBlock::Text { text: "原有内部后缀".into() }];
             with_test_gateway(|_,_,_| async { panic!("非UI或无链接不得读取远程"); #[allow(unreachable_code)] Ok(serde_json::Value::Null) },
-                manager.send_prompt_linked_full(&db, id, vec![PromptInputBlock::Text { text: text.into() }], Some(folder), None, None, None, suffix.clone(), false, enabled, None, None, None)
+                manager.send_prompt_linked_full(&db, id, vec![PromptInputBlock::Text { text: text.into() }], Some(folder), None, None, None, suffix.clone(), false, enabled, None, None, None, None)
             ).await.unwrap();
             match commands.recv().await.unwrap() {
                 ConnectionCommand::Prompt { internal_suffix, .. } => assert_eq!(internal_suffix, suffix),
@@ -9525,6 +9565,7 @@ mod tests {
             None,
             None,
             false,
+            None,
         );
         let res = tokio::time::timeout(std::time::Duration::from_millis(50), fut).await;
         assert!(
@@ -9563,18 +9604,18 @@ mod tests {
 
         let (blocks, user) = prompt(Some("optimistic-other"));
         let other = mgr
-            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false)
+            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false, None)
             .await;
         assert!(matches!(other, Err(AcpError::TurnInProgress)));
         let (blocks, user) = prompt(None);
         let anonymous = mgr
-            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false)
+            .send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false, None)
             .await;
         assert!(matches!(anonymous, Err(AcpError::TurnInProgress)));
         assert!(!state.read().await.turn_in_flight);
 
         let (blocks, user) = prompt(Some("optimistic-edit"));
-        mgr.send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false)
+        mgr.send_prompt_inner(conn_id, blocks, user, Vec::new(), None, None, None, false, None)
             .await
             .expect("the edited message is admitted");
         let s = state.read().await;

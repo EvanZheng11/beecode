@@ -140,6 +140,7 @@ pub trait ConnectionSpawner: Send + Sync {
         task: String,
         link: DelegationLink,
         brief: Option<String>,
+        prompt_boundary: std::sync::Arc<std::sync::OnceLock<u64>>,
     ) -> Result<i32, SpawnerError>;
 
     /// Re-spawn a connection for an INTERRUPTED delegation child, resuming the
@@ -176,6 +177,7 @@ pub trait ConnectionSpawner: Send + Sync {
         folder_id: i32,
         child_conversation_id: i32,
         brief: Option<String>,
+        prompt_boundary: std::sync::Arc<std::sync::OnceLock<u64>>,
     ) -> Result<(), SpawnerError>;
 
     /// Whether any live connection is currently bound to `conversation_id`.
@@ -198,6 +200,7 @@ pub trait ConnectionSpawner: Send + Sync {
 pub mod mock {
     use super::*;
     use std::collections::VecDeque;
+    use std::sync::Arc;
     use tokio::sync::Mutex;
 
     /// In-memory spawner that returns pre-queued results and records every
@@ -383,7 +386,9 @@ pub mod mock {
             task: String,
             link: DelegationLink,
             brief: Option<String>,
+            prompt_boundary: Arc<std::sync::OnceLock<u64>>,
         ) -> Result<i32, SpawnerError> {
+            let _ = prompt_boundary.set(0);
             self.send_args.lock().await.push(SendCallArgs {
                 conn_id: conn_id.to_string(),
                 task,
@@ -437,7 +442,9 @@ pub mod mock {
             folder_id: i32,
             child_conversation_id: i32,
             brief: Option<String>,
+            prompt_boundary: Arc<std::sync::OnceLock<u64>>,
         ) -> Result<(), SpawnerError> {
+            let _ = prompt_boundary.set(0);
             self.resume_send_args.lock().await.push(ResumeSendCallArgs {
                 conn_id: conn_id.to_string(),
                 prompt,
