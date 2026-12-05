@@ -22,10 +22,12 @@ import { getFolderConversation } from "@/lib/api"
 import {
   useDelegation,
   type DelegationBinding,
+  type DelegationContextValue,
 } from "@/contexts/delegation-context"
 
 export interface UseDelegatedSubSessionResult {
   binding: DelegationBinding | undefined
+  recordLocalEnd?: DelegationContextValue["recordLocalEnd"]
   detail: DbConversationDetail | null
   loading: boolean
   error: string | null
@@ -77,7 +79,8 @@ export function useDelegatedSubSession(
   const fallbackChildConversationId =
     options?.fallbackChildConversationId ?? null
   const fallbackTaskId = options?.fallbackTaskId ?? null
-  const { findByParentToolUseId, findByTaskId } = useDelegation()
+  const { findByParentToolUseId, findByTaskId, recordLocalEnd } =
+    useDelegation()
   const binding =
     findByParentToolUseId(parentToolUseId) ??
     (fallbackTaskId ? findByTaskId(fallbackTaskId) : undefined)
@@ -114,7 +117,13 @@ export function useDelegatedSubSession(
   }, [shouldFetch, childId])
 
   if (!shouldFetch) {
-    return { binding, detail: null, loading: false, error: null }
+    return {
+      binding,
+      recordLocalEnd,
+      detail: null,
+      loading: false,
+      error: null,
+    }
   }
-  return { binding, ...state }
+  return { binding, recordLocalEnd, ...state }
 }

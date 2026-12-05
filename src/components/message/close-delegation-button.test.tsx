@@ -33,7 +33,8 @@ const model: DelegationCardModel = {
   hasModel: true,
 }
 
-it("confirms an unbound historical task and refreshes its parent", async () => {
+it("records the server's result for a historical task and refreshes its parent", async () => {
+  const recordClosed = vi.fn()
   closeLocalDelegation.mockResolvedValue({ status: "canceled" })
   render(
     <NextIntlClientProvider locale="en" messages={messages}>
@@ -44,7 +45,7 @@ it("confirms an unbound historical task and refreshes its parent", async () => {
           open: vi.fn(),
         }}
       >
-        <CloseDelegationButton model={model} />
+        <CloseDelegationButton model={{ ...model, recordClosed }} />
       </SessionViewerHostContext.Provider>
     </NextIntlClientProvider>
   )
@@ -61,5 +62,5 @@ it("confirms an unbound historical task and refreshes its parent", async () => {
     task_id: "task-historical",
     child_connection_id: null,
   })
-  expect(screen.queryByRole("button", { name: "End subtask" })).toBeNull()
+  expect(recordClosed).toHaveBeenCalledExactlyOnceWith("err", "canceled")
 })

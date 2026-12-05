@@ -164,6 +164,14 @@ export interface DelegationContextValue {
    * missed, and an async delegation is not tied to any one reply.
    */
   bindingsForParent(parentConnectionId: string): DelegationBinding[]
+  recordLocalEnd?(
+    target: Pick<
+      DelegationBinding,
+      "parentToolUseId" | "taskId" | "childConversationId" | "childConnectionId"
+    >,
+    expected: DelegationBinding | undefined,
+    result: { status: "ok" | "err"; errorCode?: string }
+  ): void
 }
 
 const DelegationContext = createContext<DelegationContextValue | null>(null)
@@ -282,6 +290,40 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const recordLocalEnd = useCallback<
+    NonNullable<DelegationContextValue["recordLocalEnd"]>
+  >((target, expected, result) => {
+    if (!target.taskId || target.childConversationId == null) return
+    setByToolUseId((prev) => {
+      const current =
+        prev.get(expected?.parentToolUseId ?? target.parentToolUseId) ??
+        [...prev.values()].find((binding) => binding.taskId === target.taskId)
+      // 请求发出后的 started 事件会创建新绑定，即便续作用的是同一个连接。
+      if (
+        current !== expected ||
+        current?.remote ||
+        (current?.taskId && current.taskId !== target.taskId)
+      ) {
+        return prev
+      }
+      const key = current?.parentToolUseId ?? target.parentToolUseId
+      const next = new Map(prev)
+      next.set(key, {
+        parentConnectionId: "",
+        agentType: null,
+        task: null,
+        assistantId: null,
+        assistantName: null,
+        botUid: null,
+        ...target,
+        ...current,
+        ...result,
+        taskId: target.taskId,
+      })
+      return next
+    })
+  }, [])
+
   const handleEnvelope = useCallback(
     (envelope: EventEnvelope, delivery?: AcpEventDelivery) => {
       if (envelope.type === "delegation_started") {
@@ -326,6 +368,14 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
       if (envelope.type === "delegation_completed") {
         setByToolUseId((prev) => {
           const existing = prev.get(envelope.parent_tool_use_id)
+          if (
+            existing &&
+            (existing.remote ||
+              existing.childConnectionId !== envelope.child_connection_id ||
+              existing.childConversationId !== envelope.child_conversation_id)
+          ) {
+            return prev
+          }
           // If we missed the start event (e.g. context mounted mid-flight,
           // reconnect, or snapshot replay that only re-delivered the
           // completion), synthesize a minimal binding so the parent UI still
@@ -362,18 +412,6 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
           return m
         })
 
-        // Schedule detach of the synthetic child entry. We keep it
-        // around briefly so the final assistant text rendered from
-        // live state survives long enough for the user to read it
-        // before the parent UI falls back to the DB-persisted view.
-        const parentToolUseId = envelope.parent_tool_use_id
-        const childConnectionId = envelope.child_connection_id
-        cancelDetachTimer(parentToolUseId)
-        const timer = setTimeout(() => {
-          detachTimersRef.current.delete(parentToolUseId)
-          detachRef.current(childConnectionId)
-        }, CHILD_DETACH_GRACE_MS)
-        detachTimersRef.current.set(parentToolUseId, timer)
         return
       }
       // ── 远程委派（跨机执行）────────────────────────────────────────────
@@ -501,6 +539,28 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
   // desktop and web/server runtimes; non-delegation types are ignored above.
   useAcpEvent(handleEnvelope)
 
+  // 统一处理完成事件和关闭请求返回的终态。过渡期间保留子会话的末尾文本。
+  const previousBindings = useRef(byToolUseId)
+  useEffect(() => {
+    for (const [key, binding] of byToolUseId) {
+      const child = binding.childConnectionId
+      if (
+        !child ||
+        binding.status === "running" ||
+        binding === previousBindings.current.get(key)
+      ) {
+        continue
+      }
+      cancelDetachTimer(key)
+      const timer = setTimeout(() => {
+        detachTimersRef.current.delete(key)
+        detachRef.current(child)
+      }, CHILD_DETACH_GRACE_MS)
+      detachTimersRef.current.set(key, timer)
+    }
+    previousBindings.current = byToolUseId
+  }, [byToolUseId, cancelDetachTimer])
+
   // Clear any pending detach timers on unmount. The synthetic children are
   // also cleaned up by the connections context's own teardown.
   useEffect(() => {
@@ -559,12 +619,14 @@ export function DelegationProvider({ children }: { children: ReactNode }) {
       findByChildConversationId,
       findByTaskId,
       bindingsForParent,
+      recordLocalEnd,
     }),
     [
       findByParentToolUseId,
       findByChildConversationId,
       findByTaskId,
       bindingsForParent,
+      recordLocalEnd,
     ]
   )
 

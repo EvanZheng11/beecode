@@ -116,6 +116,7 @@ export interface DelegationCardModel {
   errorCode: string | undefined
   childConversationId: number | null
   childConnectionId: string | null
+  recordClosed?: (status: "ok" | "err", errorCode?: string) => void
   /** 远程委派视图；非远程委派为 `null`。 */
   remote: RemoteDelegationView | null
   /** False when there's no live binding and the input parsed to neither an
@@ -172,10 +173,13 @@ export function useDelegationCardModel(
   // `enabled: false` — the model never fetches the child's persisted detail; it
   // only needs the live `binding` (agent type, status, child ids). The child's
   // output is viewed via "查看会话" (SubAgentSessionDialog).
-  const { binding: matchedBinding } = useDelegatedSubSession(parentToolUseId, {
-    enabled: false,
-    fallbackTaskId: taskIdHint ?? taskId ?? parsedMeta?.taskId,
-  })
+  const { binding: matchedBinding, recordLocalEnd } = useDelegatedSubSession(
+    parentToolUseId,
+    {
+      enabled: false,
+      fallbackTaskId: taskIdHint ?? taskId ?? parsedMeta?.taskId,
+    }
+  )
 
   // Parse the parent `delegate_to_agent` tool output once. Under async this is
   // a running *ack* (kind:"ack") while the child runs; a terminal kind:"outcome"
@@ -364,6 +368,8 @@ export function useDelegationCardModel(
     toolOutput?.errorCode ??
     ended?.errorCode ??
     undefined
+  const resolvedTaskId =
+    taskId ?? taskIdHint ?? binding?.taskId ?? parsedMeta?.taskId ?? null
 
   return {
     agentType,
@@ -373,13 +379,25 @@ export function useDelegationCardModel(
     // only sources on hosts whose announcements never carry arguments
     // (Cursor), covering live / refresh-mid-run / persisted respectively.
     task: parsed.task ?? binding?.task ?? parsedMeta?.task ?? null,
-    taskId:
-      taskId ?? taskIdHint ?? binding?.taskId ?? parsedMeta?.taskId ?? null,
+    taskId: resolvedTaskId,
     status,
     errorCode,
     childConversationId,
     childConnectionId:
       status === "ok" || status === "err" ? null : childConnectionId,
+    recordClosed: recordLocalEnd
+      ? (status, errorCode) =>
+          recordLocalEnd(
+            {
+              parentToolUseId,
+              taskId: resolvedTaskId,
+              childConversationId,
+              childConnectionId,
+            },
+            binding,
+            { status, errorCode }
+          )
+      : undefined,
     remote,
     // Broker-stamped meta alone is proof enough of a delegation — the
     // persisted Cursor shape has empty raw_input and no live binding. So is a

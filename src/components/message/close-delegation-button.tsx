@@ -33,9 +33,14 @@ export function CloseDelegationButton({
   const parentId = viewerHost?.parentConversationId
   const { refetchDetail } = useConversationRuntimeActions()
   const [pending, setPending] = useState(false)
-  const [closedRun, setClosedRun] = useState<string>()
-  const { taskId, childConversationId, childConnectionId, status, remote } =
-    model
+  const {
+    taskId,
+    childConversationId,
+    childConnectionId,
+    status,
+    remote,
+    recordClosed,
+  } = model
   const run = `${taskId}:${childConnectionId ?? ""}`
   if (
     remote ||
@@ -43,8 +48,8 @@ export function CloseDelegationButton({
     parentId <= 0 ||
     childConversationId == null ||
     !taskId ||
-    (status !== "running" && status !== "waiting") ||
-    run === closedRun
+    !recordClosed ||
+    (status !== "running" && status !== "waiting")
   ) {
     return null
   }
@@ -57,7 +62,11 @@ export function CloseDelegationButton({
       if (!["completed", "canceled", "failed"].includes(result.status)) {
         throw new Error(t("closeLocalFailed"))
       }
-      setClosedRun(run)
+      recordClosed?.(
+        result.status === "completed" ? "ok" : "err",
+        result.error_code ??
+          (result.status === "canceled" ? "canceled" : undefined)
+      )
       void refetchDetail(
         viewerHost?.parentRuntimeKey ?? params.parent_conversation_id,
         { preserveLive: true }

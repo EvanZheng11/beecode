@@ -97,7 +97,7 @@ export function SessionDetailsInsights({
     // The sections are the tab's own children, spaced like the rest of it.
     <SessionViewerHost
       parentConversationId={dbConversationId ?? undefined}
-      parentRuntimeKey={conversationId}
+      parentRuntimeKey={conversationId ?? undefined}
     >
       <PlanSection conversationId={conversationId} />
       <LinkedConversationsSection

@@ -1,4 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 
@@ -157,6 +163,54 @@ describe("DelegationProvider", () => {
     // are the harness default; useRealTimers is a no-op if no fakes
     // are active.
     vi.useRealTimers()
+  })
+
+  it("settles a confirmed close without an event and leaves a newer run alone", () => {
+    const { result } = renderHook(useDelegation, {
+      wrapper: DelegationProvider,
+    })
+    const started: EventEnvelope = {
+      type: "delegation_started",
+      seq: 1,
+      connection_id: "p1",
+      parent_connection_id: "p1",
+      parent_tool_use_id: "pt-1",
+      child_connection_id: "c1",
+      child_conversation_id: 99,
+      agent_type: "codex",
+      task_id: "close-task",
+    }
+    const target = {
+      parentToolUseId: "pt-1",
+      taskId: "close-task",
+      childConversationId: 99,
+      childConnectionId: "c1",
+    }
+    dispatch(started)
+    const pendingClose = result.current.findByTaskId("close-task")
+    dispatch({ ...started, seq: 2 })
+
+    vi.useFakeTimers()
+    act(() => {
+      result.current.recordLocalEnd?.(target, pendingClose, { status: "ok" })
+      vi.advanceTimersByTime(2_000)
+    })
+    expect(result.current.findByTaskId("close-task")?.status).toBe("running")
+    expect(mockDetach).not.toHaveBeenCalled()
+
+    const current = result.current.findByTaskId("close-task")
+    act(() => {
+      result.current.recordLocalEnd?.(target, current, {
+        status: "err",
+        errorCode: "canceled",
+      })
+    })
+    expect(result.current.findByTaskId("close-task")).toMatchObject({
+      status: "err",
+      errorCode: "canceled",
+    })
+    act(() => vi.advanceTimersByTime(2_000))
+    expect(mockDetach).toHaveBeenCalledExactlyOnceWith("c1")
   })
 
   it("flips binding to err when delegation_completed arrives with kind=err and schedules a detach", async () => {
