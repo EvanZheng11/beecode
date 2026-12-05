@@ -11476,8 +11476,8 @@
           "off": "Désactivé"
         },
         "menubar": {
-          "title": "Assistants occupés dans la barre des menus",
-          "hint": "Pendant qu'un assistant travaille, l'icône de codeg dans la barre des menus devient son visage, qui cligne des yeux de temps en temps. À côté, le nombre d'assistants avec du non-lu ; son menu liste les cinq plus récents.",
+          "title": "Assistants dans la barre des menus",
+          "hint": "L’icône BeeCode indique le nombre d’assistants ayant des éléments non lus. Son menu affiche les cinq assistants les plus récents.",
           "on": "Activé",
           "off": "Désactivé"
         },

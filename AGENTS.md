@@ -2,6 +2,14 @@
 
 This file provides guidance to Code Agent when working with code in this repository.
 
+## 合并上游时必须保留 BeeCode 配置与品牌
+
+合并 [spacering-net/codeg](https://github.com/spacering-net/codeg) 前，以共同祖先为基准核对两边的改动。保留 BeeCode 新增或修改的配置，包括产品名、应用标识、打包、发布、更新源和签名配置。即使 Git 没有报冲突，也要检查合并结果是否覆盖了这些设置。
+
+**任何冲突都必须由用户确认。** 列出冲突文件、双方差异和可选处理方式，等用户选择后再继续。BeeCode 配置即将被覆盖或替换时也按冲突处理，禁止自动选边或批量使用 `ours` / `theirs`。
+
+提交前逐项核对 BeeCode 的桌面应用图标（包括 Dock 和启动器）、系统托盘与 macOS 菜单栏图标、网页图标及其生成和加载路径。托盘和菜单栏始终使用 BeeCode 蜜蜂图标，助手状态通过未读数和菜单项显示。运行 `python3 scripts/check-brand-icons.py` 校验图标资产。
+
 ## 项目概述
 
 Codeg（Code Generation）是一个多智能体编码工作台，它将多个智能体（Claude Code、Codex CLI、OpenCode、Gemini CLI、OpenClaw、Cline 等）统一到一个工作区中，支持会话聚合和多智能体协作，支持桌面安装，服务器/Docker 部署。

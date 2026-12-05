@@ -1180,8 +1180,7 @@ pub struct Prefs {
     /// (desktop only).
     #[serde(default, deserialize_with = "lenient")]
     pub keep_awake: OnOff,
-    /// The menu bar icon shows the busy assistant's face, the count of
-    /// assistants with unread and the recent ones (10.10; desktop only).
+    /// 桌面菜单栏是否显示未读数和最近助手。
     #[serde(default, deserialize_with = "lenient")]
     pub menubar: OnOff,
     /// The dock badge counts the assistants with unread (10.10; desktop
@@ -1883,7 +1882,7 @@ pub const PREFS: &[PrefSpec] = &[
     PrefSpec {
         key: "menubar",
         kind: PrefKind::Choice(&["on", "off"]),
-        label: "the busy assistant's face, the unread count and the recent assistants in the menu bar (desktop)",
+        label: "the unread count and recent assistants in the menu bar (desktop)",
     },
     PrefSpec {
         key: "dock_badge",
@@ -2665,9 +2664,8 @@ fn is_desktop_item(key: &str) -> bool {
 fn desktop_line(prefs: &Prefs) -> String {
     let on = |v: OnOff| if v == OnOff::On { "on" } else { "off" };
     format!(
-        "- on the desktop, outside codeg's windows (codeg draws them): the menu bar icon with the \
-         busy assistant's face, the count of assistants with unread and the recent ones: {}; the \
-         dock badge counting the assistants with unread: {}",
+        "- desktop menu bar (unread count and recent assistants): {}. \
+         Dock badge (unread count): {}",
         on(prefs.menubar),
         on(prefs.dock_badge),
     )

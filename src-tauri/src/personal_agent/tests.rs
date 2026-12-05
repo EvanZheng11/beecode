@@ -18918,7 +18918,7 @@ impl TrayRecord {
 }
 
 #[tokio::test]
-async fn the_menu_bar_shows_who_works_and_who_has_unread_and_its_switches_put_it_back() {
+async fn the_menu_bar_shows_recent_and_unread_assistants_and_respects_its_switches() {
     let (host, w, _tmp) = hosted().await;
     host.live.set_enabled(true);
     let primary = host.primary().bot().await;
@@ -18926,20 +18926,11 @@ async fn the_menu_bar_shows_who_works_and_who_has_unread_and_its_switches_put_it
     host.menubar_start(rec.clone()).await;
     let first = rec.last();
     assert!(first.menubar);
-    assert_eq!((first.face, first.count, first.badge), (None, 0, 0));
+    assert_eq!((first.count, first.badge), (0, 0));
     let mut listed: Vec<i32> = first.recent.iter().map(|r| r.id).collect();
     listed.sort();
     assert_eq!(listed, [primary, w]);
     assert!(first.recent.iter().any(|r| r.id == primary && r.primary));
-
-    // It works: its face is shown; a push saying it rests takes it away.
-    let row = svc::get_bot(&host.db.conn, w).await.unwrap().unwrap();
-    let mut live = host.live_of(&row).await;
-    live.work = WorkState::Busy;
-    host.menubar_saw(&live);
-    rec.once("its face", |v| v.face == Some(w)).await;
-    host.touch(w);
-    rec.once("at rest", |v| v.face.is_none()).await;
 
     // Unread: counted beside the icon and on the dock, marked in the menu.
     host.roster_act(w, RosterAct::MarkUnread).await.unwrap();
@@ -18982,13 +18973,10 @@ async fn the_menu_bar_shows_who_works_and_who_has_unread_and_its_switches_put_it
         .unwrap();
     rec.once("both on", |v| v.menubar && v.badge == 1).await;
 
-    // Hidden: not listed, not counted, its face never shown.
+    // 隐藏的助手不计入未读数，也不出现在菜单中。
     host.roster_act(w, RosterAct::Hide).await.unwrap();
     let v = rec.once("hidden", |v| v.count == 0).await;
     assert!(v.recent.iter().all(|r| r.id != w));
-    host.menubar_saw(&live);
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    assert_eq!(rec.last().face, None, "a hidden one's face is not shown");
 
     // A face handed over again is drawn anew.
     let before = rec.last().pictures;

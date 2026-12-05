@@ -7,8 +7,7 @@
  * workspace tab was open to ask). Follows a
  * notification the owner opened (1.13): the assistant on its card, or the
  * conversation it points at, or one of the menu bar's assistants (10.10).
- * And on the desktop hands the backend each assistant's avatar as PNGs, for
- * the icon of the notifications it posts and the menu bar's face.
+ * 桌面端还向后端提交助手头像，用于通知和最近助手菜单。
  */
 
 import { showSidebarAssistants } from "@/components/personal-agent/sidebar-assistants"

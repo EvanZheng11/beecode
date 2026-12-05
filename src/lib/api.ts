@@ -2839,10 +2839,7 @@ export async function notificationPrefsSync(
   })
 }
 
-/** An assistant's avatar as PNGs (base64, no `data:` prefix): the icon of
- *  the notifications the desktop backend posts (1.13), and the strip of
- *  frames its menu bar shows (10.10). `null`: it has none — an old one
- *  goes. */
+/** 提交助手的通知和菜单头像。PNG 使用不带 `data:` 前缀的 base64，`null` 清除头像。 */
 export async function personalAgentAvatarPng(
   botId: number,
   png: string | null,

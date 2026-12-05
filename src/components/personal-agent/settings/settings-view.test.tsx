@@ -849,7 +849,7 @@ describe("the settings view", () => {
     )
   })
 
-  it("on the desktop, switches the menu bar's faces and the dock's badge", async () => {
+  it("on the desktop, switches the assistant menu and the Dock badge", async () => {
     shell.desktop = true
     try {
       usePersonalAgentUi.getState().openSettings("proactive")
@@ -857,7 +857,7 @@ describe("the settings view", () => {
       const group = document.querySelector('[data-pa-pref-group="desktop"]')
       expect(group?.querySelector('[data-pa-pref="menubar"]')).not.toBeNull()
       expect(group?.querySelector('[data-pa-pref="dock_badge"]')).not.toBeNull()
-      expect(screen.getByText("Busy assistants in the menu bar")).toBeTruthy()
+      expect(screen.getByText("Assistants in the menu bar")).toBeTruthy()
       expect(screen.getByText("Dock badge")).toBeTruthy()
     } finally {
       shell.desktop = false

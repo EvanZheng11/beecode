@@ -11476,8 +11476,8 @@
           "off": "Aus"
         },
         "menubar": {
-          "title": "Beschäftigte Assistenten in der Menüleiste",
-          "hint": "Während ein Assistent arbeitet, wird das Menüleistensymbol von codeg zu seinem Gesicht, das ab und zu blinzelt. Daneben steht, wie viele Assistenten Ungelesenes haben; das Menü zeigt die fünf zuletzt aktiven.",
+          "title": "Assistenten in der Menüleiste",
+          "hint": "Am BeeCode-Symbol steht die Zahl der Assistenten mit ungelesenen Einträgen. Das Menü zeigt die fünf zuletzt aktiven Assistenten.",
           "on": "An",
           "off": "Aus"
         },

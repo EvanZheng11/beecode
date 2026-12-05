@@ -6,11 +6,7 @@
  * colours (`bot-shapes`' own drawing, as the page has it), or the picture
  * it was given. An emoji or a monogram has no icon.
  *
- * And the frames the desktop's menu bar shows while it works (10.10, 2.9):
- * a strip of squares side by side — the idle face open-eyed, blinking,
- * glancing left, right and up, in its small drawing — which the backend steps through as an idle
- * face blinks and glances (10.6). A picture, an emoji or a monogram is one
- * frame, as it is; with less motion asked for, so is a face.
+ * 桌面最近助手菜单使用小尺寸头像。继续发送原有的帧条格式，菜单项取第一帧。
  *
  * The desktop backend posts the assistants' notifications and draws the
  * tray itself, so each avatar is handed to it once
@@ -71,8 +67,7 @@ export function faceSvg(shape: BotShape, color: BotColor): string {
 /** A tray frame's size, px: 18 pt at 2×. */
 export const TRAY_FRAME_SIZE = 36
 
-/** The looks of a face's strip, in the order the backend reads them
- *  (`menubar::Frame`). */
+/** 头像帧条的顺序。第一帧是睁眼头像。 */
 export const TRAY_LOOKS = ["open", "blink", "left", "right", "up"] as const
 export type TrayLook = (typeof TRAY_LOOKS)[number]
 

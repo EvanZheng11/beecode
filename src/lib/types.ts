@@ -3326,8 +3326,7 @@ export interface PersonalAgentPrefs {
   wrap_tonight: "on" | "off"
   /** The computer kept awake while work chosen for tonight runs (desktop). */
   keep_awake: "on" | "off"
-  /** The menu bar shows the busy assistant's face, the unread count and
-   *  the recent assistants (10.10; desktop). */
+  /** 桌面菜单栏显示未读数和最近助手。 */
   menubar: "on" | "off"
   /** The dock badge counts the assistants with unread (10.10; desktop). */
   dock_badge: "on" | "off"

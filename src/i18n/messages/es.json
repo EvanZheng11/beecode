@@ -11476,8 +11476,8 @@
           "off": "Desactivado"
         },
         "menubar": {
-          "title": "Asistentes ocupados en la barra de menús",
-          "hint": "Mientras un asistente trabaja, el icono de codeg en la barra de menús pasa a ser su cara, que parpadea de vez en cuando. Al lado, cuántos asistentes tienen algo sin leer; su menú muestra los cinco más recientes.",
+          "title": "Asistentes en la barra de menús",
+          "hint": "El icono de BeeCode indica cuántos asistentes tienen actividad sin leer. Su menú muestra los cinco asistentes más recientes.",
           "on": "Activado",
           "off": "Desactivado"
         },

@@ -3149,9 +3149,7 @@ pub fn install_tray_icon(
         // because that's the OS's job, not ours.
         .show_menu_on_left_click(false);
 
-    // macOS menu bar expects a monochrome template image that adapts to
-    // light/dark mode and the user's accent settings. Other platforms
-    // (Windows tray, Linux indicators) want the regular colored icon.
+    // macOS 菜单栏使用单色蜜蜂模板，随系统外观调整。Windows 和 Linux 使用彩色应用图标。
     #[cfg(target_os = "macos")]
     {
         match load_macos_tray_template_icon() {
@@ -3393,49 +3391,6 @@ pub fn set_tray_bots(app: &RetainedAppHandle, bots: Option<Vec<TrayBotRow>>) {
     });
 }
 
-/// The tray's icon: an assistant's face (`None`: codeg's own, as it was).
-#[cfg(feature = "tauri-runtime")]
-pub fn set_tray_face(
-    app: &RetainedAppHandle,
-    frame: Option<&crate::personal_agent::menubar::Rgba>,
-) {
-    let face = frame.map(|f| tauri::image::Image::new_owned(f.data.clone(), f.width, f.height));
-    on_main_thread(app, move |app| show_tray_face(app, face));
-}
-
-#[cfg(feature = "tauri-runtime")]
-fn show_tray_face(app: &AppHandle, face: Option<tauri::image::Image<'static>>) {
-    let Some(tray) = app.tray_by_id(TRAY_ICON_ID) else {
-        return;
-    };
-    let done = match face {
-        // In colour: on macOS no longer a template the bar tints.
-        Some(icon) => tray.set_icon_with_as_template(Some(icon), false),
-        None => {
-            #[cfg(target_os = "macos")]
-            {
-                match load_macos_tray_template_icon() {
-                    Ok(icon) => tray.set_icon_with_as_template(Some(icon), true),
-                    Err(e) => {
-                        tracing::warn!("[Tray] template icon: {e}");
-                        Ok(())
-                    }
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                match app.default_window_icon() {
-                    Some(icon) => tray.set_icon(Some(icon.clone())),
-                    None => Ok(()),
-                }
-            }
-        }
-    };
-    if let Err(e) = done {
-        tracing::warn!("[Tray] icon not set: {e}");
-    }
-}
-
 /// The number beside the tray's icon: the assistants with unread (0: none).
 /// Windows shows no text there: the tooltip says it; Linux shows it where
 /// the panel shows a label at all (no tooltips there).
@@ -3450,8 +3405,8 @@ pub fn set_tray_count(app: &RetainedAppHandle, count: u32) {
             tracing::warn!("[Tray] title not set: {e}");
         }
         let tooltip = match count {
-            0 => "Codeg".to_string(),
-            n => format!("Codeg ({n})"),
+            0 => "BeeCode".to_string(),
+            n => format!("BeeCode ({n})"),
         };
         if let Err(e) = tray.set_tooltip(Some(tooltip)) {
             tracing::warn!("[Tray] tooltip not set: {e}");

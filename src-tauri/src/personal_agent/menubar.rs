@@ -1,14 +1,8 @@
-//! The menu bar and the dock (10.10, 2.9; desktop only): codeg's tray icon
-//! turns into the face of the assistant at work — blinking and glancing
-//! about as an idle face does (10.6) — with the count of assistants with
-//! something unread beside it and the five latest in its menu; the dock's
-//! badge counts them too. Each has its switch (`menubar`, `dock_badge`):
-//! off, it is as it always was.
+//! 桌面托盘固定显示 BeeCode 图标。`menubar` 控制未读数和最近助手菜单，
+//! `dock_badge` 单独控制 Dock 上的未读数。
 //!
-//! What it shows is read off what the pages are told: each assistant's
-//! live state as it is pushed (`live`), and the roster's own (hidden, muted,
-//! marked unread). The page draws the faces (`personal_agent_avatar_png`,
-//! a strip of frames); a process with no tray draws nothing.
+//! 菜单和角标取自助手的实时状态和名单设置（隐藏、静音、标记未读）。
+//! 最近助手菜单用 `personal_agent_avatar_png` 提供的头像。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,13 +10,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use rand::Rng;
 
 use super::host::EngineHost;
 use crate::db::entities::personal_agent::{self as agent_entity, BotKind};
 use crate::db::service::personal_agent_service as svc;
 use crate::models::personal_agent_prefs::{OnOff, Prefs};
-use crate::models::personal_agent_roster::{Attention, BotLive, WorkState};
+use crate::models::personal_agent_roster::{Attention, BotLive};
 
 /// The most assistants the menu lists.
 pub const RECENT_MAX: usize = 5;
@@ -34,8 +27,6 @@ pub const FRAMES_MAX: u32 = 8;
 /// What the menu bar knows of an assistant from its last pushed state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Seen {
-    /// At work since then; `None`: not at work.
-    pub(super) busy_since: Option<DateTime<Utc>>,
     /// Something it said the owner has not seen.
     pub(super) unread: bool,
     pub(super) last_activity_at: Option<DateTime<Utc>>,
@@ -54,11 +45,8 @@ pub struct TrayRow {
 /// What the menu bar and the dock show.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrayView {
-    /// Off: the tray as it always was — codeg's icon, its two items.
+    /// 是否显示最近助手菜单和托盘未读数。
     pub menubar: bool,
-    /// The assistant whose face is shown: the one at work that started
-    /// last.
-    pub face: Option<i32>,
     /// Assistants with something unread, the hidden and the muted aside.
     pub count: u32,
     /// The dock's badge (0: none).
@@ -101,32 +89,21 @@ impl MenuBar {
 
     /// Take in an assistant's pushed state.
     pub(super) fn saw(&self, live: &BotLive) {
-        let now = Utc::now();
-        let mut inner = self.lock();
-        let prev = inner.seen.get(&live.bot_id).copied().unwrap_or_default();
-        inner.seen.insert(live.bot_id, seen_of(live, prev, now));
+        self.lock().seen.insert(live.bot_id, seen_of(live));
     }
 
     /// Take in an assistant's state as read at the start — unless a push
     /// came in meanwhile, which is newer (review round 1).
     fn seed(&self, live: &BotLive) {
-        let now = Utc::now();
         self.lock()
             .seen
             .entry(live.bot_id)
-            .or_insert_with(|| seen_of(live, Seen::default(), now));
+            .or_insert_with(|| seen_of(live));
     }
 }
 
-/// What an assistant's pushed state says, after `prev`.
-fn seen_of(live: &BotLive, prev: Seen, now: DateTime<Utc>) -> Seen {
-    let busy = live.work == WorkState::Busy;
+fn seen_of(live: &BotLive) -> Seen {
     Seen {
-        busy_since: if busy {
-            Some(prev.busy_since.unwrap_or(now))
-        } else {
-            None
-        },
         unread: live.unread > 0 || live.attention == Attention::Unread,
         last_activity_at: live.last_activity_at,
     }
@@ -154,12 +131,6 @@ pub(super) fn view_of(
             ..TrayView::default()
         };
     }
-    let face = bots
-        .iter()
-        .filter(|(row, _)| !row.hidden)
-        .filter_map(|(row, seen)| seen.busy_since.map(|at| (at, row.id)))
-        .max()
-        .map(|(_, id)| id);
     let mut shown: Vec<&(agent_entity::Model, Seen)> =
         bots.iter().filter(|b| !b.0.hidden).collect();
     // Latest first; never active last, the primary before the rest.
@@ -181,7 +152,6 @@ pub(super) fn view_of(
         .collect();
     TrayView {
         menubar: true,
-        face,
         count,
         badge,
         recent,
@@ -272,9 +242,7 @@ impl EngineHost {
 
 // ── the faces ───────────────────────────────────────────────────────────────
 
-/// Where assistant `bot`'s strip of tray frames is kept: its face as the
-/// page drew it, side by side — open, blinking, glancing left, right, up —
-/// or one picture.
+/// 助手菜单的头像文件。兼容旧版的多帧头像，第一帧用于菜单项。
 pub fn tray_png(data_dir: &Path, bot: i32) -> PathBuf {
     super::workdir::avatars_dir(data_dir).join(format!("{bot}-tray.png"))
 }
@@ -286,19 +254,6 @@ pub struct Rgba {
     pub height: u32,
     pub data: Vec<u8>,
 }
-
-/// A frame of a face's strip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Frame {
-    Open = 0,
-    Blink = 1,
-    Left = 2,
-    Right = 3,
-    Up = 4,
-}
-
-/// The frames a face's strip has: all five, or one picture.
-pub const FACE_FRAMES: usize = 5;
 
 /// The frames of `png`: a strip of squares side by side.
 pub fn frames_of(png: &[u8]) -> Option<Vec<Rgba>> {
@@ -321,27 +276,28 @@ pub fn frames_of(png: &[u8]) -> Option<Vec<Rgba>> {
     )
 }
 
-/// Assistant `bot`'s frames: its strip, or else the picture its
-/// notifications go under, as one frame of `size`.
-pub fn load_frames(data_dir: &Path, bot: i32, size: u32) -> Option<Vec<Rgba>> {
-    if let Some(frames) = std::fs::read(tray_png(data_dir, bot))
+/// 优先用第一帧绘制助手菜单项，缺失时用通知头像。
+#[cfg(feature = "tauri-runtime")]
+fn load_row_icon(data_dir: &Path, bot: i32, size: u32) -> Option<Rgba> {
+    if let Some(frame) = std::fs::read(tray_png(data_dir, bot))
         .ok()
         .and_then(|b| frames_of(&b))
+        .and_then(|frames| frames.into_iter().next())
     {
-        return Some(frames);
+        return Some(scaled(&frame, size));
     }
     let png = std::fs::read(super::reach::avatar_png(data_dir, bot)).ok()?;
     let img = image::load_from_memory(&png).ok()?.to_rgba8();
     let small = image::imageops::resize(&img, size, size, image::imageops::FilterType::Lanczos3);
-    Some(vec![Rgba {
+    Some(Rgba {
         width: size,
         height: size,
         data: small.into_raw(),
-    }])
+    })
 }
 
-/// `frame` scaled to `size` (a menu's row is smaller than the bar).
-pub fn scaled(frame: &Rgba, size: u32) -> Rgba {
+#[cfg(any(feature = "tauri-runtime", test))]
+fn scaled(frame: &Rgba, size: u32) -> Rgba {
     if frame.width == size && frame.height == size {
         return frame.clone();
     }
@@ -354,33 +310,6 @@ pub fn scaled(frame: &Rgba, size: u32) -> Rgba {
         width: size,
         height: size,
         data: small.into_raw(),
-    }
-}
-
-/// An idle face's next move (10.6, the source report's 5.4 timing): after
-/// 2.8–5.5 s, half the time a glance left, right or up held 0.5–0.9 s; else
-/// a blink, twice in a row one time in seven or so. The frames to show and
-/// how long each, then back to open.
-pub fn idle_move(r: &mut impl Rng) -> (Duration, Vec<(Frame, Duration)>) {
-    const BLINK: Duration = Duration::from_millis(120);
-    let wait = Duration::from_millis(r.gen_range(2800..=5500));
-    if r.gen_bool(0.5) {
-        let dir = [Frame::Left, Frame::Right, Frame::Up][r.gen_range(0..3)];
-        (
-            wait,
-            vec![(dir, Duration::from_millis(r.gen_range(500..=900)))],
-        )
-    } else if r.gen_bool(0.14) {
-        (
-            wait,
-            vec![
-                (Frame::Blink, BLINK),
-                (Frame::Open, Duration::from_millis(140)),
-                (Frame::Blink, BLINK),
-            ],
-        )
-    } else {
-        (wait, vec![(Frame::Blink, BLINK)])
     }
 }
 
@@ -466,30 +395,18 @@ mod desktop {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
-    use rand::SeedableRng;
-    use tokio::sync::watch;
-
-    use super::{idle_move, load_frames, scaled, Frame, MenuBarSink, Rgba, TrayView, FACE_FRAMES};
+    use super::{load_row_icon, MenuBarSink, Rgba, TrayView};
     use crate::commands::windows::{self, TrayBotRow};
     use crate::web::event_bridge::RetainedAppHandle;
 
-    /// The bar's frames are drawn this big (18 pt at 2×).
-    const BAR_PX: u32 = 36;
     /// A menu row's picture: Windows draws it as it is; the others scale.
-    const ROW_PX: u32 = if cfg!(target_os = "windows") {
-        16
-    } else {
-        BAR_PX
-    };
-
-    type Frames = Arc<Vec<Rgba>>;
+    const ROW_PX: u32 = if cfg!(target_os = "windows") { 16 } else { 36 };
 
     #[derive(Default)]
     struct Drawn {
         last: Option<TrayView>,
-        /// Each assistant's frames, as last read (cleared with each new
-        /// picture).
-        frames: HashMap<i32, Option<Frames>>,
+        /// 最近助手菜单的头像。头像更新后清除缓存。
+        icons: HashMap<i32, Option<Rgba>>,
     }
 
     /// The desktop's tray and dock.
@@ -498,29 +415,16 @@ mod desktop {
         // where a bare `AppHandle` must not be cloned or dropped.
         app: RetainedAppHandle,
         data_dir: PathBuf,
-        face: watch::Sender<Option<Frames>>,
         drawn: Mutex<Drawn>,
     }
 
     impl TraySink {
-        /// The tray's sink, its face animated on its own task.
         pub fn new(app: RetainedAppHandle, data_dir: PathBuf) -> Arc<Self> {
-            let (face, rx) = watch::channel(None);
-            tokio::spawn(animate(app.clone(), rx));
             Arc::new(Self {
                 app,
                 data_dir,
-                face,
                 drawn: Mutex::new(Drawn::default()),
             })
-        }
-
-        fn frames(&self, drawn: &mut Drawn, bot: i32) -> Option<Frames> {
-            drawn
-                .frames
-                .entry(bot)
-                .or_insert_with(|| load_frames(&self.data_dir, bot, BAR_PX).map(Arc::new))
-                .clone()
         }
     }
 
@@ -528,13 +432,9 @@ mod desktop {
         fn show(&self, view: &TrayView) {
             let mut drawn = self.drawn.lock().unwrap_or_else(|e| e.into_inner());
             let prev = drawn.last.take().unwrap_or_default();
-            if prev.pictures != view.pictures {
-                drawn.frames.clear();
-            }
             let pictures = prev.pictures != view.pictures;
-            if prev.face != view.face || prev.menubar != view.menubar || pictures {
-                let frames = view.face.and_then(|b| self.frames(&mut drawn, b));
-                self.face.send_replace(frames);
+            if pictures {
+                drawn.icons.clear();
             }
             if prev.count != view.count || prev.menubar != view.menubar {
                 windows::set_tray_count(&self.app, view.count);
@@ -548,9 +448,11 @@ mod desktop {
                             name: r.name.clone(),
                             primary: r.primary,
                             unread: r.unread,
-                            icon: self
-                                .frames(&mut drawn, r.id)
-                                .and_then(|f| f.first().map(|open| scaled(open, ROW_PX))),
+                            icon: drawn
+                                .icons
+                                .entry(r.id)
+                                .or_insert_with(|| load_row_icon(&self.data_dir, r.id, ROW_PX))
+                                .clone(),
                         })
                         .collect()
                 });
@@ -562,62 +464,12 @@ mod desktop {
             drawn.last = Some(view.clone());
         }
     }
-
-    /// The tray's face while one is shown: open, and now and then a blink
-    /// or a glance (a single picture stays as it is).
-    async fn animate(app: RetainedAppHandle, mut rx: watch::Receiver<Option<Frames>>) {
-        let mut rng = rand::rngs::StdRng::from_entropy();
-        loop {
-            let frames = rx.borrow_and_update().clone();
-            match &frames {
-                None => windows::set_tray_face(&app, None),
-                Some(f) => {
-                    let at = |frame: Frame| f.get(frame as usize).or_else(|| f.first());
-                    windows::set_tray_face(&app, at(Frame::Open));
-                    if f.len() >= FACE_FRAMES {
-                        'moves: loop {
-                            let (wait, steps) = idle_move(&mut rng);
-                            match changed_within(&mut rx, wait).await {
-                                Some(true) => break 'moves,
-                                None => return,
-                                Some(false) => {}
-                            }
-                            for (frame, hold) in steps {
-                                windows::set_tray_face(&app, at(frame));
-                                match changed_within(&mut rx, hold).await {
-                                    Some(true) => break 'moves,
-                                    None => return,
-                                    Some(false) => {}
-                                }
-                            }
-                            windows::set_tray_face(&app, at(Frame::Open));
-                        }
-                        continue;
-                    }
-                }
-            }
-            if rx.changed().await.is_err() {
-                return;
-            }
-        }
-    }
-
-    /// Whether the face changes within `d` (`None`: the tray is gone).
-    async fn changed_within(
-        rx: &mut watch::Receiver<Option<Frames>>,
-        d: std::time::Duration,
-    ) -> Option<bool> {
-        tokio::select! {
-            r = rx.changed() => r.ok().map(|_| true),
-            _ = tokio::time::sleep(d) => Some(false),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::SeedableRng;
+    use crate::models::personal_agent_roster::WorkState;
 
     fn bot(id: i32, kind: BotKind) -> agent_entity::Model {
         let now = Utc::now();
@@ -682,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn the_face_is_the_one_that_started_last_and_the_count_leaves_out_the_hidden_and_muted() {
+    fn the_count_leaves_out_hidden_and_muted_assistants() {
         let mut hidden = bot(4, BotKind::Worker);
         hidden.hidden = true;
         let mut muted = bot(5, BotKind::Worker);
@@ -693,7 +545,6 @@ mod tests {
             (
                 bot(1, BotKind::Primary),
                 Seen {
-                    busy_since: at(10),
                     unread: true,
                     last_activity_at: at(10),
                 },
@@ -701,7 +552,6 @@ mod tests {
             (
                 bot(2, BotKind::Worker),
                 Seen {
-                    busy_since: at(30),
                     unread: false,
                     last_activity_at: at(30),
                 },
@@ -709,7 +559,6 @@ mod tests {
             (
                 bot(3, BotKind::Worker),
                 Seen {
-                    busy_since: None,
                     unread: true,
                     last_activity_at: at(5),
                 },
@@ -717,7 +566,6 @@ mod tests {
             (
                 hidden,
                 Seen {
-                    busy_since: at(99),
                     unread: true,
                     last_activity_at: at(99),
                 },
@@ -725,7 +573,6 @@ mod tests {
             (
                 muted,
                 Seen {
-                    busy_since: None,
                     unread: true,
                     last_activity_at: at(50),
                 },
@@ -733,7 +580,6 @@ mod tests {
             (
                 marked,
                 Seen {
-                    busy_since: None,
                     unread: false,
                     last_activity_at: None,
                 },
@@ -741,11 +587,6 @@ mod tests {
         ];
         let view = view_of(&bots, &Prefs::default(), 0);
         assert!(view.menubar);
-        assert_eq!(
-            view.face,
-            Some(2),
-            "the busy one that started last, the hidden aside"
-        );
         assert_eq!(view.count, 3, "the primary, #3 and the one marked unread");
         assert_eq!(view.badge, 3);
         let ids: Vec<i32> = view.recent.iter().map(|r| r.id).collect();
@@ -768,7 +609,6 @@ mod tests {
         let bots = vec![(
             bot(1, BotKind::Primary),
             Seen {
-                busy_since: at(1),
                 unread: true,
                 last_activity_at: at(1),
             },
@@ -790,34 +630,25 @@ mod tests {
             ..Prefs::default()
         };
         let view = view_of(&bots, &prefs, 0);
-        assert_eq!((view.face, view.count, view.badge), (Some(1), 1, 0));
+        assert_eq!((view.count, view.badge), (1, 0));
     }
 
     #[test]
-    fn at_work_since_it_started_and_unread_as_its_state_says() {
+    fn unread_as_its_state_says() {
         let mut live = live(7);
-        live.work = WorkState::Busy;
         live.unread = 2;
-        let first = seen_of(&live, Seen::default(), at(10).unwrap());
-        assert_eq!(first.busy_since, at(10));
-        assert!(first.unread);
-        let later = seen_of(&live, first, at(40).unwrap());
-        assert_eq!(later.busy_since, at(10), "still the time it started");
-        live.work = WorkState::Idle;
+        assert!(seen_of(&live).unread);
         live.unread = 0;
         live.attention = Attention::Unread;
-        let rest = seen_of(&live, later, at(50).unwrap());
-        assert_eq!(rest.busy_since, None);
-        assert!(rest.unread, "marked unread by its state");
+        assert!(seen_of(&live).unread, "marked unread by its state");
     }
 
     #[test]
     fn a_push_while_the_start_reads_the_roster_is_not_overwritten_by_what_it_read() {
         let bar = MenuBar::default();
         let mut read = live(3);
-        read.work = WorkState::Busy;
         read.unread = 1;
-        // It finished and was read while the start was still reading.
+        // 启动读取期间收到的已读状态优先。
         bar.saw(&live(3));
         bar.seed(&read);
         assert_eq!(bar.lock().seen[&3], Seen::default(), "the push stands");
@@ -826,34 +657,7 @@ mod tests {
         other.bot_id = 4;
         bar.seed(&other);
         let seen = bar.lock().seen[&4];
-        assert!(seen.busy_since.is_some() && seen.unread);
-    }
-
-    #[test]
-    fn an_idle_face_blinks_or_glances_now_and_then() {
-        let mut r = rand::rngs::StdRng::seed_from_u64(7);
-        let (mut glances, mut doubles) = (0, 0);
-        for _ in 0..2000 {
-            let (wait, steps) = idle_move(&mut r);
-            assert!((2800..=5500).contains(&(wait.as_millis() as u64)));
-            match steps.as_slice() {
-                [(Frame::Left | Frame::Right | Frame::Up, hold)] => {
-                    assert!((500..=900).contains(&(hold.as_millis() as u64)));
-                    glances += 1;
-                }
-                [(Frame::Blink, b)] => assert_eq!(b.as_millis(), 120),
-                [(Frame::Blink, _), (Frame::Open, gap), (Frame::Blink, _)] => {
-                    assert_eq!(gap.as_millis(), 140);
-                    doubles += 1;
-                }
-                other => panic!("{other:?}"),
-            }
-        }
-        assert!((900..1100).contains(&glances), "half glance: {glances}");
-        assert!(
-            (90..190).contains(&doubles),
-            "a double blink one blink in seven: {doubles}"
-        );
+        assert!(seen.unread);
     }
 
     #[test]
