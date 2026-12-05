@@ -4096,7 +4096,12 @@
         "remoteResync": "重新同步",
         "remoteConnectionDeleted": "遠端連線已刪除",
         "remoteOpenFailed": "無法開啟遠端工作區",
-        "remoteResyncFailed": "重新同步失敗"
+        "remoteResyncFailed": "重新同步失敗",
+        "closeLocal": "結束子任務",
+        "closeLocalTitle": "結束這個子任務？",
+        "closeLocalDescription": "如果子任務仍在執行，將取消本次執行並保留對話記錄。",
+        "closeLocalBack": "返回",
+        "closeLocalFailed": "無法結束子任務"
       },
       "contentParts": {
         "offset": "位移：{offset}",

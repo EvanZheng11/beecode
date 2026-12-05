@@ -1908,11 +1908,11 @@ export function resolveDelegationStatus({
    *  call reported it (`taskEnding`). */
   ended?: { status: "ok" | "err" } | null
 }): DelegationCardStatus {
-  // A child awaiting a decision is blocked until the user acts; surface it
-  // over the plain running state so the card cues opening "查看会话".
+  const recorded = binding?.status ?? parsedMeta?.status
+  // 已结束的委派可能还有尚未消费的子会话权限或提问事件。
+  if (recorded === "ok" || recorded === "err") return recorded
   if (childAwaitingUser) return "waiting"
-  if (binding) return binding.status
-  if (parsedMeta) return parsedMeta.status
+  if (recorded) return recorded
   if (state === "output-error" || errorText) return "err"
   // A check that came back after the hand-over is newer than the ack: with no
   // binding or meta to go by (the child's record gone, a transcript from

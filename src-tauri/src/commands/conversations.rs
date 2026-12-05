@@ -1425,9 +1425,6 @@ fn inject_delegation_meta(turns: &mut [MessageTurn], children: &[DbConversationS
             else {
                 continue;
             };
-            if meta.is_some() {
-                continue;
-            }
             let child: Option<&DbConversationSummary> =
                 if tool_name.contains("delegate_to_agent") {
                     tool_use_id.as_deref().and_then(|tu| {
@@ -1463,9 +1460,28 @@ fn inject_delegation_meta(turns: &mut [MessageTurn], children: &[DbConversationS
                     continue;
                 };
             if let Some(child) = child {
-                *meta = Some(serde_json::json!({
-                    "codeg.delegation": build_historical_delegation_meta(child),
-                }));
+                let recovered = build_historical_delegation_meta(child);
+                if meta.is_none() {
+                    *meta = Some(serde_json::json!({ "codeg.delegation": recovered }));
+                } else if let Some(existing) = meta
+                    .as_mut()
+                    .and_then(|meta| meta.get_mut("codeg.delegation"))
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    // 历史回放里的运行快照可能早于持久化终态。同一子会话
+                    // 的运行快照可以收敛，已有终态的详情继续保留。
+                    if recovered["status"] != "running"
+                        && existing.get("status").and_then(serde_json::Value::as_str)
+                            == Some("running")
+                        && existing
+                            .get("child_conversation_id")
+                            .and_then(serde_json::Value::as_i64)
+                            == Some(i64::from(child.id))
+                    {
+                        existing.insert("status".into(), recovered["status"].clone());
+                        existing.remove("child_connection_id");
+                    }
+                }
             }
         }
     }

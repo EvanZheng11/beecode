@@ -1125,6 +1125,19 @@ describe("resolveDelegationStatus and a later check", () => {
       })
     ).toBe("waiting")
   })
+
+  it("ignores a queued child prompt after the delegation itself ended", () => {
+    const meta = parseDelegationMeta({
+      "codeg.delegation": { status: "completed", child_conversation_id: 7 },
+    })
+    expect(
+      resolveDelegationStatus({
+        ...base,
+        parsedMeta: meta,
+        childAwaitingUser: true,
+      })
+    ).toBe("ok")
+  })
 })
 
 describe("远程委派 meta / 报告", () => {

@@ -4096,7 +4096,12 @@
         "remoteResync": "Resync",
         "remoteConnectionDeleted": "Remote connection deleted",
         "remoteOpenFailed": "Couldn't open the remote workspace",
-        "remoteResyncFailed": "Couldn't resync"
+        "remoteResyncFailed": "Couldn't resync",
+        "closeLocal": "End subtask",
+        "closeLocalTitle": "End this subtask?",
+        "closeLocalDescription": "If the subtask is still running, it will be canceled. Its conversation history will be kept.",
+        "closeLocalBack": "Go back",
+        "closeLocalFailed": "Couldn't end the subtask"
       },
       "contentParts": {
         "offset": "Offset: {offset}",

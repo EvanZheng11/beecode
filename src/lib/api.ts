@@ -6875,6 +6875,15 @@ export async function notifyDelegationCompletion(
   })
 }
 
+export async function closeLocalDelegation(params: {
+  parent_conversation_id: number
+  child_conversation_id: number
+  task_id: string
+  child_connection_id: string | null
+}): Promise<{ status: string; error_code?: string }> {
+  return getTransport().call("close_local_delegation", { params })
+}
+
 // ─── codeg-mcp service status ──────────────────────────────────────────
 
 /** Headline verdict from Rust `CodegMcpServiceState`. Ordered by which problem

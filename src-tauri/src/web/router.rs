@@ -128,6 +128,10 @@ pub fn build_router_with_srn(
             post(handlers::delegation::notify_delegation_completion),
         )
         .route(
+            "/close_local_delegation",
+            post(handlers::delegation::close_local_delegation),
+        )
+        .route(
             "/get_codeg_mcp_service_status",
             post(handlers::mcp_service::get_codeg_mcp_service_status),
         )

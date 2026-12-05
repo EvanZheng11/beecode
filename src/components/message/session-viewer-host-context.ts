@@ -87,6 +87,8 @@ export type SessionViewerRequest =
 
 export interface SessionViewerHostValue {
   open: (request: SessionViewerRequest) => void
+  parentConversationId?: number
+  parentRuntimeKey?: number
 }
 
 export const SessionViewerHostContext =

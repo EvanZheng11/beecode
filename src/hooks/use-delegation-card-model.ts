@@ -174,7 +174,7 @@ export function useDelegationCardModel(
   // output is viewed via "查看会话" (SubAgentSessionDialog).
   const { binding: matchedBinding } = useDelegatedSubSession(parentToolUseId, {
     enabled: false,
-    fallbackTaskId: taskIdHint,
+    fallbackTaskId: taskIdHint ?? taskId ?? parsedMeta?.taskId,
   })
 
   // Parse the parent `delegate_to_agent` tool output once. Under async this is
@@ -292,7 +292,12 @@ export function useDelegationCardModel(
       toolOutput?.childConversationId ??
       null)
 
-  const childLive = useDelegationChildLive(childConnectionId)
+  const recordedStatus = binding?.status ?? parsedMeta?.status
+  const childLive = useDelegationChildLive(
+    recordedStatus === "ok" || recordedStatus === "err"
+      ? null
+      : childConnectionId
+  )
   // Parked on ANY decision — a permission, a question, a plan approval — as
   // the backend's `blocked_on` and the `get_delegation_status` row count it.
   const childAwaitingUser = blockingPrompts(childLive) != null
@@ -373,7 +378,8 @@ export function useDelegationCardModel(
     status,
     errorCode,
     childConversationId,
-    childConnectionId,
+    childConnectionId:
+      status === "ok" || status === "err" ? null : childConnectionId,
     remote,
     // Broker-stamped meta alone is proof enough of a delegation — the
     // persisted Cursor shape has empty raw_input and no live binding. So is a

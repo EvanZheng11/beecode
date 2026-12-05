@@ -35,6 +35,7 @@ import {
   type SessionViewerRequest,
 } from "@/components/message/session-viewer-host-context"
 import { SubAgentSessionDialog } from "@/components/message/sub-agent-session-dialog"
+import { CloseDelegationButton } from "@/components/message/close-delegation-button"
 import { SubagentSessionDialog } from "@/components/message/subagent-session-dialog"
 import {
   useDelegationCardModel,
@@ -52,8 +53,12 @@ export {
 export function SessionViewerHost({
   children,
   onOpen,
+  parentConversationId,
+  parentRuntimeKey,
 }: {
   children: React.ReactNode
+  parentConversationId?: number
+  parentRuntimeKey?: number
   /**
    * Told each time a viewer opens. For a page that keeps side panels of its
    * own beside this host's (the assistants page's session and work drawers):
@@ -74,13 +79,15 @@ export function SessionViewerHost({
 
   const value = React.useMemo<SessionViewerHostValue>(
     () => ({
+      parentConversationId,
+      parentRuntimeKey,
       open: (next) => {
         onOpenRef.current?.(next)
         setRequest(next)
         setOpen(true)
       },
     }),
-    []
+    [parentConversationId, parentRuntimeKey]
   )
 
   // Closing only lowers the flag; the request stays so the drawer has content
@@ -153,8 +160,8 @@ function DelegationViewer({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { identity, task, childConversationId, childConnectionId } =
-    useDelegationCardModel(source)
+  const model = useDelegationCardModel(source)
+  const { identity, task, childConversationId, childConnectionId } = model
 
   if (childConversationId == null) return null
 
@@ -166,6 +173,7 @@ function DelegationViewer({
       childConnectionId={childConnectionId}
       identity={identity}
       kickoffTask={task}
+      headerActions={<CloseDelegationButton model={model} />}
     />
   )
 }

@@ -4176,7 +4176,12 @@
         "remoteResync": "إعادة المزامنة",
         "remoteConnectionDeleted": "تم حذف الاتصال البعيد",
         "remoteOpenFailed": "تعذّر فتح مساحة العمل البعيدة",
-        "remoteResyncFailed": "تعذّرت إعادة المزامنة"
+        "remoteResyncFailed": "تعذّرت إعادة المزامنة",
+        "closeLocal": "إنهاء المهمة الفرعية",
+        "closeLocalTitle": "هل تريد إنهاء هذه المهمة الفرعية؟",
+        "closeLocalDescription": "إذا كانت المهمة الفرعية قيد التشغيل، فسيتم إلغاؤها مع الاحتفاظ بسجل محادثتها.",
+        "closeLocalBack": "رجوع",
+        "closeLocalFailed": "تعذّر إنهاء المهمة الفرعية"
       },
       "contentParts": {
         "offset": "الإزاحة: {offset}",
