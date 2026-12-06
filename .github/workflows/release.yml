@@ -467,6 +467,16 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: 校验共享前端产物 ID
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.build-frontend.outputs.artifact_id }}
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::缺少有效的共享前端产物 ID，拒绝下载。'
+            exit 1
+          fi
+
       - name: 下载共享前端产物
         uses: actions/download-artifact@v4
         with:
@@ -896,6 +906,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
           set -euo pipefail
           bundle="src-tauri/target/$TARGET/release/bundle"
@@ -906,8 +917,15 @@ jobs:
           cd "$bundle"
           case "$TARGET" in
             *apple-darwin) kinds=(dmg) ;;
-            aarch64-unknown-linux-gnu) kinds=(deb rpm) ;;
-            x86_64-unknown-linux-gnu) kinds=(deb rpm AppImage) ;;
+            aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
+              kinds=(deb)
+              if [ "$PRERELEASE" != true ]; then
+                kinds+=(rpm)
+              fi
+              if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then
+                kinds+=(AppImage)
+              fi
+              ;;
             *) echo '::error::未知桌面目标'; exit 1 ;;
           esac
           mkdir -p installers
@@ -1162,6 +1180,16 @@ jobs:
 
       - name: 安装服务器产物签名工具
         run: pnpm install --frozen-lockfile
+
+      - name: 校验共享前端产物 ID
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.build-frontend.outputs.artifact_id }}
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::缺少有效的共享前端产物 ID，拒绝下载。'
+            exit 1
+          fi
 
       - name: 下载共享前端产物
         uses: actions/download-artifact@v4
@@ -1529,6 +1557,16 @@ jobs:
             scripts/test-macos-release-signature.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      - name: 校验证书测试产物 ID
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ needs.build-macos-signature-test.outputs.artifact_id }}
+        run: |
+          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::缺少有效的证书测试产物 ID，拒绝下载。'
+            exit 1
+          fi
 
       - name: 下载证书运行时测试程序
         uses: actions/download-artifact@v4

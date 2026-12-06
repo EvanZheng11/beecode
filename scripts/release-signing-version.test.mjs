@@ -138,6 +138,31 @@ test("macOS arm64 证书测试并行编译并验证同次运行的签名 helper"
   )
 })
 
+test("按 ID 下载发布产物前拒绝空值和多个 ID", () => {
+  const { jobs } = parse(workflow)
+  for (const id of ["build-tauri", "build-server", "verify-macos-signature"]) {
+    const { steps } = jobs[id]
+    const downloadIndex = steps.findIndex((step) => step.with?.["artifact-ids"])
+    const download = steps[downloadIndex]
+    const guard = steps[downloadIndex - 1]
+    assert.equal(guard.env?.ARTIFACT_ID, download.with["artifact-ids"], id)
+    assert.equal(guard.if, undefined)
+    assert.equal(guard["continue-on-error"], undefined)
+    for (const [artifactId, expectedStatus] of [
+      ["123", 0],
+      ["", 1],
+      ["0", 1],
+      ["1,2", 1],
+      ["invalid", 1],
+    ]) {
+      const result = spawnSync("bash", ["-c", guard.run], {
+        env: { ...process.env, ARTIFACT_ID: artifactId },
+      })
+      assert.equal(result.status, expectedStatus, `${id}: ${artifactId}`)
+    }
+  }
+})
+
 test("桌面 artifact 上传有限重试且最终失败仍阻断发布", () => {
   const steps = parse(workflow).jobs["build-tauri"].steps
   const uploads = steps.filter((step) =>
@@ -653,7 +678,7 @@ test("BeeCode 安装包校验文件与上传资产同名（Unix）", () => {
       }
       execFileSync("bash", ["-c", run], {
         cwd: dir,
-        env: { ...process.env, TARGET: target },
+        env: { ...process.env, TARGET: target, PRERELEASE: "false" },
       })
       const sums = readFileSync(
         join(bundle, "installers", `SHA256SUMS-${target}.txt`),
@@ -661,6 +686,56 @@ test("BeeCode 安装包校验文件与上传资产同名（Unix）", () => {
       )
       for (const [, , name] of files)
         assert.ok(sums.includes(`  ${name}\n`), sums)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("Linux 桌面校验和只在稳定版要求 RPM", () => {
+  const step = parse(workflow).jobs["build-tauri"].steps.find(
+    (step) => step.name === "生成桌面安装包 SHA256SUMS（Unix）"
+  )
+  assert.equal(step.env.PRERELEASE, "${{ steps.version.outputs.prerelease }}")
+  const dir = mkdtempSync(join(tmpdir(), "beecode-prerelease-installers-"))
+  try {
+    for (const [target, files] of [
+      ["aarch64-unknown-linux-gnu", [["deb", "beecode_arm64.deb"]]],
+      [
+        "x86_64-unknown-linux-gnu",
+        [
+          ["deb", "beecode_amd64.deb"],
+          ["appimage", "beecode_amd64.AppImage"],
+        ],
+      ],
+    ]) {
+      for (const prerelease of ["true", "false"]) {
+        const cwd = join(dir, prerelease)
+        const bundle = join(
+          cwd,
+          "src-tauri",
+          "target",
+          target,
+          "release",
+          "bundle"
+        )
+        for (const [kind, file] of files) {
+          mkdirSync(join(bundle, kind), { recursive: true })
+          writeFileSync(join(bundle, kind, file), "测试安装包")
+        }
+        const result = spawnSync("bash", ["-c", step.run], {
+          cwd,
+          env: { ...process.env, TARGET: target, PRERELEASE: prerelease },
+          encoding: "utf8",
+        })
+        if (prerelease === "true") {
+          assert.equal(result.status, 0, result.stdout)
+          for (const [, file] of files) assert.ok(result.stdout.includes(file))
+        } else {
+          assert.equal(result.status, 1)
+          assert.match(result.stdout, /缺少 .+ 的 rpm 安装包目录/)
+        }
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
