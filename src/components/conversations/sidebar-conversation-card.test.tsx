@@ -820,9 +820,17 @@ describe("SidebarConversationCard sub-session chevron", () => {
     )
   })
 
-  it("draws one ancestor guide rail per nesting level so the child rail aligns under its parent", () => {
-    const { container } = renderCard(conv(4), { depth: 3 })
-    expect(container.querySelectorAll("[data-subsession-rail]")).toHaveLength(3)
+  it("hides the sidebar row and ancestor guide rails at every nesting level", () => {
+    const { container, getByText } = renderCard(conv(4), { depth: 3 })
+    const ancestorRails = container.querySelectorAll("[data-subsession-rail]")
+    expect(ancestorRails).toHaveLength(3)
+    for (const rail of ancestorRails) {
+      expect(rail).toHaveClass("hidden")
+    }
+
+    const row = getByText(conv(4).title!).closest("button")!
+    const rowRail = row.querySelector('span[style*="--conv-rail-axis"]')
+    expect(rowRail).toHaveClass("hidden")
   })
 
   it("draws no ancestor guide rails for a root row", () => {

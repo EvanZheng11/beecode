@@ -99,14 +99,8 @@ import { useDetachAskConversation } from "./use-detach-ask-conversation"
  */
 export const CONV_RAIL_DEPTH_STEP = "0.75rem"
 
-/**
- * One look for every rail of the list, the message steps' timeline's: a 1px
- * hairline in `--activity-rail` — px, not rem, so the app zoom (which scales
- * the root font size) moves it with the rows but never thickens it. Each rail
- * sits at `axis − 0.5px`, so its centre is the axis the row's icon is centred
- * on.
- */
-const CONV_RAIL_CLASS = "pointer-events-none absolute z-0 w-px bg-activity-rail"
+// BeeCode 侧栏仅用缩进表示层级，隐藏当前行与祖先行的竖线。
+const CONV_RAIL_CLASS = "hidden"
 
 /**
  * A rail's run down its row: exactly the row's 2rem slot, no more. Drawn in a
