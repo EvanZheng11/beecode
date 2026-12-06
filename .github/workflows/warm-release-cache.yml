@@ -1,0 +1,119 @@
+name: Warm macOS arm64 Release Cache
+
+on:
+  # 仅在可信默认分支 main 的相关构建配置、Rust 清单/锁文件、工作流或脚本变更时触发预热
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/warm-release-cache.yml"
+      - ".github/workflows/release.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/tauri.conf.json"
+      - "src-tauri/tauri.macos.conf.json"
+      - "src-tauri/build.rs"
+      - "src-tauri/scripts/**"
+      - "scripts/test-macos-release-signature.sh"
+      - ".cargo/config.toml"
+  workflow_dispatch: {}
+
+# 仅读取仓库内容以构建并保存 Actions 缓存，不开通任何发布或写入权限
+permissions:
+  contents: read
+
+env:
+  RUST_BACKTRACE: short
+  HUSKY: 0
+
+concurrency:
+  group: warm-release-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 预热 macOS arm64 release 构建（sidecars + 主程序 no-bundle）的 Rust 依赖与编译缓存；
+  # 仅用于保存缓存，不签名证书、不生成安装包、不上传或发布任何产物。
+  warm-release-build:
+    name: Warm macOS arm64 Release Cache
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: "pnpm"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - id: rust-cache
+        name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          shared-key: "aarch64-apple-darwin"
+
+      - name: Install frontend dependencies
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile
+
+      # tauri build 嵌入 ../out，预热时先产出现有静态前端产物；跳过精确命中时的重复构建
+      - name: Build frontend
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm build
+
+      # 无证书状态下 prepare-sidecars 自动执行 ad-hoc 签名，仅用于预热 sidecars 编译缓存
+      - name: Stage sidecars (ad-hoc, cache only)
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: pnpm tauri:prepare-sidecars --target aarch64-apple-darwin
+
+      # 通过 --no-bundle 与空 beforeBuildCommand 仅编译 Rust release 目标以预热缓存，不生成发布包
+      - name: Warm Tauri release cache (no-bundle)
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          pnpm tauri build --target aarch64-apple-darwin --no-bundle --config '{"build":{"beforeBuildCommand":""},"bundle":{"macOS":{"hardenedRuntime":true}}}'
+
+  # 预热 macOS arm64 签名测试 harness 的 Rust 编译缓存（无证书、无 Secrets、不运行签名校验）
+  warm-signature-test-harness:
+    name: Warm macOS arm64 Signature Test Cache
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - id: rust-cache
+        name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          shared-key: "macos-signature-test-aarch64-apple-darwin"
+
+      - name: Warm signature test harness cache (no signing secrets)
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/test-macos-release-signature.sh build "$RUNNER_TEMP/codeg-signing-harness"

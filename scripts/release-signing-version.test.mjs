@@ -43,10 +43,12 @@ test("发布前执行桌面同步启动与服务器异步启动回归", () => {
   assert.equal(gate["continue-on-error"], undefined)
   assert.equal(gate["working-directory"], "src-tauri")
   assert.match(gate.run, /set -euo pipefail/)
+  const frontendCheck = steps.findIndex(
+    (step) => step.name === "检查静态前端入口"
+  )
   assert.ok(
-    gate.run.indexOf("pnpm --dir .. build") >= 0 &&
-      gate.run.indexOf("pnpm --dir .. build") < gate.run.indexOf("cargo test"),
-    "编译启动测试前必须生成 Tauri frontendDist"
+    frontendCheck >= 0 && frontendCheck < index,
+    "编译启动测试前必须检查下载的 Tauri frontendDist"
   )
   assert.match(
     gate.run,
@@ -63,6 +65,102 @@ test("发布前执行桌面同步启动与服务器异步启动回归", () => {
       ),
     "启动回归必须先于桌面产物上传"
   )
+})
+
+test("桌面和服务器复用同一份静态前端，服务器仍安装签名工具", () => {
+  const jobs = parse(workflow).jobs
+  const sourceRef = "${{ needs.create-draft-release.outputs.source_ref }}"
+  const frontend = jobs["build-frontend"]
+  assert.equal(frontend.steps[0].with.ref, sourceRef)
+  assert.match(
+    frontend.steps.find((step) => step.name === "导出静态前端").run,
+    /pnpm build\ntest -s out\/index\.html/
+  )
+  assert.equal(
+    frontend.outputs.artifact_id,
+    "${{ steps.frontend.outputs.artifact-id }}"
+  )
+
+  for (const id of ["build-tauri", "build-server"]) {
+    const job = jobs[id]
+    assert.equal(job.steps[0].with.ref, sourceRef)
+    assert.ok(job.needs.includes("build-frontend"))
+    const download = job.steps.find((step) => step.name === "下载共享前端产物")
+    assert.deepEqual(download.with, {
+      "artifact-ids": "${{ needs.build-frontend.outputs.artifact_id }}",
+      "merge-multiple": true,
+      path: "out",
+    })
+    assert.ok(
+      !job.steps.some((step) =>
+        /pnpm (?:--dir \.\. )?build\b/.test(step.run ?? "")
+      )
+    )
+  }
+
+  const server = jobs["build-server"].steps
+  assert.ok(server.some((step) => step.uses?.startsWith("pnpm/action-setup@")))
+  assert.equal(
+    server.find((step) => step.name === "安装服务器产物签名工具").run,
+    "pnpm install --frozen-lockfile"
+  )
+})
+
+test("macOS arm64 证书测试并行编译并验证同次运行的签名 helper", () => {
+  const jobs = parse(workflow).jobs
+  const buildTest = jobs["build-macos-signature-test"]
+  const desktop = jobs["build-tauri"]
+  const verification = jobs["verify-macos-signature"]
+  assert.equal(buildTest.needs, "create-draft-release")
+  assert.ok(!desktop.needs.includes("build-macos-signature-test"))
+  assert.deepEqual(verification.needs, [
+    "build-tauri",
+    "build-macos-signature-test",
+  ])
+
+  const archive = desktop.steps.find(
+    (step) => step.name === "封存安装包内的 macOS arm64 helper"
+  )
+  assert.match(archive.run, /BeeCode\.app\/Contents\/Helpers/)
+  assert.equal(archive.if, "matrix.target == 'aarch64-apple-darwin'")
+  const upload = desktop.steps.find(
+    (step) => step.name === "上传安装包内的 macOS arm64 helper"
+  )
+  const download = verification.steps.find(
+    (step) => step.name === "下载安装包内的 macOS arm64 helper"
+  )
+  assert.equal(download.with.name, upload.with.name)
+  assert.equal(download.with["run-id"], undefined)
+  assert.equal(upload.with.overwrite, true)
+  assert.match(
+    verification.steps.find((step) => step.run?.includes(" verify ")).run,
+    /test-macos-release-signature\.sh verify/
+  )
+})
+
+test("按 ID 下载发布产物前拒绝空值和多个 ID", () => {
+  const { jobs } = parse(workflow)
+  for (const id of ["build-tauri", "build-server", "verify-macos-signature"]) {
+    const { steps } = jobs[id]
+    const downloadIndex = steps.findIndex((step) => step.with?.["artifact-ids"])
+    const download = steps[downloadIndex]
+    const guard = steps[downloadIndex - 1]
+    assert.equal(guard.env?.ARTIFACT_ID, download.with["artifact-ids"], id)
+    assert.equal(guard.if, undefined)
+    assert.equal(guard["continue-on-error"], undefined)
+    for (const [artifactId, expectedStatus] of [
+      ["123", 0],
+      ["", 1],
+      ["0", 1],
+      ["1,2", 1],
+      ["invalid", 1],
+    ]) {
+      const result = spawnSync("bash", ["-c", guard.run], {
+        env: { ...process.env, ARTIFACT_ID: artifactId },
+      })
+      assert.equal(result.status, expectedStatus, `${id}: ${artifactId}`)
+    }
+  }
 })
 
 test("桌面 artifact 上传有限重试且最终失败仍阻断发布", () => {
@@ -496,6 +594,7 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
     "build-tauri",
     "build-server",
     "build-docker",
+    "verify-macos-signature",
     "generate-updater-manifest",
   ]) {
     assert.ok(jobs["publish-release"].needs.includes(need))
@@ -503,8 +602,14 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
       jobs["publish-release"].if.includes(`needs.${need}.result == 'success'`)
     )
   }
-  for (const need of ["build-tauri", "build-server"]) {
-    assert.ok(jobs["generate-updater-manifest"].needs.includes(need))
+  const manifest = jobs["generate-updater-manifest"]
+  for (const need of [
+    "build-tauri",
+    "build-server",
+    "verify-macos-signature",
+  ]) {
+    assert.ok(manifest.needs.includes(need))
+    assert.ok(manifest.if.includes(`needs.${need}.result == 'success'`))
   }
   const actions = desktop.steps.filter((step) =>
     step.uses?.startsWith("tauri-apps/tauri-action@")
@@ -517,6 +622,8 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
       "beecode_[version]_[arch][setup][ext]"
     )
     assert.equal(action.with.includeUpdaterJson, false)
+    const config = JSON.parse(action.with.args.match(/--config '([^']+)'/)[1])
+    assert.equal(config.build.beforeBuildCommand, "")
   }
   assert.match(workflow, /format\('\{0\}\/beecode:/)
 })
@@ -571,7 +678,7 @@ test("BeeCode 安装包校验文件与上传资产同名（Unix）", () => {
       }
       execFileSync("bash", ["-c", run], {
         cwd: dir,
-        env: { ...process.env, TARGET: target },
+        env: { ...process.env, TARGET: target, PRERELEASE: "false" },
       })
       const sums = readFileSync(
         join(bundle, "installers", `SHA256SUMS-${target}.txt`),
@@ -579,6 +686,56 @@ test("BeeCode 安装包校验文件与上传资产同名（Unix）", () => {
       )
       for (const [, , name] of files)
         assert.ok(sums.includes(`  ${name}\n`), sums)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("Linux 桌面校验和只在稳定版要求 RPM", () => {
+  const step = parse(workflow).jobs["build-tauri"].steps.find(
+    (step) => step.name === "生成桌面安装包 SHA256SUMS（Unix）"
+  )
+  assert.equal(step.env.PRERELEASE, "${{ steps.version.outputs.prerelease }}")
+  const dir = mkdtempSync(join(tmpdir(), "beecode-prerelease-installers-"))
+  try {
+    for (const [target, files] of [
+      ["aarch64-unknown-linux-gnu", [["deb", "beecode_arm64.deb"]]],
+      [
+        "x86_64-unknown-linux-gnu",
+        [
+          ["deb", "beecode_amd64.deb"],
+          ["appimage", "beecode_amd64.AppImage"],
+        ],
+      ],
+    ]) {
+      for (const prerelease of ["true", "false"]) {
+        const cwd = join(dir, prerelease)
+        const bundle = join(
+          cwd,
+          "src-tauri",
+          "target",
+          target,
+          "release",
+          "bundle"
+        )
+        for (const [kind, file] of files) {
+          mkdirSync(join(bundle, kind), { recursive: true })
+          writeFileSync(join(bundle, kind, file), "测试安装包")
+        }
+        const result = spawnSync("bash", ["-c", step.run], {
+          cwd,
+          env: { ...process.env, TARGET: target, PRERELEASE: prerelease },
+          encoding: "utf8",
+        })
+        if (prerelease === "true") {
+          assert.equal(result.status, 0, result.stdout)
+          for (const [, file] of files) assert.ok(result.stdout.includes(file))
+        } else {
+          assert.equal(result.status, 1)
+          assert.match(result.stdout, /缺少 .+ 的 rpm 安装包目录/)
+        }
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -928,9 +1085,10 @@ test("旧标签重跑的上传脚本和最终资产清单均检出 workflow SHA"
     )
     assert.equal(step.with.ref, "${{ github.sha }}")
     assert.equal(step.with.path, ".release-tools")
-    assert.equal(
-      step.with["sparse-checkout"],
-      "scripts/upload-release-assets.mjs"
+    assert.ok(
+      step.with["sparse-checkout"]
+        .split("\n")
+        .includes("scripts/upload-release-assets.mjs")
     )
   }
   for (const job of ["generate-updater-manifest", "publish-release"]) {
