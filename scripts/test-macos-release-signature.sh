@@ -149,7 +149,7 @@ cmd_verify() {
   require_env "APPLE_SIGNING_IDENTITY"
   require_env "CODEG_MACOS_KEYCHAIN"
 
-  if ! printf '%s' "$CODEG_COMPUTER_CERT_SHA1" | grep -Eq '^[0-9A-F]{40}$'; then
+  if [[ ! "$CODEG_COMPUTER_CERT_SHA1" =~ ^[0-9A-F]{40}$ ]]; then
     die "CODEG_COMPUTER_CERT_SHA1 不是 40 位大写十六进制 SHA-1"
   fi
 
@@ -291,18 +291,18 @@ EOF
       die "无证书的 parent 没有被 helper 拒绝（可能未运行或未报告 REFUSED）"
     fi
     echo ""
-    echo "fixture 与 harness 都由本次 CI 证书签出；helper 是 staging 阶段签名过的真实产物；测试只握手 / 关闭，未触发 TCC 权限，未做屏幕或鼠标动作。"
+    echo "实测用的 helper 取自最终的 BeeCode.app。测试只执行握手与关闭，不触发 TCC 权限，也不操作屏幕或鼠标。"
   } > "$summary_file"
 
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-    cat "$summary_file" | tee -a "$GITHUB_STEP_SUMMARY"
+    tee -a "$GITHUB_STEP_SUMMARY" < "$summary_file"
   else
     cat "$summary_file"
   fi
 
   end_ts="$(date +%s)"
   elapsed=$((end_ts - start_ts))
-  log "verify 全部通过（耗时 ${elapsed}s）"
+  log "运行时验签步骤完成（耗时 ${elapsed}s）"
 }
 
 main() {

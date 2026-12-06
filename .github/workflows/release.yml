@@ -185,8 +185,113 @@ jobs:
             core.setOutput("release_url", release.html_url);
             core.setOutput("release_body", releaseBody);
 
-  build-tauri:
+  build-frontend:
+    name: Build shared frontend
     needs: create-draft-release
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.frontend.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.create-draft-release.outputs.source_ref }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 导出静态前端
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          test -s out/index.html
+
+      - name: 上传共享前端产物
+        id: frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: beecode-frontend-${{ github.run_attempt }}
+          path: out/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  build-macos-signature-test:
+    name: Compile macOS arm64 signature tests
+    needs: create-draft-release
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.harness.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.create-draft-release.outputs.source_ref }}
+          persist-credentials: false
+
+      - name: 检出当前验签脚本
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          sparse-checkout: |
+            scripts/configure-macos-release-trust.sh
+            scripts/test-macos-release-signature.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          shared-key: macos-signature-test-aarch64-apple-darwin
+          save-if: false
+
+      - name: 导入自签名代码签名证书（测试编译）
+        shell: bash
+        env:
+          CODEG_MACOS_SIGNING_P12: ${{ secrets.CODEG_MACOS_SIGNING_P12 }}
+          CODEG_MACOS_SIGNING_PASSWORD: ${{ secrets.CODEG_MACOS_SIGNING_PASSWORD }}
+        run: bash scripts/import-macos-self-signed-certificate.sh
+
+      - name: 配置测试程序的双向验签条件
+        shell: bash
+        run: bash .release-tools/scripts/configure-macos-release-trust.sh
+
+      - name: 编译证书运行时测试程序
+        shell: bash
+        run: bash .release-tools/scripts/test-macos-release-signature.sh build "$RUNNER_TEMP/codeg-signing-harness"
+
+      - name: 上传证书运行时测试程序
+        id: harness
+        uses: actions/upload-artifact@v4
+        with:
+          name: beecode-macos-signature-test-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/codeg-signing-harness
+          if-no-files-found: error
+
+      - name: 清理临时签名 keychain（测试编译）
+        if: always()
+        shell: bash
+        run: bash scripts/import-macos-self-signed-certificate.sh cleanup
+
+  build-tauri:
+    needs: [create-draft-release, build-frontend]
     name: Build ${{ matrix.name }}
     permissions:
       contents: write
@@ -277,6 +382,8 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
           shared-key: ${{ matrix.target }}
+          # macOS arm64 的缓存由默认分支预热，避免每个标签保存重复的大缓存。
+          save-if: ${{ matrix.target != 'aarch64-apple-darwin' }}
 
       - name: Install Linux x64 dependencies
         if: matrix.target == 'x86_64-unknown-linux-gnu'
@@ -360,6 +467,29 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: 下载共享前端产物
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build-frontend.outputs.artifact_id }}
+          merge-multiple: true
+          path: out
+
+      - name: 检查静态前端入口
+        shell: bash
+        run: test -s out/index.html
+
+      - name: 检出当前发布上传脚本
+        if: needs.create-draft-release.outputs.release_id != '' || contains(matrix.target, 'apple-darwin')
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          sparse-checkout: |
+            scripts/configure-macos-release-trust.sh
+            scripts/upload-release-assets.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       # 更新签名私钥缺失时必须在这里硬失败：没有它，createUpdaterArtifacts
       # 会产出未签名包（或直接构建失败），二者都不能进入发布。
       # Linux arm64 只打 deb/rpm，按设计不产出 updater 资产，不需要该密钥。
@@ -397,22 +527,7 @@ jobs:
       - name: 配置 computer-use 双向验签条件（macOS）
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
-        run: |
-          set -euo pipefail
-          sha1="${CODEG_COMPUTER_CERT_SHA1:-}"
-          if ! printf '%s' "$sha1" | grep -Eq '^[0-9A-F]{40}$'; then
-            echo "::error::CODEG_COMPUTER_CERT_SHA1 不是 40 位十六进制 SHA-1（导入脚本未正常导出）。"
-            exit 1
-          fi
-          helper_req="identifier \"app.codeg.computer-helper\" and certificate leaf = H\"$sha1\""
-          peer_req="(identifier \"app.codeg\" or identifier \"codeg-server\") and certificate leaf = H\"$sha1\""
-          csreq -r="$helper_req" -t >/dev/null
-          csreq -r="$peer_req" -t >/dev/null
-          echo "CODEG_COMPUTER_HELPER_REQUIREMENT=$helper_req" >> "$GITHUB_ENV"
-          echo "CODEG_COMPUTER_PEER_REQUIREMENT=$peer_req" >> "$GITHUB_ENV"
-          echo "已生成 computer-use 双向验签条件（证书 SHA-1 指纹：${sha1}）："
-          echo "  helper: $helper_req"
-          echo "  peers : $peer_req"
+        run: bash .release-tools/scripts/configure-macos-release-trust.sh
 
       # 导入 / 清理脚本的门禁测试：归属校验（拒绝路径穿越、多层目录、符号链接、
       # 文件名不符）、列表读改写只增删本 job 的条目（并行导入 / 清理时别人的与
@@ -497,7 +612,6 @@ jobs:
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
           set -euo pipefail
-          pnpm --dir .. build
           cargo test --locked --features test-utils --test delegation_startup
           cargo test --locked --no-default-features --features test-utils --test delegation_startup
 
@@ -524,184 +638,11 @@ jobs:
               Format-Table -AutoSize
           }
 
-      # I5 门禁：证书模式下的两项运行时验证 —— (1) 内核在 exec 处拒绝不合规镜像，
-      # (2) 签名之后 主程序 ↔ helper 的双向握手。用本次 CI 证书签出的无副作用
-      # fixture 与定向测试 harness、以及 staging 阶段签名过的真实 helper 实测；
-      # 只在原生 arm64 macOS 矩阵跑（x64 仍保留原有签名 / 结构门禁）。最耗时的
-      # 是 debug 测试编译（cargo test --no-run），一次完成。
-      #
-      # SIP：只有 `csrutil` 显示 enabled 时内核才保持 launch requirement；否则测试
-      # 打印 NOT-VERIFIED，这一步把它写进 step summary 的「内核拒绝未验证」，绝不当
-      # 成通过。双向握手与 SIP 无关，必须实际通过。
-      - name: 证书模式内核约束与双向握手实测（macOS arm64）
-        if: matrix.target == 'aarch64-apple-darwin'
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "宿主：$(uname -srm)，macOS $(sw_vers -productVersion)"
-          sip="$(csrutil status 2>&1 || true)"
-          printf '%s\n' "$sip"
-          if printf '%s' "$sip" | grep -q 'status: enabled'; then
-            sip_state="enabled"
-          else
-            sip_state="disabled"
-          fi
-
-          work="$RUNNER_TEMP/codeg-selfsigned-tests"
-          rm -rf "$work"
-          mkdir -p "$work"
-
-          # 1) 无副作用原生 fixture：只在 CODEG_TEST_FIXTURE_MARKER 指向的临时文件里
-          #    写几个字节，不碰 TCC / 屏幕 / 鼠标。两份内容不同、同一张证书、同一个
-          #    identifier —— 用来验证「验签之后文件被替换」在 exec 处被拒绝。
-          cat > "$work/fixture.c" <<'EOF'
-          #include <fcntl.h>
-          #include <stdlib.h>
-          #include <unistd.h>
-
-          #ifndef CODEG_FIXTURE_TAG
-          #define CODEG_FIXTURE_TAG "primary"
-          #endif
-
-          static const char tag[] = CODEG_FIXTURE_TAG;
-
-          int main(void) {
-            const char *marker = getenv("CODEG_TEST_FIXTURE_MARKER");
-            if (marker != (const char *)0) {
-              int fd = open(marker, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-              if (fd >= 0) {
-                ssize_t written = write(fd, tag, sizeof tag - 1);
-                (void)written;
-                close(fd);
-              }
-            }
-            return 0;
-          }
-          EOF
-          clang -O0 -o "$work/fixture-primary" "$work/fixture.c" -DCODEG_FIXTURE_TAG='"primary"'
-          clang -O0 -o "$work/fixture-other" "$work/fixture.c" -DCODEG_FIXTURE_TAG='"other-fixture"'
-          for fixture in "$work/fixture-primary" "$work/fixture-other"; do
-            codesign --force --sign "$APPLE_SIGNING_IDENTITY" --keychain "$CODEG_MACOS_KEYCHAIN" \
-              -i app.codeg.computer-helper --options runtime --digest-algorithm=sha256 \
-              --timestamp=none "$fixture"
-            codesign --verify --strict "$fixture"
-          done
-
-          # 2) 定向测试 harness：编译 lib 测试（不运行），再签两份 ——
-          #    a) 同一张证书 + identifier app.codeg + hardened runtime：helper 信任的 parent；
-          #    b) 同一份可执行文件、去掉证书签名（Adhoc）：helper 必须拒绝的 parent。
-          #    lib 测试带 tauri-runtime，tauri-build 检查前端 out/ 目录，先建好。
-          mkdir -p out
-          ( cd src-tauri && cargo test --features test-utils --lib --no-run 2>&1 | tee "$work/cargo-no-run.log" )
-          # cargo 在 CI 的 Cargo.term.color=always 下会给 "Executable" 也加 ANSI 颜色码
-          # （ESC[1m ESC[92m ... ESC[0m），旧写法 ^ *Executable 匹配不到，harness 会是空值，
-          # case 再把它拼成 $PWD/src-tauri/ 目录 —— 而目录能通过 [ -x ]，于是 cp 报
-          # "cp: .../src-tauri/ is a directory (not copied)"（run38382839821）。
-          # 先删掉 ANSI CSI 颜色码再解析：用字面 ESC（$'...' 由 bash 展开），不依赖 GNU 扩展；
-          # 门禁同时要求「是文件且可执行」，失败时打印 cargo 日志尾部，绝不拼空路径去 cp。
-          harness="$(sed $'s/\033\\[[0-9;]*m//g' "$work/cargo-no-run.log" | sed -n -E 's/^ *Executable .* \((.*)\)$/\1/p' | head -1)"
-          case "$harness" in
-            /*) ;;
-            *) harness="$PWD/src-tauri/$harness" ;;
-          esac
-          if [ ! -f "$harness" ] || [ ! -x "$harness" ]; then
-            echo "::error::找不到测试 harness（解析结果：${harness:-<空>}）；cargo 日志尾部："
-            tail -n 20 "$work/cargo-no-run.log"
-            exit 1
-          fi
-          cp "$harness" "$work/harness-trusted"
-          codesign --force --sign "$APPLE_SIGNING_IDENTITY" --keychain "$CODEG_MACOS_KEYCHAIN" \
-            -i app.codeg --options runtime --digest-algorithm=sha256 --timestamp=none "$work/harness-trusted"
-          codesign --verify --strict "$work/harness-trusted"
-          cp "$harness" "$work/harness-adhoc"
-          codesign --force --sign - "$work/harness-adhoc"
-          echo "测试 harness：$harness"
-          codesign -dv "$work/harness-trusted" 2>&1 | grep -E '^(Identifier|CodeDirectory)' || true
-
-          helper="src-tauri/binaries/codeg-computer-helper.app/Contents/MacOS/codeg-computer-helper"
-          if [ ! -x "$helper" ]; then
-            echo "::error::staging 的 helper 不存在：$helper"
-            exit 1
-          fi
-
-          # 3) 内核约束：正例真的 exec；错 cdhash 与「验签后被替换」在 exec 处被拒
-          kernel_log="$work/kernel.log"
-          set +e
-          CODEG_TEST_SELF_SIGNED_BIN="$work/fixture-primary" \
-          CODEG_TEST_SELF_SIGNED_OTHER_BIN="$work/fixture-other" \
-          CODEG_TEST_SELF_SIGNED_SHA1="$CODEG_COMPUTER_CERT_SHA1" \
-            "$harness" --ignored --nocapture --test-threads=1 \
-            computer::spawn::tests::a_certificate_launch_requirement_holds_at_exec \
-            >"$kernel_log" 2>&1
-          kernel_rc=$?
-          set -e
-          cat "$kernel_log"
-          if [ "$kernel_rc" -ne 0 ]; then
-            echo "::error::内核约束测试失败（rc=${kernel_rc}）"
-            exit 1
-          fi
-
-          # 4) 双向握手：签成 app.codeg 的 parent 必须被验成 Verified；无证书（Adhoc）
-          #    的 parent 必须被拒。只握手与关闭，不发任何 op，不触发 TCC。
-          peer_log="$work/peer.log"
-          refused_log="$work/peer-refused.log"
-          if ! CODEG_TEST_HELPER="$helper" CODEG_TEST_PEER=verified \
-            "$work/harness-trusted" --ignored --nocapture --test-threads=1 \
-            computer::local::tests::a_signed_helper_verifies_a_signed_codeg_parent \
-            >"$peer_log" 2>&1; then
-            cat "$peer_log"
-            echo "::error::签名后双向握手（正例）失败"
-            exit 1
-          fi
-          cat "$peer_log"
-          if ! CODEG_TEST_HELPER="$helper" CODEG_TEST_PEER=refused \
-            "$work/harness-adhoc" --ignored --nocapture --test-threads=1 \
-            computer::local::tests::a_signed_helper_verifies_a_signed_codeg_parent \
-            >"$refused_log" 2>&1; then
-            cat "$refused_log"
-            echo "::error::签名后双向握手（负例：无证书的 parent 必须被拒）失败"
-            exit 1
-          fi
-          cat "$refused_log"
-
-          # 5) 结论与条件写进 step summary（宿主 arch / SIP 状态 / 每项的证据）
-          {
-            echo "### 自签名 computer-use 运行时实测"
-            echo ""
-            echo "- 宿主：\`$(uname -m)\`，macOS \`$(sw_vers -productVersion)\`，target \`${{ matrix.target }}\`"
-            echo "- \`csrutil status\`：**$sip_state**"
-            if grep -q 'codeg-kernel-constraint: VERIFIED' "$kernel_log"; then
-              echo "- 内核拒绝不合规镜像：**已验证**（正例 exec 成功；错 cdhash 与「验签后被替换」都在 exec 处 SIGKILL，无任何副作用）"
-            elif grep -q 'NOT-VERIFIED reason=sip-disabled' "$kernel_log"; then
-              echo "- 内核拒绝不合规镜像：**内核拒绝未验证** —— runner 的 SIP 为 disabled，内核不保持 launch requirement。这不是通过，也没有伪装成通过；请按真实 runner 的 SIP 状态判断交付。"
-            else
-              echo "::error::内核约束测试没有报告结果"
-              exit 1
-            fi
-            if grep -q 'codeg-signed-handshake: VERIFIED' "$peer_log"; then
-              echo "- 签名后双向握手（同一证书签成 app.codeg 的 parent）：**已验证** PeerCheck::Verified"
-            else
-              echo "::error::签名后双向握手没有报告 VERIFIED"
-              exit 1
-            fi
-            if grep -q 'codeg-signed-handshake: REFUSED' "$refused_log"; then
-              echo "- 签名后双向握手（无证书 / 另一张证书的 parent）：**已拒绝** EXIT_PEER_REFUSED"
-            else
-              echo "::error::无证书的 parent 没有被 helper 拒绝"
-              exit 1
-            fi
-            echo ""
-            echo "fixture 与 harness 都由本次 CI 证书签出；helper 是 staging 阶段签名过的真实产物；测试只握手 / 关闭，未触发 TCC 权限，未做屏幕或鼠标动作。"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-
+      # 静态前端已下载，sidecar 也已按矩阵目标准备。各平台可直接进入打包。
       - name: Build and upload to draft release (Linux arm64)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         uses: tauri-apps/tauri-action@v0.6.1
         env:
-          # The matrix-target sidecar is already staged and verified above.
-          # Skip the duplicate beforeBuildCommand sidecar pass so cross builds
-          # do not fall back to the runner host triple.
-          CODEG_SKIP_SIDECAR: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PKG_CONFIG_ALLOW_CROSS: 1
           PKG_CONFIG_PATH: /usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
@@ -722,7 +663,10 @@ jobs:
           tauriScript: pnpm tauri
           # RPM 不接受版本号里的 "-"，rc 版本（x.y.z-rc.N）只出 deb。
           # Linux arm64 按设计不产出 updater 资产，因此关闭 createUpdaterArtifacts。
-          args: --target ${{ matrix.target }} --bundles ${{ steps.version.outputs.prerelease == 'true' && 'deb' || 'deb,rpm' }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          args: >-
+            --target ${{ matrix.target }}
+            --bundles ${{ steps.version.outputs.prerelease == 'true' && 'deb' || 'deb,rpm' }}
+            --config '{"build":{"beforeBuildCommand":""},"bundle":{"createUpdaterArtifacts":false}}'
           assetNamePattern: "beecode_[version]_[arch][setup][ext]"
           includeUpdaterJson: false
           retryAttempts: 2
@@ -731,10 +675,6 @@ jobs:
         if: contains(matrix.target, 'windows')
         uses: tauri-apps/tauri-action@v0.6.1
         env:
-          # The matrix-target sidecar is already staged and verified above.
-          # Skip the duplicate beforeBuildCommand sidecar pass so cross builds
-          # do not fall back to the runner host triple.
-          CODEG_SKIP_SIDECAR: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # updater 签名密钥：tauri CLI 用它给 createUpdaterArtifacts 产出的
           # *-setup.exe 生成 .sig；createUpdaterArtifacts 由 tauri.conf.json 打开。
@@ -750,7 +690,7 @@ jobs:
           # externalBin 会触发 MSI 的 light.exe 问题，仅生成 NSIS 原包。
           # createUpdaterArtifacts 由 tauri.conf.json 打开并签名原包；latest.json
           # 等全部矩阵完成后由 generate-updater-manifest 统一生成。
-          args: --target ${{ matrix.target }} --bundles nsis
+          args: --target ${{ matrix.target }} --bundles nsis --config '{"build":{"beforeBuildCommand":""}}'
           assetNamePattern: "beecode_[version]_[arch][setup][ext]"
           includeUpdaterJson: false
           retryAttempts: 2
@@ -775,10 +715,6 @@ jobs:
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         uses: tauri-apps/tauri-action@v0.6.1
         env:
-          # The matrix-target sidecar is already staged and verified above.
-          # Skip the duplicate beforeBuildCommand sidecar pass so cross builds
-          # do not fall back to the runner host triple.
-          CODEG_SKIP_SIDECAR: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # updater 签名密钥：tauri CLI 用它给 createUpdaterArtifacts 产出的
           # updater 包生成 .sig；createUpdaterArtifacts 由 tauri.conf.json 打开。
@@ -794,7 +730,9 @@ jobs:
           # rc 版本（x.y.z-rc.N）跳过 rpm：版本号里的 "-" 会让 bundler 报错。
           # latest.json 等全部矩阵完成后由 generate-updater-manifest 统一生成，
           # 所以这里 includeUpdaterJson 保持 false。
-          args: --target ${{ matrix.target }}${{ steps.version.outputs.prerelease == 'true' && ' --bundles deb,appimage' || '' }}
+          args: >-
+            --config '{"build":{"beforeBuildCommand":""}}'
+            --target ${{ matrix.target }}${{ steps.version.outputs.prerelease == 'true' && ' --bundles deb,appimage' || '' }}
           assetNamePattern: "beecode_[version]_[arch][setup][ext]"
           includeUpdaterJson: false
           retryAttempts: 2
@@ -808,14 +746,6 @@ jobs:
         if: contains(matrix.target, 'apple-darwin')
         uses: tauri-apps/tauri-action@v0.6.1
         env:
-          # The matrix-target sidecar is already staged and verified above.
-          # Skip the duplicate beforeBuildCommand sidecar pass so cross builds
-          # do not fall back to the runner host triple.
-          CODEG_SKIP_SIDECAR: "1"
-          # beforeBuildCommand runs `next build`, whose type-check needs more
-          # than the 2 GB heap Node defaults to on these 7 GB runners; 4 GB is
-          # what Node already gets on the 16 GB Linux and Windows runners.
-          NODE_OPTIONS: --max-old-space-size=4096
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # updater 签名密钥：tauri CLI 用它给 createUpdaterArtifacts 产出的
           # BeeCode.app.tar.gz 生成 .sig；createUpdaterArtifacts 由 tauri.conf.json 打开。
@@ -828,7 +758,9 @@ jobs:
           releaseDraft: true
           prerelease: ${{ needs.create-draft-release.outputs.prerelease }}
           tauriScript: pnpm tauri
-          args: --target ${{ matrix.target }} --config '{"bundle":{"macOS":{"hardenedRuntime":true}}}'
+          args: >-
+            --target ${{ matrix.target }}
+            --config '{"build":{"beforeBuildCommand":""},"bundle":{"macOS":{"hardenedRuntime":true}}}'
           assetNamePattern: "beecode_[version]_[arch][setup][ext]"
           includeUpdaterJson: false
           retryAttempts: 2
@@ -1084,16 +1016,6 @@ jobs:
           compression-level: 0
           overwrite: true
 
-      - name: 检出当前发布上传脚本
-        if: needs.create-draft-release.outputs.release_id != ''
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: .release-tools
-          sparse-checkout: scripts/upload-release-assets.mjs
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
       - name: 上传桌面校验文件到草稿发布
         if: needs.create-draft-release.outputs.release_id != ''
         shell: bash
@@ -1104,6 +1026,24 @@ jobs:
         run: |
           node .release-tools/scripts/upload-release-assets.mjs "src-tauri/target/$TARGET/release/bundle/installers/SHA256SUMS-$TARGET.txt"
 
+      # 传递最终 app 内的已签名 helper，tar 保留签名和可执行权限。
+      - name: 封存安装包内的 macOS arm64 helper
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          tar -cf "$RUNNER_TEMP/codeg-signed-helper.tar" \
+            -C src-tauri/target/aarch64-apple-darwin/release/bundle/macos/BeeCode.app/Contents/Helpers \
+            codeg-computer-helper.app
+
+      - name: 上传安装包内的 macOS arm64 helper
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: actions/upload-artifact@v4
+        with:
+          name: beecode-macos-arm64-signed-helper
+          path: ${{ runner.temp }}/codeg-signed-helper.tar
+          if-no-files-found: error
+          overwrite: true
+
       # cleanup 在 always() 阶段还原 keychain 搜索列表并删除本 job 的临时
       # keychain；失败路径也要执行。清理本身不需要 secrets。
       - name: 清理临时签名 keychain（macOS）
@@ -1112,7 +1052,7 @@ jobs:
         run: bash scripts/import-macos-self-signed-certificate.sh cleanup
 
   build-server:
-    needs: create-draft-release
+    needs: [create-draft-release, build-frontend]
     name: Server ${{ matrix.name }}
     permissions:
       contents: write
@@ -1218,18 +1158,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: "pnpm"
+          cache: pnpm
 
-      - name: Build frontend
-        env:
-          # The `next build` type-check needs more than the 2 GB heap Node
-          # defaults to on the 7 GB macOS runners. 4 GB is what Node already
-          # gets on the 16 GB Linux and Windows runners, so it changes nothing
-          # there.
-          NODE_OPTIONS: --max-old-space-size=4096
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
+      - name: 安装服务器产物签名工具
+        run: pnpm install --frozen-lockfile
+
+      - name: 下载共享前端产物
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build-frontend.outputs.artifact_id }}
+          merge-multiple: true
+          path: out
+
+      - name: 检查静态前端入口
+        shell: bash
+        run: test -s out/index.html
 
       # macOS 服务器包同样先导入自签名证书，再生成 computer-use 双向验签
       # 条件（编译期锚定）。缺少 Secrets 在导入步直接失败（中文日志）。
@@ -1570,13 +1513,73 @@ jobs:
         shell: bash
         run: bash scripts/import-macos-self-signed-certificate.sh cleanup
 
+  verify-macos-signature:
+    name: Verify macOS arm64 package at runtime
+    needs: [build-tauri, build-macos-signature-test]
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/import-macos-self-signed-certificate.sh
+            scripts/configure-macos-release-trust.sh
+            scripts/test-macos-release-signature.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: 下载证书运行时测试程序
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build-macos-signature-test.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/macos-release-test
+
+      - name: 下载安装包内的 macOS arm64 helper
+        uses: actions/download-artifact@v4
+        with:
+          name: beecode-macos-arm64-signed-helper
+          path: ${{ runner.temp }}/macos-release-test
+
+      - name: 导入自签名代码签名证书（运行时实测）
+        shell: bash
+        env:
+          CODEG_MACOS_SIGNING_P12: ${{ secrets.CODEG_MACOS_SIGNING_P12 }}
+          CODEG_MACOS_SIGNING_PASSWORD: ${{ secrets.CODEG_MACOS_SIGNING_PASSWORD }}
+        run: bash scripts/import-macos-self-signed-certificate.sh
+
+      - name: 配置运行时实测的双向验签条件
+        shell: bash
+        run: bash scripts/configure-macos-release-trust.sh
+
+      - name: 证书模式内核约束与双向握手实测（macOS arm64）
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_dir="$RUNNER_TEMP/macos-release-test"
+          tar -xf "$test_dir/codeg-signed-helper.tar" -C "$test_dir"
+          chmod +x "$test_dir/codeg-signing-harness"
+          bash scripts/test-macos-release-signature.sh verify \
+            "$test_dir/codeg-signing-harness" "$test_dir/codeg-computer-helper.app"
+
+      - name: 清理临时签名 keychain（运行时实测）
+        if: always()
+        shell: bash
+        run: bash scripts/import-macos-self-signed-certificate.sh cleanup
+
   generate-updater-manifest:
     needs:
       - create-draft-release
       - build-tauri
       - build-server
+      - verify-macos-signature
     name: Generate updater manifest
-    if: ${{ !cancelled() && needs.create-draft-release.outputs.release_id != '' && needs.build-tauri.result == 'success' && needs.build-server.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.create-draft-release.outputs.release_id != ''
+      && needs.build-tauri.result == 'success' && needs.build-server.result == 'success'
+      && needs.verify-macos-signature.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -1746,8 +1749,13 @@ jobs:
       - build-tauri
       - build-server
       - build-docker
+      - verify-macos-signature
       - generate-updater-manifest
-    if: ${{ !cancelled() && needs.create-draft-release.outputs.release_id != '' && needs.build-tauri.result == 'success' && needs.build-server.result == 'success' && needs.build-docker.result == 'success' && needs.generate-updater-manifest.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.create-draft-release.outputs.release_id != ''
+      && needs.build-tauri.result == 'success' && needs.build-server.result == 'success'
+      && needs.build-docker.result == 'success' && needs.verify-macos-signature.result == 'success'
+      && needs.generate-updater-manifest.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write

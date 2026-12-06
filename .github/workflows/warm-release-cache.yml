@@ -17,6 +17,7 @@ on:
       - "src-tauri/build.rs"
       - "src-tauri/scripts/**"
       - "scripts/test-macos-release-signature.sh"
+      - ".cargo/config.toml"
   workflow_dispatch: {}
 
 # 仅读取仓库内容以构建并保存 Actions 缓存，不开通任何发布或写入权限
@@ -40,6 +41,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -95,6 +98,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -108,11 +113,7 @@ jobs:
           workspaces: "./src-tauri -> target"
           shared-key: "macos-signature-test-aarch64-apple-darwin"
 
-      # lib 测试依赖 tauri-runtime，确保 out/ 存在后再调用测试 harness 的无证书 build 子命令
       - name: Warm signature test harness cache (no signing secrets)
         if: steps.rust-cache.outputs.cache-hit != 'true'
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          bash scripts/test-macos-release-signature.sh build "$RUNNER_TEMP/codeg-signing-harness"
+        run: bash scripts/test-macos-release-signature.sh build "$RUNNER_TEMP/codeg-signing-harness"
