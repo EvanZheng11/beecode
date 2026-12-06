@@ -1619,6 +1619,8 @@ mod tests {
             AcpEvent::QuestionRequest {
                 question_id: "q1".into(),
                 questions: Vec::new(),
+                survives_turn: false,
+                expires_at: None,
             },
             AcpEvent::QuestionResolved {
                 question_id: "q1".into(),
