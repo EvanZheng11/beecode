@@ -1176,6 +1176,14 @@ pub enum ConnectionCommand {
     /// moment its own handler runs — also reaching a child the stopped turn
     /// started while the stop waited in the queue.
     StopWork,
+    /// [`Self::Cancel`] aimed at one turn: taken only while a prompt turn runs
+    /// whose `SessionState.turns_completed` is `expect_turns_completed`, and
+    /// dropped for any other turn, or none. Taken, it records
+    /// `SessionState.cancel_applied_for_turn` before that turn's end goes out
+    /// — so a guidance that stops a dispatched session's turn
+    /// (`personal_agent::guide`) can never stop the next one, say the
+    /// owner's, and knows its stop is what ended the turn.
+    CancelTurn { expect_turns_completed: u64 },
     RespondPermission {
         request_id: String,
         option_id: String,
@@ -2100,10 +2108,11 @@ fn agent_debug_callback(
 /// codeg's own question and result tools ([`codeg_tool_auto_allow_option`]),
 /// and the history parser. So codeg turns lazy loading off, as it was through
 /// 1.1.83 (which takes the flag too). An option `qoder --acp` does not know
-/// makes it exit, but each release tried from 1.1.0 to 1.1.104 (1.1.0, 1.1.30,
+/// makes it exit, but each release tried from 1.1.0 to 1.1.106 (1.1.0, 1.1.30,
 /// 1.1.50, 1.1.64, 1.1.75, 1.1.81, 1.1.83, 1.1.84, 1.1.86, 1.1.87, 1.1.88,
-/// 1.1.89, 1.1.91, 1.1.98, 1.1.100, 1.1.103, 1.1.104) takes `--settings`, and
-/// 1.1.30 and 1.1.64 open sessions with this one as without it.
+/// 1.1.89, 1.1.91, 1.1.98, 1.1.100, 1.1.103, 1.1.104, 1.1.105, 1.1.106) takes
+/// `--settings`, and 1.1.30 and 1.1.64 open sessions with this one as without
+/// it.
 pub(crate) const QODER_LAUNCH_SETTINGS: &str = r#"{"mcp":{"lazyLoad":false}}"#;
 
 /// The arguments codeg adds after an npx agent's registry `args`: for Qoder,
@@ -7758,7 +7767,8 @@ fn build_client_capabilities(
     }
     // `clientCapabilities.session`: the Session Notices and Session
     // Compaction RFDs, advertised to the two agents that BUILT them
-    // (claude-agent-acp 0.81.0, codex-acp 1.13.0). Both read the members off
+    // (claude-agent-acp 0.81.0, codex-acp 1.13.0; OpenCode and Kimi Code get
+    // one member each, below). Both read the members off
     // the raw object (`clientSupportsNotices`: `typeof session.notices ===
     // "object"`; codex's `clientSupportsCompaction`: `session.compaction !=
     // null`), which is exactly what the empty capability structs serialize to.
@@ -7802,6 +7812,19 @@ fn build_client_capabilities(
         client_capabilities = client_capabilities.session(
             ClientSessionCapabilities::new().compaction(CompactionCapabilities::new()),
         );
+    }
+    // Kimi Code reads `session.notices` alone of `clientCapabilities.session`
+    // (2.9.0, `AcpSession`'s `notices` flag), and uses it for one thing: a
+    // model request it is about to retry. With it, each retry is a `warning`
+    // notice, which `kimi_retry_event` turns into the retry banner; without
+    // it, the same text is a reply chunk ("Model request failed; retrying
+    // (attempt N) · in 1s · rate_limit · 429 · …"), spliced into the live reply
+    // and absent from `wire.jsonl`, so gone again on reopen
+    // (`retryingToSessionUpdate` in its `acp-server/src/events-map.ts`). Kimi
+    // implements no compaction capability.
+    if agent_type == AgentType::KimiCode {
+        client_capabilities = client_capabilities
+            .session(ClientSessionCapabilities::new().notices(NoticeCapabilities::new()));
     }
     // Two more client capabilities are deliberately NOT advertised, because each
     // would change a surface codeg reads today with nothing ready to take it
@@ -14709,7 +14732,7 @@ fn stop_reason_to_str(reason: StopReason) -> &'static str {
 /// How long after the answer to a prompt that a Stop cancelled codeg holds
 /// CodeBuddy's next prompt.
 ///
-/// CodeBuddy (2.171.0 through 2.188.1) answers a `session/prompt` that starts
+/// CodeBuddy (2.171.0 through 2.189.0) answers a `session/prompt` that starts
 /// within 500 ms of a `session/cancel` it took mid-turn with `cancelled`, and
 /// does not run the prompt or keep it in its history (`isCancelBarrierActive`
 /// in its ACP view). It arms that barrier while it handles the cancel, before
@@ -14832,6 +14855,42 @@ async fn drain_replaced_turn_leftovers(
     drain_permissions(perms, state, emitter).await;
 }
 
+fn replaced_turn_cleanup(
+    perms: &PendingPermissions,
+    state: &Arc<RwLock<SessionState>>,
+    emitter: &EventEmitter,
+    delegation_injection: Option<&DelegationInjection>,
+    conn_id: &str,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    let perms = Arc::clone(perms);
+    let state = Arc::clone(state);
+    let emitter = emitter.clone();
+    let conn_id = conn_id.to_string();
+    let questions = delegation_injection.map(|inj| Arc::clone(&inj.questions));
+    let plans = delegation_injection.map(|inj| Arc::clone(&inj.plan_approvals));
+    async move {
+        if let Some(questions) = questions {
+            questions.cancel_questions_by_parent(&conn_id).await;
+        }
+        drain_permissions(&perms, &state, &emitter).await;
+        if let Some(plans) = plans {
+            plans.cancel_plan_approvals_by_parent(&conn_id).await;
+        }
+        let mut s = state.write().await;
+        s.prompt_barrier = false;
+        s.replacing_turn = false;
+    }
+}
+
+async fn mark_turn_cancel(state: &RwLock<SessionState>, expect_turns_completed: u64) -> bool {
+    let mut s = state.write().await;
+    if s.turns_completed != expect_turns_completed {
+        return false;
+    }
+    s.cancel_applied_for_turn = Some(expect_turns_completed);
+    true
+}
+
 /// One poll of the replacement prompt. `None` means the request is in flight
 /// (Pending). A ready error never left the process — do not claim Injected.
 async fn poll_prompt_now<F>(prompt: &mut F) -> Option<F::Output>
@@ -14853,6 +14912,7 @@ async fn wait_replace_ready(
     cmd_rx: &mut mpsc::Receiver<ConnectionCommand>,
     stashed: &mut VecDeque<ConnectionCommand>,
     agent_type: AgentType,
+    state: &RwLock<SessionState>,
 ) -> ReplaceReady {
     let teardown_deadline =
         tokio::time::Instant::now() + crate::acp::turn_replace::REPLACE_TEARDOWN_WAIT;
@@ -14874,6 +14934,14 @@ async fn wait_replace_ready(
                             replies: pending.replies,
                             disconnect: false,
                         };
+                    }
+                    Some(ConnectionCommand::CancelTurn { expect_turns_completed }) => {
+                        if mark_turn_cancel(state, expect_turns_completed).await {
+                            return ReplaceReady::Abort {
+                                replies: pending.replies,
+                                disconnect: false,
+                            };
+                        }
                     }
                     Some(ConnectionCommand::Disconnect) | None => {
                         return ReplaceReady::Abort {
@@ -14944,7 +15012,7 @@ async fn wait_out_codebuddy_cancel(held: &mut HeldPrompt) {
 /// CodeBuddy's stop reason for a prompt codeg did not cancel.
 ///
 /// After a Stop that caught a permission request, CodeBuddy (2.171.0 through
-/// 2.188.1) answers the next prompt it runs `cancelled` even though that
+/// 2.189.0) answers the next prompt it runs `cancelled` even though that
 /// prompt ran to the end: its forwarding keeps the session's aborted signal
 /// from the Stop. Such an answer carries `_meta["codebuddy.ai/finishReason"]:
 /// "stop"`, which a cancelled run never has. A prompt codeg cancelled never
@@ -15004,7 +15072,7 @@ const ZCODE_FAILED_TURN_NOTICES: &[(&str, &str, bool)] = &[
 ];
 
 /// The notices `zcode-acp-server` streams as reply chunks of its own besides
-/// the failure ones above (`src/i18n.ts` at 0.101.0, every message there that
+/// the failure ones above (`src/i18n.ts` at 0.105.0, every message there that
 /// is one bracketed line, in each language): retries, recoveries, queued
 /// prompts, sandbox and filesystem-permission hints, sub-agent status lines.
 /// As (start, end), the text around the message's placeholders (the sub-agent
@@ -16358,6 +16426,14 @@ async fn run_conversation_loop(
     let agent_turn_session_id = session.session_id().0.to_string();
     let mut codex_thread_active = false;
     let mut codex_detached_turn = false;
+    // A turn Kimi Code runs on its own is on screen (see `kimi_idle_frame`).
+    let mut kimi_agent_turn = false;
+    // Kimi is still finishing a turn codeg stopped showing (a Stop, on a
+    // prompt's turn or on one of its own): its last frames must not open a
+    // turn of their own. Kimi does not stop a turn on `session/cancel` until
+    // it gets there, and ends every turn with a `usage_update`, which clears
+    // this.
+    let mut kimi_turn_tail = false;
     let agy_dir = state.read().await.antigravity_sessions_dir.clone();
     let agy_watch = match agy_dir {
         Some(dir) => {
@@ -16449,6 +16525,23 @@ async fn run_conversation_loop(
                             _ => {}
                         }
                     }
+                    // A turn Kimi Code runs on its own opens on its first
+                    // output, BEFORE that output is emitted (out of
+                    // `Prompting` the frontend drops it), and ends on the
+                    // `usage_update` closing it, AFTER that is emitted.
+                    let kimi_frame = kimi_idle_frame(&dispatch, agent_type);
+                    if kimi_frame == Some(KimiIdleFrame::Output)
+                        && !kimi_agent_turn
+                        && !kimi_turn_tail
+                        && st.write().await.begin_agent_initiated_turn()
+                    {
+                        kimi_agent_turn = true;
+                        cb_state.kimi_tool_titles.clear();
+                        emit_with_state(
+                            &st, &h,
+                            AcpEvent::StatusChanged { status: ConnectionStatus::Prompting },
+                        ).await;
+                    }
                     // Background work outlives the turn that started it, so
                     // these frames arrive on the IDLE loop as often as inside
                     // one.
@@ -16527,6 +16620,15 @@ async fn run_conversation_loop(
                             // whose params did not deserialize — the same drop the
                             // in-turn loop counts, logged under the same throttle.
                             log_dropped_update(&mut drop_log_throttle, "idle", &e);
+                        }
+                    }
+                    if kimi_frame == Some(KimiIdleFrame::TurnEnd) {
+                        kimi_turn_tail = false;
+                        if std::mem::take(&mut kimi_agent_turn) {
+                            emit_agent_initiated_turn_end(
+                                &st, &h, perms, agent_type, &agent_turn_session_id, "end_turn",
+                                TurnCompletionOrigin::AgentInitiated,
+                            ).await;
                         }
                     }
                 }
@@ -16695,6 +16797,25 @@ async fn run_conversation_loop(
                     cancel_agent_initiated_turn_asks(delegation_injection, conn_id).await;
                 }
 
+                // Kimi Code refuses this prompt until its own turn is over
+                // (`turn.agent_busy`), and this turn sends it again then.
+                // Meanwhile the rest of Kimi's turn
+                // streams into this one, so end the part on screen here, as
+                // for Grok above.
+                if std::mem::take(&mut kimi_agent_turn) {
+                    emit_agent_initiated_turn_end(
+                        state,
+                        emitter,
+                        perms,
+                        agent_type,
+                        &agent_turn_session_id,
+                        "cancelled",
+                        TurnCompletionOrigin::AgentInitiatedSuperseded,
+                    )
+                    .await;
+                    cancel_agent_initiated_turn_asks(delegation_injection, conn_id).await;
+                }
+
                 // The personal agent's reply to this prompt starts with this
                 // prompt's own turn — not at the command, which Grok's turn
                 // closed just above can precede — and in the same critical
@@ -16814,9 +16935,14 @@ async fn run_conversation_loop(
                 // out of "this turn" and demote the most relevant evidence to a
                 // stale-looking `recent` fallback.
                 let stderr_mark = stderr_tail.mark();
+                // 每次发送都保存当前请求，并从该次发送开始等待 Kimi 的回合结束信号。
+                let mut kimi_resend =
+                    (agent_type == AgentType::KimiCode).then(|| prompt_request.clone());
+                let (kimi_turn_ended, mut kimi_since_send) = tokio::sync::watch::channel(());
+                let mut kimi_waiting_to_resend = false;
                 // Use Box::pin (heap) instead of tokio::pin! (stack) so the
                 // future can be moved into a background task on cancel.
-                let mut prompt_response = Box::pin(
+                let mut prompt_response: PromptAnswer = Box::pin(
                     cx.clone()
                         .send_request_to(Agent, prompt_request)
                         .block_task(),
@@ -16943,6 +17069,12 @@ async fn run_conversation_loop(
                             // after its response cannot open a phantom turn.
                             if let Some(status) = codex_thread_activity(&dispatch, agent_type, &sid.0) {
                                 codex_thread_active = status.is_active();
+                            }
+                            // A Kimi turn ended — this prompt's, or one this
+                            // prompt is waiting out (see `kimi_resend`).
+                            if kimi_idle_frame(&dispatch, agent_type) == Some(KimiIdleFrame::TurnEnd) {
+                                kimi_turn_tail = false;
+                                kimi_turn_ended.send_replace(());
                             }
                             // ZCode's billing reports are per busy window,
                             // unlike the standard context-occupancy
@@ -17120,7 +17252,7 @@ async fn run_conversation_loop(
                                 log_dropped_update(&mut drop_log_throttle, "turn", &e);
                             }
                         }
-                        prompt_result = &mut prompt_response => {
+                        prompt_result = &mut prompt_response, if !kimi_waiting_to_resend => {
                             if let Some(pending) = replace.take() {
                                 let terminal = matches!(
                                     &prompt_result,
@@ -17160,6 +17292,7 @@ async fn run_conversation_loop(
                                     cmd_rx,
                                     &mut stashed_cmds,
                                     agent_type,
+                                    state,
                                 )
                                 .await
                                 {
@@ -17171,6 +17304,10 @@ async fn run_conversation_loop(
                                             replies,
                                             "stopped before the inserted message was accepted",
                                         );
+                                        drain_replaced_turn_leftovers(
+                                            perms, state, emitter, delegation_injection, conn_id,
+                                        )
+                                        .await;
                                         state.write().await.replacing_turn = false;
                                         drain_permissions_then_emit(
                                             perms,
@@ -17239,6 +17376,10 @@ async fn run_conversation_loop(
                                         record_prompt(agent_type, &sid.0, &prompt_blocks).await;
                                         let prompt_request =
                                             PromptRequest::new(sid.clone(), prompt_blocks);
+                                        if let Some(request) = kimi_resend.as_mut() {
+                                            *request = prompt_request.clone();
+                                            kimi_since_send = kimi_turn_ended.subscribe();
+                                        }
                                         prompt_response = Box::pin(
                                             cx.clone()
                                                 .send_request_to(Agent, prompt_request)
@@ -17257,11 +17398,24 @@ async fn run_conversation_loop(
                                         cb_state.claude_viewed_results.clear();
                                         cb_state.claude_fork_awaiting_result.clear();
                                         cb_state.qoder_ask_questions.clear();
+                                        cb_state.kimi_tool_titles.clear();
                                         cb_state.codex_context_readings.turn_started();
                                         cb_state.kiro_calls.clear();
                                         cb_state.opencode.turn_started();
                                         match poll_prompt_now(&mut prompt_response).await {
+                                            Some(Err(e))
+                                                if kimi_resend.is_some() && kimi_turn_busy(&e) =>
+                                            {
+                                                for reply in pending.replies {
+                                                    let _ = reply.send(Ok(SteerOutcome::Injected));
+                                                }
+                                                prompt_response = Box::pin(std::future::ready(Err(e)));
+                                                continue;
+                                            }
                                             Some(Err(e)) => {
+                                                if kimi_resend.is_some() {
+                                                    kimi_turn_tail = false;
+                                                }
                                                 fail_steer_replies(
                                                     pending.replies,
                                                     "inserted message was not dispatched",
@@ -17292,6 +17446,9 @@ async fn run_conversation_loop(
                                                     ));
                                                 }
                                                 if let Some(Ok(response)) = early {
+                                                    if kimi_resend.is_some() {
+                                                        kimi_turn_tail = false;
+                                                    }
                                                     let reason =
                                                         stop_reason_to_str(response.stop_reason);
                                                     record_turn_end(
@@ -17323,6 +17480,20 @@ async fn run_conversation_loop(
                                         }
                                     }
                                 }
+                            }
+                            if kimi_resend.is_some() {
+                                if prompt_result.as_ref().is_err_and(kimi_turn_busy) {
+                                    tracing::info!(
+                                        "[ACP][{conn_id}] Kimi Code is running a turn of its own; \
+                                         sending the prompt again once it ends"
+                                    );
+                                    // 后台收尾只能读到拒绝结果。重发由当前回合循环负责。
+                                    prompt_response = Box::pin(std::future::ready(prompt_result));
+                                    kimi_waiting_to_resend = true;
+                                    continue;
+                                }
+                                // Answered: no other Kimi turn is left running.
+                                kimi_turn_tail = false;
                             }
                             // A rejected prompt is a TURN failure, not a dead
                             // connection: the agent answered, so it is still
@@ -17712,37 +17883,12 @@ async fn run_conversation_loop(
                                 // so a retry cannot start a second session/prompt
                                 // on the request this arms.
                                 state.write().await.prompt_barrier = true;
-                                let barrier_state = Arc::clone(state);
-                                let barrier_perms = Arc::clone(perms);
-                                let barrier_emitter = emitter.clone();
-                                let barrier_conn = conn_id.to_string();
-                                let barrier_questions = delegation_injection
-                                    .as_ref()
-                                    .map(|inj| Arc::clone(&inj.questions));
-                                let barrier_plans = delegation_injection
-                                    .as_ref()
-                                    .map(|inj| Arc::clone(&inj.plan_approvals));
+                                let cleanup = replaced_turn_cleanup(
+                                    perms, state, emitter, delegation_injection, conn_id,
+                                );
                                 tokio::spawn(async move {
                                     let _ = prompt_response.await;
-                                    if let Some(questions) = barrier_questions {
-                                        questions
-                                            .cancel_questions_by_parent(&barrier_conn)
-                                            .await;
-                                    }
-                                    drain_permissions(
-                                        &barrier_perms,
-                                        &barrier_state,
-                                        &barrier_emitter,
-                                    )
-                                    .await;
-                                    if let Some(plans) = barrier_plans {
-                                        plans
-                                            .cancel_plan_approvals_by_parent(&barrier_conn)
-                                            .await;
-                                    }
-                                    let mut s = barrier_state.write().await;
-                                    s.prompt_barrier = false;
-                                    s.replacing_turn = false;
+                                    cleanup.await;
                                 });
                                 drain_permissions_then_emit(
                                     perms,
@@ -17964,6 +18110,7 @@ async fn run_conversation_loop(
                                                     + crate::acp::turn_replace::replace_prompt_end(),
                                                 resume_ok: true,
                                             });
+                                            kimi_waiting_to_resend = false;
                                         }
                                         continue;
                                     }
@@ -18056,8 +18203,34 @@ async fn run_conversation_loop(
                                 }
                                 Some(
                                     command @ (ConnectionCommand::Cancel
-                                    | ConnectionCommand::StopWork),
+                                    | ConnectionCommand::StopWork
+                                    | ConnectionCommand::CancelTurn { .. }),
                                 ) => {
+                                    // Aimed at a turn that is over: the one
+                                    // running now is another, and is left be.
+                                    // Taken, the mark goes in before the
+                                    // turn's end below is applied.
+                                    if let ConnectionCommand::CancelTurn {
+                                        expect_turns_completed,
+                                    } = &command
+                                    {
+                                        if !mark_turn_cancel(state, *expect_turns_completed).await {
+                                            continue;
+                                        }
+                                    }
+                                    let replace_cleanup = if let Some(pending) = replace.take() {
+                                        fail_steer_replies(
+                                            pending.replies,
+                                            "stopped before the inserted message was accepted",
+                                        );
+                                        // 旧 prompt 仍未应答，须在发出 TurnComplete 前挡住新 prompt。
+                                        state.write().await.prompt_barrier = true;
+                                        Some(replaced_turn_cleanup(
+                                            perms, state, emitter, delegation_injection, conn_id,
+                                        ))
+                                    } else {
+                                        None
+                                    };
                                     let stop_work =
                                         matches!(command, ConnectionCommand::StopWork);
                                     // Send CancelNotification to agent to stop the current turn
@@ -18066,6 +18239,9 @@ async fn run_conversation_loop(
                                         CancelNotification::new(sid.clone()),
                                     );
                                     let cancelled_at = tokio::time::Instant::now();
+                                    // What Kimi Code streams until the turn
+                                    // is over is not a turn of its own.
+                                    kimi_turn_tail = agent_type == AgentType::KimiCode;
                                     // Also terminate any command runtimes created for this
                                     // session so cancellation does not hang on long-running
                                     // terminal tools.
@@ -18184,6 +18360,9 @@ async fn run_conversation_loop(
                                         if let Some(answered) = answered {
                                             let _ = answered.send(tokio::time::Instant::now());
                                         }
+                                        if let Some(cleanup) = replace_cleanup {
+                                            cleanup.await;
+                                        }
                                         // The cancelled turn's answer is still
                                         // the agent's answer to this request.
                                         if let (Ok(_), Some(receipt)) = (answer, receipt) {
@@ -18244,6 +18423,17 @@ async fn run_conversation_loop(
                                 }
                                 _ => {}
                             }
+                        }
+                        // 取消和换发命令先于重发处理。
+                        _ = std::future::ready(()),
+                            if kimi_waiting_to_resend && kimi_since_send.has_changed().unwrap_or(false) =>
+                        {
+                            let request = kimi_resend.as_ref().expect("waiting Kimi prompt");
+                            kimi_since_send = kimi_turn_ended.subscribe();
+                            kimi_waiting_to_resend = false;
+                            prompt_response = Box::pin(
+                                cx.clone().send_request_to(Agent, request.clone()).block_task(),
+                            );
                         }
                     }
                 }
@@ -18395,6 +18585,8 @@ async fn run_conversation_loop(
                     crate::acp::rewind::send_rewind_request(&cx, &sid, &cursor_id).await,
                 );
             }
+            // No prompt turn runs: the one it was aimed at is over.
+            Some(ConnectionCommand::CancelTurn { .. }) => {}
             Some(command @ (ConnectionCommand::Cancel | ConnectionCommand::StopWork)) => {
                 let stop_work = matches!(command, ConnectionCommand::StopWork);
                 let cx = session.connection();
@@ -18433,6 +18625,23 @@ async fn run_conversation_loop(
                     )
                     .await;
                 }
+                // Kimi Code ignores `session/cancel` for a turn of its own and
+                // runs it to the end, so the Stop ends only what is on screen;
+                // the rest of that turn opens no new one.
+                let closed_kimi_turn = std::mem::take(&mut kimi_agent_turn);
+                if closed_kimi_turn {
+                    kimi_turn_tail = true;
+                    emit_agent_initiated_turn_end(
+                        state,
+                        emitter,
+                        perms,
+                        agent_type,
+                        &agent_turn_session_id,
+                        "cancelled",
+                        TurnCompletionOrigin::AgentInitiated,
+                    )
+                    .await;
+                }
                 // Otherwise, unlike the mid-turn Cancel branch, this one does NOT
                 // emit `TurnComplete` (there is no turn), so nothing else would ever
                 // clear the on-screen permission card — before the compensating
@@ -18457,7 +18666,7 @@ async fn run_conversation_loop(
                         inj.broker.detach_parent_turn(conn_id).await;
                     }
                 }
-                if closed_agent_turn || closed_codex_turn {
+                if closed_agent_turn || closed_codex_turn || closed_kimi_turn {
                     cancel_agent_initiated_turn_asks(delegation_injection, conn_id).await;
                 }
             }
@@ -20540,6 +20749,141 @@ fn opencode_retry_event(
     })
 }
 
+/// Kimi Code's retry notice as the shared retry banner
+/// ([`AcpEvent::TurnRetrying`]), or `None` for any other notice.
+///
+/// Kimi (2.9.0) sends one `warning` notice per model request it is about to
+/// retry, and nothing else as a notice (`retryingToSessionUpdate` in its
+/// `acp-server/src/events-map.ts`). As toasts they would stack one per
+/// attempt, since each title names its attempt; the banner is where every
+/// other agent's retry goes, and it clears itself when the step streams again.
+/// The notice is built from structured fields, which are recovered here:
+///
+/// - title `Model request failed; retrying (attempt N)`, `N` being Kimi's
+///   `nextAttempt`, which counts the first request as 1 — so the first retry
+///   is attempt 2, and the banner, which numbers retries, gets `N - 1`;
+/// - description: `" · "`-joined `immediately` or `in Ns` (the delay, rounded
+///   up to seconds), then the error's name and HTTP status when it has them,
+///   then the provider's message (whitespace collapsed, the whole description
+///   cut at 240 characters).
+///
+/// The title is matched whole, so any other notice keeps its toast.
+fn kimi_retry_event(agent_type: AgentType, notice: &SessionNotice) -> Option<AcpEvent> {
+    if agent_type != AgentType::KimiCode {
+        return None;
+    }
+    let attempt = notice
+        .title
+        .trim()
+        .strip_prefix("Model request failed; retrying (attempt ")?
+        .strip_suffix(')')?
+        .parse::<u32>()
+        .ok()?;
+    let description = notice.description.as_deref().unwrap_or_default();
+    let mut parts: Vec<&str> = description.split(" · ").collect();
+    let retry_delay_ms = match parts.first().copied() {
+        Some("immediately") => Some(0),
+        Some(delay) => delay
+            .strip_prefix("in ")
+            .and_then(|delay| delay.strip_suffix('s'))
+            .and_then(|secs| secs.parse::<u64>().ok())
+            .map(|secs| secs.saturating_mul(1000)),
+        None => None,
+    };
+    if retry_delay_ms.is_some() {
+        parts.remove(0);
+    }
+    // The error's name (an identifier such as `rate_limit`) and status (an
+    // HTTP code), each present only when Kimi has it.
+    let is_status = |part: &str| part.len() == 3 && part.bytes().all(|b| b.is_ascii_digit());
+    let is_name = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-')
+    };
+    let mut name = None;
+    if parts.len() > 1 && is_name(parts[0]) && !is_status(parts[0]) {
+        name = Some(parts.remove(0));
+    }
+    let mut error_status = None;
+    if parts.len() > 1 && is_status(parts[0]) {
+        error_status = parts.remove(0).parse::<i64>().ok();
+    }
+    let message = parts.join(" · ").trim().to_string();
+    let message = if message.is_empty() {
+        name.unwrap_or_default().to_string()
+    } else {
+        message
+    };
+    Some(AcpEvent::TurnRetrying {
+        message,
+        error_status,
+        attempt: Some(attempt.saturating_sub(1)),
+        max_retries: None,
+        retry_delay_ms,
+    })
+}
+
+/// What a frame Kimi Code sends says about a turn it runs on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KimiIdleFrame {
+    /// Turn output: the first one outside a prompt opens such a turn.
+    Output,
+    /// The `usage_update` Kimi ends every turn with.
+    TurnEnd,
+}
+
+/// Read a Kimi Code frame for [`KimiIdleFrame`].
+///
+/// Kimi 2.9.0 runs a turn of its own for a background task's notification, a
+/// cron job (one missed while it was closed included) or a system trigger, and
+/// streams it over ACP outside any `session/prompt`. Nothing marks its start —
+/// the first frame is its first output — and it ends with a `usage_update`
+/// (`onTurnEnded`), as every turn does. Outside a prompt Kimi streams no other
+/// turn's output (`dispatchTurnEvent` drops it), and it finishes a
+/// `session/load` replay before answering the load.
+fn kimi_idle_frame(dispatch: &Dispatch, agent_type: AgentType) -> Option<KimiIdleFrame> {
+    if agent_type != AgentType::KimiCode {
+        return None;
+    }
+    let Dispatch::Notification(msg) = dispatch else {
+        return None;
+    };
+    match msg.params.get("update")?.get("sessionUpdate")?.as_str()? {
+        "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update"
+        | "plan" => Some(KimiIdleFrame::Output),
+        "usage_update" => Some(KimiIdleFrame::TurnEnd),
+        _ => None,
+    }
+}
+
+/// Kimi Code's refusal of a prompt while another turn runs: -32600 with
+/// `data.code: "turn.agent_busy"`. The prompt never reached the model. Since
+/// 2.9.0 the other turn can be one Kimi started itself (see
+/// [`kimi_idle_frame`]); a turn codeg stopped but Kimi has not wound down yet
+/// counts too.
+fn kimi_turn_busy(e: &agent_client_protocol::Error) -> bool {
+    e.data
+        .as_ref()
+        .and_then(|data| data.get("code"))
+        .and_then(serde_json::Value::as_str)
+        == Some("turn.agent_busy")
+}
+
+/// The agent's answer to a `session/prompt`, boxed so a turn can swap in a
+/// second send of the current prompt.
+type PromptAnswer = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Result<
+                    agent_client_protocol::schema::v1::PromptResponse,
+                    agent_client_protocol::Error,
+                >,
+            > + Send,
+    >,
+>;
+
 /// The `session/update` params an [`OPENCODE_CHILD_UPDATE_METHOD`] notification
 /// stands for, or `None` for one that carries nothing for the main
 /// conversation.
@@ -22133,6 +22477,10 @@ async fn emit_session_notice(
     agent_type: AgentType,
     notice: SessionNotice,
 ) {
+    if let Some(event) = kimi_retry_event(agent_type, &notice) {
+        emit_with_state(state, emitter, event).await;
+        return;
+    }
     let Some(remote_control) = remote_control_notice(agent_type, &notice) else {
         emit_with_state(state, emitter, AcpEvent::SessionNotice { notice }).await;
         return;
@@ -28080,7 +28428,7 @@ async fn cancel_agent_initiated_turn_asks(
 /// absent so a whitespace-only detail cannot open an empty second line.
 ///
 /// Deliberately NOT gated on `agent_type`, matching [`air_async_task_delta`]:
-/// only the two agents `build_client_capabilities` advertises `session.notices`
+/// only the agents `build_client_capabilities` advertises `session.notices`
 /// to should send these, but if another does, showing the advisory beats
 /// dropping it — the vocabulary is the RFD's, not any one adapter's.
 fn session_notice(dispatch: &Dispatch) -> Option<SessionNotice> {
@@ -37783,6 +38131,14 @@ mod tests {
         assert!(opencode["session"]["compaction"].is_object(), "{opencode}");
         assert!(opencode["session"].get("notices").is_none(), "{opencode}");
 
+        // Kimi Code: `session.notices` alone (2.9.0 reports retries there),
+        // no compaction, no elicitation, no `_meta`.
+        let kimi = caps_of(AgentType::KimiCode);
+        assert!(kimi["session"]["notices"].is_object(), "{kimi}");
+        assert!(kimi["session"].get("compaction").is_none(), "{kimi}");
+        assert!(kimi.get("elicitation").is_none());
+        assert!(kimi.get("_meta").is_none());
+
         // MiniMax: native ask_user questionnaires use the form bridge, not
         // the limited permission-button fallback. URL forms stay disabled.
         let minimax = caps_of(AgentType::MiniMaxCode);
@@ -41729,7 +42085,9 @@ mod tests {
                                         .block_task()
                                         .await;
                                     let _ = seen.send(format!("permission: {result:?}"));
-                                    release.notify_one();
+                                    if !hold_through_cancel {
+                                        release.notify_one();
+                                    }
                                 });
                                 return Ok(());
                             }
@@ -42232,8 +42590,21 @@ mod tests {
         };
         let (_tx, mut rx) = mpsc::channel(4);
         let started = tokio::time::Instant::now();
-        let ready =
-            wait_replace_ready(pending, &mut rx, &mut VecDeque::new(), AgentType::CodeBuddy).await;
+        let state = RwLock::new(SessionState::new(
+            "c".into(),
+            AgentType::CodeBuddy,
+            None,
+            "w".into(),
+            None,
+        ));
+        let ready = wait_replace_ready(
+            pending,
+            &mut rx,
+            &mut VecDeque::new(),
+            AgentType::CodeBuddy,
+            &state,
+        )
+        .await;
         assert!(matches!(ready, ReplaceReady::Send(_)));
         assert!(started.elapsed() >= CODEBUDDY_CANCEL_BARRIER);
     }
@@ -42420,6 +42791,109 @@ mod tests {
         );
         let _ = run.ended().await;
         agent.closed().await;
+    }
+
+    /// 停止换发后，旧轮权限仍应拒绝，新轮权限应能正常批准。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stopping_an_insert_preserves_only_the_next_turns_permission() {
+        for scoped in [false, true] {
+            let (client_end, agent_end) = agent_client_protocol::Channel::duplex();
+            let mut agent = HandshakeAgent::start(
+                agent_end,
+                HandshakeScript {
+                    hold_prompt_until_cancel: true,
+                    hold_through_cancel: true,
+                    permission_on_cancel: true,
+                    permission_on_inserted: true,
+                    ..Default::default()
+                },
+            );
+            let mut run = HandshakeRun::start_as(client_end, AgentType::OpenCode).await;
+            assert_eq!(agent.next_request().await, "initialize");
+            assert_eq!(agent.next_request().await, "session/new");
+            agent.open_session.notify_one();
+            run.prompt("original").await;
+            assert_eq!(agent.next_request().await, "session/prompt: original");
+
+            let (reply, result) = oneshot::channel();
+            run.cmd_tx
+                .send(ConnectionCommand::Steer {
+                    expect_turns_completed: None,
+                    blocks: vec![PromptInputBlock::Text {
+                        text: "INSERTED pending".into(),
+                    }],
+                    reply,
+                })
+                .await
+                .unwrap();
+            assert_eq!(agent.next_request().await, "session/cancel");
+            assert!(agent.next_request().await.contains("Cancelled"));
+
+            let turn = run.state.read().await.turns_completed;
+            let stop = if scoped {
+                ConnectionCommand::CancelTurn {
+                    expect_turns_completed: turn,
+                }
+            } else {
+                ConnectionCommand::Cancel
+            };
+            run.cmd_tx.send(stop).await.unwrap();
+            let error = tokio::time::timeout(std::time::Duration::from_secs(5), result)
+                .await
+                .expect("取消应立即退回待换发请求")
+                .expect("待换发请求应收到显式错误")
+                .unwrap_err();
+            assert!(error.to_string().contains("stopped before"), "{error}");
+            assert_eq!(run.turn_ended_as().await, "cancelled");
+            {
+                let s = run.state.read().await;
+                assert!(s.prompt_barrier && s.replacing_turn);
+                assert_eq!(s.cancel_applied_for_turn, scoped.then_some(turn));
+            }
+            assert_eq!(agent.next_request().await, "session/cancel");
+            assert!(agent.next_request().await.contains("Cancelled"));
+            agent.release_held();
+            assert_eq!(agent.next_request().await, "prompt-answered");
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    if !run.state.read().await.prompt_barrier {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("旧 prompt 应答后应解除屏障");
+            assert!(!run.state.read().await.replacing_turn);
+
+            run.prompt("INSERTED next").await;
+            assert_eq!(agent.next_request().await, "session/prompt: INSERTED next");
+            let request_id = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    if let AcpEvent::PermissionRequest { request_id, .. } =
+                        &run.events.recv().await.expect("event stream").payload
+                    {
+                        break request_id.clone();
+                    }
+                }
+            })
+            .await
+            .expect("新轮权限应等待用户确认");
+            run.cmd_tx
+                .send(ConnectionCommand::RespondPermission {
+                    request_id,
+                    option_id: "allow".into(),
+                    origin: crate::acp::types::PermissionAnswerOrigin::User,
+                })
+                .await
+                .unwrap();
+            let new_perm = agent.next_request().await;
+            assert!(new_perm.contains("allow") && !new_perm.contains("Cancelled"), "{new_perm}");
+            run.turn_completed().await;
+            run.cmd_tx.send(ConnectionCommand::Disconnect).await.unwrap();
+            assert!(run.ended().await.0.is_ok());
+            agent.closed().await;
+        }
     }
 
     /// A replace that times out backgrounds the old prompt and refuses the
@@ -47266,6 +47740,71 @@ mod tests {
         assert_eq!(retry_delay_ms, Some(2000));
         let cleared = serde_json::json!({"opencode/retry": null});
         assert!(opencode_retry_event(cleared.as_object(), now).is_none());
+    }
+
+    /// Kimi Code 2.9.0's retry notices, as captured from a fake gateway
+    /// answering 429 and 500, become the retry banner; anything else Kimi
+    /// might send as a notice stays a notice.
+    #[test]
+    fn kimi_retry_notice_becomes_the_retry_banner() {
+        let notice = |title: &str, description: Option<&str>| SessionNotice {
+            severity: "warning".to_string(),
+            title: title.to_string(),
+            description: description.map(str::to_string),
+        };
+        let banner = |n: &SessionNotice| match kimi_retry_event(AgentType::KimiCode, n) {
+            Some(AcpEvent::TurnRetrying {
+                message,
+                error_status,
+                attempt,
+                max_retries,
+                retry_delay_ms,
+            }) => (message, error_status, attempt, max_retries, retry_delay_ms),
+            other => panic!("retry banner expected, got {other:?}"),
+        };
+
+        let rate_limited = notice(
+            "Model request failed; retrying (attempt 2)",
+            Some(
+                "in 1s · rate_limit · 429 · Rate limit reached for requests per min. \
+                 Please try again in 1s.",
+            ),
+        );
+        assert_eq!(
+            banner(&rate_limited),
+            (
+                "Rate limit reached for requests per min. Please try again in 1s.".to_string(),
+                Some(429),
+                Some(1),
+                None,
+                Some(1000),
+            )
+        );
+
+        // No status, an immediate retry, and a message that itself holds the
+        // separator.
+        let bare = notice(
+            "Model request failed; retrying (attempt 4)",
+            Some("immediately · api_error · upstream · reset"),
+        );
+        assert_eq!(
+            banner(&bare),
+            ("upstream · reset".to_string(), None, Some(3), None, Some(0))
+        );
+
+        // Only the name: it stands in for the message.
+        let named = notice(
+            "Model request failed; retrying (attempt 2)",
+            Some("in 3s · network"),
+        );
+        assert_eq!(
+            banner(&named),
+            ("network".to_string(), None, Some(1), None, Some(3000))
+        );
+
+        // Not a retry, or not Kimi: the notice keeps its toast.
+        assert!(kimi_retry_event(AgentType::KimiCode, &notice("Config warning", None)).is_none());
+        assert!(kimi_retry_event(AgentType::Codex, &rate_limited).is_none());
     }
 
     /// The retry announcement reaches the banner through the live path; a
@@ -53875,6 +54414,11 @@ mod tests {
         on_fork: Vec<GrokFrame>,
         /// Whether the session supports `session/fork`.
         forks: bool,
+        /// Refuse this many prompts first, as Kimi Code refuses one while a
+        /// turn of its own runs (`turn.agent_busy`).
+        refuse_busy: usize,
+        /// Right after each such refusal.
+        on_busy: Vec<GrokFrame>,
     }
 
     fn grok_frame(
@@ -54059,6 +54603,8 @@ mod tests {
         seen: Vec<AcpEvent>,
         /// Every `session/set_model` the agent received, in order.
         set_models: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+        /// First text block of each `session/prompt` the agent received.
+        prompts: Arc<std::sync::Mutex<Vec<String>>>,
         go: Arc<tokio::sync::Notify>,
         respond: Arc<tokio::sync::Notify>,
         after: Arc<tokio::sync::Notify>,
@@ -54091,6 +54637,8 @@ mod tests {
             let agent_after = Arc::clone(&after);
             let set_models = Arc::new(std::sync::Mutex::new(Vec::new()));
             let agent_set_models = Arc::clone(&set_models);
+            let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let agent_prompts = Arc::clone(&prompts);
             let agent = tokio::spawn(async move {
                 let _ = Agent
                     .builder()
@@ -54112,9 +54660,29 @@ mod tests {
                         on_receive_request!(),
                     )
                     .on_receive_request(
-                        async move |_req: PromptRequest,
+                        async move |req: PromptRequest,
                                     responder: Responder<PromptResponse>,
                                     cx: ConnectionTo<Client>| {
+                            let seen = {
+                                let mut prompts = agent_prompts.lock().unwrap();
+                                let seen = prompts.len();
+                                let text = req.prompt.iter().find_map(|block| match block {
+                                    ContentBlock::Text(text) => Some(text.text.clone()),
+                                    _ => None,
+                                });
+                                prompts.push(text.unwrap_or_default());
+                                seen
+                            };
+                            if seen < prompt_script.refuse_busy {
+                                responder.respond_with_error(
+                                    agent_client_protocol::Error::new(
+                                        -32600,
+                                        "Invalid request: another turn is already in progress",
+                                    )
+                                    .data(serde_json::json!({"code": "turn.agent_busy"})),
+                                )?;
+                                return send_grok_frames(&cx, &prompt_script.on_busy);
+                            }
                             send_grok_frames(&cx, &prompt_script.in_turn)?;
                             let script = Arc::clone(&prompt_script);
                             let respond = Arc::clone(&agent_respond);
@@ -54237,6 +54805,7 @@ mod tests {
                 events,
                 seen: Vec::new(),
                 set_models,
+                prompts,
                 go,
                 respond,
                 after,
@@ -54352,6 +54921,302 @@ mod tests {
             .collect()
     }
 
+    // ── The turns Kimi Code runs on its own (2.9.0) ──────────────────────────
+    //
+    // The same scripted loop, with frames shaped as Kimi 2.9.0 sends them: no
+    // `_meta`, nothing marking a turn's start, a `usage_update` ending it.
+
+    fn kimi_update(update: serde_json::Value) -> GrokFrame {
+        (
+            "session/update",
+            serde_json::json!({"sessionId": "s1", "update": update}),
+        )
+    }
+
+    fn kimi_thought(text: &str) -> GrokFrame {
+        kimi_update(serde_json::json!({
+            "sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": text},
+        }))
+    }
+
+    /// The `usage_update` Kimi ends every turn with.
+    fn kimi_usage() -> GrokFrame {
+        kimi_update(serde_json::json!({"sessionUpdate": "usage_update", "used": 471, "size": 262144}))
+    }
+
+    fn turn_origins(seen: &[AcpEvent]) -> Vec<TurnCompletionOrigin> {
+        seen.iter()
+            .filter_map(|e| match e {
+                AcpEvent::TurnComplete { origin, .. } => Some(*origin),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn thought_at(seen: &[AcpEvent], text: &str) -> usize {
+        seen.iter()
+            .position(|e| matches!(e, AcpEvent::Thinking { text: t, .. } if t == text))
+            .unwrap_or_else(|| panic!("{text:?} was emitted: {seen:#?}"))
+    }
+
+    fn kimi_prompts(kimi: &GrokLoop) -> usize {
+        kimi.prompts.lock().unwrap().len()
+    }
+
+    /// A turn Kimi runs on its own (a background task's notification) streams
+    /// into a turn of its own instead of being dropped between turns: opened
+    /// before its first output, ended once its `usage_update` is through.
+    #[tokio::test]
+    async fn a_kimi_turn_of_its_own_opens_on_its_first_output_and_ends_on_its_usage_update() {
+        let mut kimi = GrokLoop::start_for(
+            GrokScript {
+                later: vec![kimi_thought("A task finished."), kimi_usage(), grok_barrier()],
+                ..GrokScript::default()
+            },
+            AgentType::KimiCode,
+        )
+        .await;
+        kimi.release_later();
+        let end = kimi.until_barrier().await;
+        let seen = &kimi.seen;
+
+        let opened = prompting_edges(seen);
+        assert_eq!(opened.len(), 1, "{seen:#?}");
+        let output = thought_at(seen, "A task finished.");
+        let usage = seen
+            .iter()
+            .position(|e| matches!(e, AcpEvent::UsageUpdate { used: 471, .. }))
+            .expect("the usage is emitted");
+        let completes = turn_completes(seen);
+        assert_eq!(completes.len(), 1, "{completes:?}");
+        assert_eq!(completes[0].1, "end_turn");
+        assert_eq!(turn_origins(seen), [TurnCompletionOrigin::AgentInitiated]);
+        assert!(
+            opened[0] < output && output < usage && usage < completes[0].0 && completes[0].0 < end,
+            "opened before the output, ended after the usage: {seen:#?}"
+        );
+        assert!(matches!(
+            seen[completes[0].0 + 1],
+            AcpEvent::StatusChanged {
+                status: ConnectionStatus::Connected
+            }
+        ));
+        let s = kimi.state.read().await;
+        assert_eq!(s.status, ConnectionStatus::Connected);
+        assert!(!s.turn_in_flight);
+        assert!(s.live_message.is_none(), "the turn was closed");
+        drop(s);
+        kimi.shutdown().await;
+    }
+
+    /// A prompt admitted while Kimi runs a turn of its own (a chat channel
+    /// doesn't queue behind it the way the composer does) ends the part on
+    /// screen, and when Kimi refuses it for that turn (`turn.agent_busy`) it
+    /// stays open — the rest of Kimi's turn streaming into it — and goes again
+    /// once that turn's `usage_update` is through. No error is reported.
+    #[tokio::test]
+    async fn a_prompt_kimi_refuses_for_a_turn_of_its_own_goes_again_once_that_turn_ends() {
+        let mut kimi = GrokLoop::start_for(
+            GrokScript {
+                later: vec![kimi_thought("Checking the task."), grok_barrier()],
+                refuse_busy: 1,
+                on_busy: vec![kimi_thought(" Done."), kimi_usage()],
+                in_turn: vec![kimi_thought("Answering you.")],
+                ..GrokScript::default()
+            },
+            AgentType::KimiCode,
+        )
+        .await;
+        kimi.release_later();
+        kimi.until_barrier().await;
+        assert_eq!(prompting_edges(&kimi.seen).len(), 1, "Kimi's turn is on screen");
+
+        kimi.prompt("hello").await;
+        let end = kimi
+            .until("the prompt's turn end", |e| {
+                matches!(e, AcpEvent::TurnComplete { origin: TurnCompletionOrigin::Prompt, .. })
+            })
+            .await;
+        let seen = &kimi.seen;
+        assert_eq!(kimi_prompts(&kimi), 2, "sent again after the refusal");
+        assert_eq!(
+            turn_origins(seen),
+            [
+                TurnCompletionOrigin::AgentInitiatedSuperseded,
+                TurnCompletionOrigin::Prompt
+            ]
+        );
+        let completes = turn_completes(seen);
+        assert_eq!(completes[1].1, "end_turn", "{completes:?}");
+        let rest_of_kimis_turn = thought_at(seen, " Done.");
+        let answer = thought_at(seen, "Answering you.");
+        assert!(
+            completes[0].0 < rest_of_kimis_turn && rest_of_kimis_turn < answer && answer < end,
+            "{seen:#?}"
+        );
+        assert_eq!(prompting_edges(seen).len(), 2, "Kimi's turn and the prompt's: {seen:#?}");
+        assert!(
+            !seen.iter().any(|e| matches!(e, AcpEvent::Error { .. })),
+            "the refusal is not an error: {seen:#?}"
+        );
+        assert!(!kimi.state.read().await.turn_in_flight);
+        kimi.shutdown().await;
+    }
+
+    /// Stop on a turn Kimi runs on its own ends what is on screen at once.
+    /// Kimi ignores the cancel and runs that turn to its end: what it still
+    /// streams opens no turn, and the turn after it opens as usual.
+    #[tokio::test]
+    async fn stopping_a_kimi_turn_of_its_own_ends_it_once_and_ignores_the_rest_of_it() {
+        let mut kimi = GrokLoop::start_for(
+            GrokScript {
+                later: vec![kimi_thought("Working."), grok_barrier()],
+                on_cancel: vec![
+                    kimi_thought(" Still working."),
+                    kimi_usage(),
+                    kimi_thought("The next task finished."),
+                    kimi_usage(),
+                    grok_barrier(),
+                ],
+                ..GrokScript::default()
+            },
+            AgentType::KimiCode,
+        )
+        .await;
+        kimi.release_later();
+        kimi.until_barrier().await;
+        assert_eq!(prompting_edges(&kimi.seen).len(), 1, "Kimi's turn opened");
+
+        kimi.send(ConnectionCommand::Cancel).await;
+        kimi.until_barrier().await;
+        let seen = &kimi.seen;
+        let completes = turn_completes(seen);
+        assert_eq!(completes.len(), 2, "{completes:?}");
+        assert_eq!(completes[0].1, "cancelled");
+        assert_eq!(completes[1].1, "end_turn");
+        assert_eq!(
+            turn_origins(seen),
+            [TurnCompletionOrigin::AgentInitiated, TurnCompletionOrigin::AgentInitiated]
+        );
+        let edges = prompting_edges(seen);
+        let rest = thought_at(seen, " Still working.");
+        let next = thought_at(seen, "The next task finished.");
+        assert!(completes[0].0 < rest, "Stop ends the turn at once: {seen:#?}");
+        assert_eq!(edges.len(), 2, "only the next turn opened again: {seen:#?}");
+        assert!(rest < edges[1] && edges[1] < next, "{seen:#?}");
+        assert_eq!(
+            kimi.reclaimed_asks(),
+            (1, 1),
+            "a question or plan approval the stopped turn was parked on is answered"
+        );
+        assert!(!kimi.state.read().await.turn_in_flight);
+        kimi.shutdown().await;
+    }
+
+    /// Stop while a prompt waits out a turn Kimi runs on its own ends the
+    /// prompt's turn, and the prompt is not sent again when that turn ends.
+    #[tokio::test]
+    async fn stopping_a_prompt_that_waits_out_a_kimi_turn_does_not_send_it_again() {
+        let mut kimi = GrokLoop::start_for(
+            GrokScript {
+                refuse_busy: 1,
+                on_busy: vec![kimi_thought("Working."), grok_barrier()],
+                on_cancel: vec![kimi_usage(), grok_barrier()],
+                ..GrokScript::default()
+            },
+            AgentType::KimiCode,
+        )
+        .await;
+        kimi.prompt("hello").await;
+        kimi.until_barrier().await;
+        assert!(turn_completes(&kimi.seen).is_empty(), "still waiting: {:#?}", kimi.seen);
+
+        kimi.send(ConnectionCommand::Cancel).await;
+        kimi.until_barrier().await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(kimi_prompts(&kimi), 1, "not sent again");
+        let completes = turn_completes(&kimi.seen);
+        assert_eq!(completes.len(), 1, "{completes:?}");
+        assert_eq!(completes[0].1, "cancelled");
+        assert_eq!(prompting_edges(&kimi.seen).len(), 1, "{:#?}", kimi.seen);
+        assert!(!kimi.state.read().await.turn_in_flight);
+        kimi.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn kimi_busy_retries_only_the_replacement_prompt() {
+        let mut kimi = GrokLoop::start_for(
+            GrokScript {
+                refuse_busy: 2,
+                on_busy: vec![grok_barrier()],
+                later: vec![kimi_usage()],
+                ..GrokScript::default()
+            },
+            AgentType::KimiCode,
+        )
+        .await;
+        kimi.prompt("original").await;
+        kimi.until_barrier().await;
+
+        let (reply, outcome) = oneshot::channel();
+        kimi.send(ConnectionCommand::Steer {
+            expect_turns_completed: None,
+            blocks: vec![PromptInputBlock::Text {
+                text: "replacement".into(),
+            }],
+            reply,
+        })
+        .await;
+        kimi.until_barrier().await;
+        assert_eq!(outcome.await.unwrap().unwrap(), SteerOutcome::Injected);
+        kimi.release_later();
+        kimi.until("the replacement turn end", |e| {
+            matches!(e, AcpEvent::TurnComplete { .. })
+        })
+        .await;
+
+        assert_eq!(
+            kimi.prompts.lock().unwrap().as_slice(),
+            ["original", "replacement", "replacement"]
+        );
+        kimi.shutdown().await;
+    }
+
+    #[test]
+    fn kimi_frames_and_refusals_read_as_kimi_sends_them() {
+        let frame = |update: serde_json::Value| {
+            Dispatch::Notification(
+                UntypedMessage::new(
+                    "session/update",
+                    serde_json::json!({"sessionId": "s1", "update": update}),
+                )
+                .expect("message"),
+            )
+        };
+        let chunk = frame(serde_json::json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "hi"},
+        }));
+        let usage = frame(serde_json::json!({"sessionUpdate": "usage_update", "used": 1, "size": 2}));
+        let commands = frame(serde_json::json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [],
+        }));
+        assert_eq!(kimi_idle_frame(&chunk, AgentType::KimiCode), Some(KimiIdleFrame::Output));
+        assert_eq!(kimi_idle_frame(&usage, AgentType::KimiCode), Some(KimiIdleFrame::TurnEnd));
+        assert_eq!(kimi_idle_frame(&commands, AgentType::KimiCode), None);
+        assert_eq!(kimi_idle_frame(&chunk, AgentType::Grok), None);
+
+        let busy = agent_client_protocol::Error::new(-32600, "Invalid request: another turn is already in progress")
+            .data(serde_json::json!({"code": "turn.agent_busy"}));
+        let stale = agent_client_protocol::Error::new(-32600, "Session was updated by another client.")
+            .data(serde_json::json!({"code": "session.stale"}));
+        assert!(kimi_turn_busy(&busy));
+        assert!(!kimi_turn_busy(&stale));
+        assert!(!prompt_rejection_is_terminal(&busy), "a busy refusal never ends the session");
+    }
+
     fn codex_status(status: &str, flags: &[&str]) -> GrokFrame {
         grok_frame(
             "session/update",
@@ -54392,6 +55257,8 @@ mod tests {
                 on_fork: Vec::new(),
                 hold_response: true,
                 forks: false,
+                refuse_busy: 0,
+                on_busy: Vec::new(),
             },
             AgentType::Codex,
         )
@@ -54453,6 +55320,8 @@ mod tests {
                 on_fork: Vec::new(),
                 hold_response: false,
                 forks: false,
+                refuse_busy: 0,
+                on_busy: Vec::new(),
             },
             AgentType::Codex,
         )
@@ -54631,6 +55500,8 @@ mod tests {
             // they are read in-turn rather than racing the response.
             hold_response: true,
             forks: false,
+            refuse_busy: 0,
+            on_busy: Vec::new(),
         }
     }
 

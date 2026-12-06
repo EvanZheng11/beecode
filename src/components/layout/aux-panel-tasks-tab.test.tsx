@@ -43,7 +43,12 @@ vi.mock("@/hooks/use-active-project-folder", () => ({
 }))
 vi.mock("@/contexts/workbench-route-context", () => ({
   useWorkbenchRoute: () => ({ setRoute: scene.setRoute }),
-  useOptionalWorkbenchRoute: () => ({ setRoute: scene.setRoute }),
+  // Read by `useAuxTabActive` (`isConversations: true` = conversation view),
+  // while keeping `setRoute` for tab navigation assertions.
+  useOptionalWorkbenchRoute: () => ({
+    setRoute: scene.setRoute,
+    isConversations: true,
+  }),
 }))
 vi.mock("@/stores/tab-store", () => ({
   useTabStore: (selector: (s: { openTab: typeof scene.openTab }) => unknown) =>
@@ -64,6 +69,8 @@ vi.mock("@/stores/app-workspace-store", () => {
   return { useAppWorkspaceStore: useStore }
 })
 vi.mock("@/lib/api", () => ({
+  // A reviewed local task's card reads its project's forge to word "create PR".
+  folderForgeRemote: vi.fn().mockResolvedValue(null),
   workTaskArchive: vi.fn(),
   workTaskCreate: vi.fn(),
   workTaskDefer: vi.fn(),
@@ -113,6 +120,9 @@ vi.mock("@/components/tasks/task-restart-dialog", () => ({
 }))
 vi.mock("@/components/tasks/task-follow-up-dialog", () => ({
   TaskFollowUpDialog: () => null,
+}))
+vi.mock("@/components/tasks/task-guide-dialog", () => ({
+  TaskGuideDialog: () => null,
 }))
 vi.mock("@/components/tasks/task-schedule-dialog", () => ({
   TaskScheduleDialog: () => null,
