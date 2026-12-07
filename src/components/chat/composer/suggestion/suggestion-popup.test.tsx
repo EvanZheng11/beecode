@@ -7,7 +7,37 @@ import {
   within,
 } from "@testing-library/react"
 import { createRef, type RefObject } from "react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
+
+const platformState = vi.hoisted(() => ({ localDesktop: false }))
+const remoteApi = vi.hoisted(() => ({
+  connections: vi.fn(),
+  probe: vi.fn(),
+  folders: vi.fn(),
+  files: vi.fn(),
+  sessions: vi.fn(),
+  assistants: vi.fn(),
+  agents: vi.fn(),
+}))
+
+vi.mock("@/lib/platform", async (original) => ({
+  ...(await original<typeof import("@/lib/platform")>()),
+  isLocalDesktop: () => platformState.localDesktop,
+}))
+vi.mock("@/lib/remote-workspace", () => ({
+  listRemoteWorkspaceConnections: remoteApi.connections,
+}))
+vi.mock("@/lib/remote-mention", async (original) => ({
+  ...(await original<typeof import("@/lib/remote-mention")>()),
+  probeRemoteMention: remoteApi.probe,
+  listRemoteMentionFolders: remoteApi.folders,
+  listRemoteMentionFiles: remoteApi.files,
+  listRemoteMentionSessions: remoteApi.sessions,
+  listRemoteMentionAssistants: remoteApi.assistants,
+  listRemoteMentionAgents: remoteApi.agents,
+}))
+vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }))
+vi.mock("sonner", () => ({ toast: { warning: vi.fn() } }))
 
 import { SuggestionPopup } from "./suggestion-popup"
 import type {
@@ -1059,5 +1089,184 @@ describe("SuggestionPopup with a chosen tab order", () => {
       "Sessions",
       "Commits",
     ])
+  })
+})
+
+describe("SuggestionPopup remote tab (local desktop vs non-local)", () => {
+  beforeEach(() => {
+    platformState.localDesktop = false
+    remoteApi.connections.mockReset()
+    remoteApi.probe.mockReset()
+    remoteApi.folders.mockReset()
+    remoteApi.files.mockReset()
+    remoteApi.sessions.mockReset()
+    remoteApi.assistants.mockReset()
+    remoteApi.agents.mockReset()
+
+    remoteApi.connections.mockResolvedValue([
+      { id: 1, name: "机器A", base_url: "https://remote.test" },
+    ])
+    remoteApi.probe.mockResolvedValue({
+      runtime: "server",
+      version: "x",
+      apiVersion: 1,
+      capabilities: ["run"],
+    })
+    remoteApi.folders.mockResolvedValue([
+      { id: 2, name: "项目A", path: "/remote/a", alias: null },
+    ])
+    remoteApi.files.mockResolvedValue({
+      entries: [{ name: "a.ts", path: "src/a.ts", kind: "file" }],
+      truncated: false,
+    })
+  })
+
+  afterEach(() => {
+    platformState.localDesktop = false
+  })
+
+  it("AC1: 在本地桌面选远程页签后通过 RemoteNavigator 完成四层导航并插入引用", async () => {
+    platformState.localDesktop = true
+    const { ref, onSelect } = mountPopup({
+      state: { ...state, query: "" },
+    })
+    await screen.findByText("Codex Helper")
+    expect(screen.getAllByRole("tab")).toHaveLength(6)
+
+    act(() => {
+      fireEvent.click(screen.getByRole("tab", { name: /Remote/ }))
+    })
+    expect(await screen.findByText("机器A")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByText("probing")).not.toBeInTheDocument()
+    )
+
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Enter"))).toBe(true)
+    })
+    expect(
+      await screen.findByRole("option", { name: /项目A/ })
+    ).toBeInTheDocument()
+
+    act(() => {
+      expect(ref.current?.onKeyDown(key("ArrowRight"))).toBe(true)
+    })
+    expect(
+      await screen.findByRole("option", { name: "kindFile" })
+    ).toBeInTheDocument()
+
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Enter"))).toBe(true)
+    })
+    expect(
+      await screen.findByRole("option", { name: /机器A:src\/a\.ts/ })
+    ).toBeInTheDocument()
+
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Enter"))).toBe(true)
+    })
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        refType: "remote",
+        uri: "codeg://remote/1/file/2/src/a.ts",
+      }),
+      state.range
+    )
+  })
+
+  it("AC2: 远程页签键盘进退、Tab 换页、Escape 关闭与 aria-activedescendant 语义正确", async () => {
+    const onActiveOptionChange = vi.fn()
+    const { ref, onClose } = mountPopup({
+      state: { ...state, query: "" },
+      remoteAvailable: true,
+      onActiveOptionChange,
+    })
+    await screen.findByText("Codex Helper")
+
+    // Shift+Tab 从首个 Agents 页签回绕到最后一个 Remote 页签
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Tab", true))).toBe(true)
+    })
+    expect(screen.getByRole("tab", { selected: true })).toHaveAccessibleName(
+      /Remote/
+    )
+    expect(await screen.findByText("机器A")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByText("probing")).not.toBeInTheDocument()
+    )
+    await waitFor(() =>
+      expect(onActiveOptionChange).toHaveBeenLastCalledWith(
+        "remote-connections-1"
+      )
+    )
+
+    // 进入第二层后再退回第一层
+    act(() => {
+      expect(ref.current?.onKeyDown(key("ArrowRight"))).toBe(true)
+    })
+    expect(
+      await screen.findByRole("option", { name: /项目A/ })
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(onActiveOptionChange).toHaveBeenLastCalledWith("remote-folders-2")
+    )
+
+    act(() => {
+      expect(ref.current?.onKeyDown(key("ArrowLeft"))).toBe(true)
+    })
+    expect(
+      await screen.findByRole("option", { name: /机器A/ })
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(onActiveOptionChange).toHaveBeenLastCalledWith(
+        "remote-connections-1"
+      )
+    )
+
+    // Tab 仍可从 Remote 换页到 Agents，且恢复常规 option id
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Tab"))).toBe(true)
+    })
+    expect(screen.getByRole("tab", { selected: true })).toHaveAccessibleName(
+      /Agents/
+    )
+    await waitFor(() =>
+      expect(onActiveOptionChange).toHaveBeenLastCalledWith(
+        "mention-option-agent-0"
+      )
+    )
+
+    // 切回 Remote 并按 Escape 关闭
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Tab", true))).toBe(true)
+    })
+    expect(await screen.findByText("机器A")).toBeInTheDocument()
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Escape"))).toBe(true)
+    })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it("AC3: 非本地桌面隐藏远程页签且不请求远程列表，其余页签与偏好可用", async () => {
+    platformState.localDesktop = false
+    const { ref } = mountPopup({
+      tabs: ["file", "agent", "remote"],
+    })
+    await screen.findByText("alpha.md")
+    const labels = screen
+      .getAllByRole("tab")
+      .map((el) => el.textContent?.replace(/\d+$/, "").trim())
+    expect(labels).toEqual(["Files", "Agents"])
+    expect(screen.queryByRole("tab", { name: /Remote/ })).toBeNull()
+    expect(remoteApi.connections).not.toHaveBeenCalled()
+
+    act(() => {
+      expect(ref.current?.onKeyDown(key("Tab"))).toBe(true)
+    })
+    expect(screen.getByRole("tab", { selected: true })).toHaveAccessibleName(
+      /Agents/
+    )
+    expect(await screen.findByText("Codex Helper")).toBeInTheDocument()
+    expect(remoteApi.connections).not.toHaveBeenCalled()
   })
 })
