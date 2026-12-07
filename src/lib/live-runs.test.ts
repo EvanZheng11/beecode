@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest"
 import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
 import {
   collectLiveRuns,
+  collectNativeSubAgentCalls,
   runningSubAgentCalls,
   subAgentCallsById,
   type LiveRunDelegationBinding,
   type LiveRunsInput,
 } from "@/lib/live-runs"
+import { COLLAB_AGENT_TOOL_NAME, COLLAB_OP_KEY } from "@/lib/collab-tool"
 import type { AsyncTaskRecord, BackgroundOutstandingTask } from "@/lib/types"
 
 function task(overrides: Partial<AsyncTaskRecord> = {}): AsyncTaskRecord {
@@ -293,5 +295,54 @@ describe("subAgentCallsById", () => {
     const index = subAgentCallsById(parts)
     expect([...index.keys()]).toEqual(["a", "b"])
     expect(subAgentCallsById(parts)).toBe(index)
+  })
+})
+
+describe("collectNativeSubAgentCalls", () => {
+  it("collects settled and running native agent calls, dedupes by toolCallId, and excludes collab wait/close/list", () => {
+    const collab = (id: string, op: string): AdaptedToolCallPart => ({
+      type: "tool-call",
+      toolCallId: id,
+      toolName: COLLAB_AGENT_TOOL_NAME,
+      input: JSON.stringify({
+        [COLLAB_OP_KEY]: op,
+        senderThreadId: "t-main",
+        receiverThreadIds: [],
+        agentsStates: {},
+      }),
+      state: "output-available",
+    })
+
+    const parts = [
+      agentCall("a1", { toolName: "Agent", state: "output-available" }),
+      agentCall("a1", { toolName: "Agent", state: "output-available" }),
+      agentCall("a2", { toolName: "subagent", state: "input-available" }),
+      collab("c-spawn", "spawnAgent"),
+      collab("c-wait", "wait"),
+      collab("c-close", "closeAgent"),
+      collab("c-list", "list_agents"),
+      collab("c-resume", "resumeAgent"),
+      {
+        type: "tool-call" as const,
+        toolCallId: "d1",
+        toolName: "delegate_to_agent",
+        input: "{}",
+        state: "output-available" as const,
+      },
+      {
+        type: "goal-run" as const,
+        start: agentCall("g1", { toolName: "create_goal" }),
+        end: null,
+        items: [agentCall("a3", { toolName: "Agent" })],
+        isRunning: true,
+      },
+    ]
+
+    expect(collectNativeSubAgentCalls(parts).map((p) => p.toolCallId)).toEqual([
+      "a1",
+      "a2",
+      "c-spawn",
+      "a3",
+    ])
   })
 })

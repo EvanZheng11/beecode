@@ -31,6 +31,7 @@ import type {
 } from "@/lib/adapters/ai-elements-adapter"
 import { toolStepKind } from "@/lib/activity/describe-tool-call"
 import { liveAsyncTasks } from "@/lib/async-tasks"
+import { classifyCollabOp, parseCollabToolInput } from "@/lib/collab-tool"
 import { isUnsettledToolCall } from "@/lib/tool-call-lifecycle"
 import type {
   AgentType,
@@ -244,6 +245,53 @@ function indexSubAgentCalls(
         out.set(part.toolCallId, part)
     } else if (part.type === "goal-run") {
       indexSubAgentCalls(part.items, out)
+    }
+  }
+}
+
+/**
+ * 判断一次工具调用是否为智能体自带子智能体的“发起”调用。
+ * Codex collab 操作中只有 `spawn` 是新发起的子智能体，`wait`/`close`/`resume`/
+ * `list` 只是对已有子智能体的操作，不计入发起列表。
+ */
+function isNativeSubAgentLaunch(part: AdaptedToolCallPart): boolean {
+  const kind = toolStepKind(part)
+  if (kind === "agent") return true
+  if (kind === "collab-agent") {
+    const info = parseCollabToolInput(part.input)
+    return classifyCollabOp(info?.op ?? null) === "spawn"
+  }
+  return false
+}
+
+/**
+ * 收集一条回复中智能体自带子智能体的发起调用（Claude Code Agent/Task、
+ * OpenCode/Pi subagent、Codex spawn_agent、Antigravity invoke_subagent、
+ * Grok spawn_subagent 等）。递归进入 goal-run 并按 `toolCallId` 去重。
+ */
+export function collectNativeSubAgentCalls(
+  parts: readonly AdaptedContentPart[]
+): AdaptedToolCallPart[] {
+  const out: AdaptedToolCallPart[] = []
+  const seen = new Set<string>()
+  collectNativeSubAgentCallsInto(parts, out, seen)
+  return out
+}
+
+function collectNativeSubAgentCallsInto(
+  parts: readonly AdaptedContentPart[],
+  out: AdaptedToolCallPart[],
+  seen: Set<string>
+): void {
+  for (const part of parts) {
+    if (part.type === "tool-call") {
+      if (!part.toolCallId || seen.has(part.toolCallId)) continue
+      if (isNativeSubAgentLaunch(part)) {
+        seen.add(part.toolCallId)
+        out.push(part)
+      }
+    } else if (part.type === "goal-run") {
+      collectNativeSubAgentCallsInto(part.items, out, seen)
     }
   }
 }
