@@ -547,12 +547,9 @@ export function useAgentCallModel(
             // Keep re-reading the child's transcript from disk while its launch
             // call is unsettled or the background child is still out. A snapshot
             // once handed over — see the note on `AgentSessionRequest.live`.
-            // Codex 的 spawn 一确认就结束，子线程还在跑；codex 没报告子线程
-            // 结局之前都按仍在运行处理。
-            live:
-              isRunning ||
-              isLiveBackgroundLaunch ||
-              (isCodexSubagent && codexSubagentState === null),
+            // 发起调用已经结束但子线程状态未知时，子会话抽屉自己的跟随策略会
+            // 在转录变化时继续读取，并在一段时间无变化后停止。
+            live: isRunning || isLiveBackgroundLaunch,
           })
         : setSessionOpen(true)
   }, [
@@ -562,8 +559,6 @@ export function useAgentCallModel(
     description,
     isRunning,
     isLiveBackgroundLaunch,
-    isCodexSubagent,
-    codexSubagentState,
   ])
 
   // 没有独立子会话的子智能体（Claude Code、OpenCode、pi 等）：它的过程随父会话

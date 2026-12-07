@@ -374,11 +374,7 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
           agentType={m.childSession.agentType}
           subagentType={m.subagentType}
           description={m.description}
-          live={
-            m.isRunning ||
-            m.isLiveBackgroundLaunch ||
-            (m.isCodexSubagent && m.codexSubagentState === null)
-          }
+          live={m.isRunning || m.isLiveBackgroundLaunch}
         />
       ) : null}
     </>
