@@ -14,6 +14,7 @@
 import { createContext, useContext } from "react"
 
 import type { DelegationCardSource } from "@/hooks/use-delegation-card-model"
+import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
 import type { AgentType } from "@/lib/types"
 
 /** A sub-agent delegated with `delegate_to_agent`, viewed through its child
@@ -44,6 +45,18 @@ export interface AgentSessionRequest {
    * changing. The delegation branch has no equivalent problem.
    */
   live: boolean
+}
+
+/**
+ * 智能体自带的子智能体（Claude Code 的 Agent/Task、OpenCode 的 subagent、pi 的
+ * subagent 等），它的过程随父会话的实时流到达，挂在发起它的那张工具卡片上。
+ * 按发起调用的 ID 打开：抽屉每次渲染都从宿主重新取这张卡片的最新内容，所以子
+ * 智能体还在跑时抽屉里的内容跟着实时更新；取不到时用打开时的 `part` 兜底。
+ */
+export interface AgentCallRequest {
+  kind: "agentCall"
+  toolCallId: string
+  part: AdaptedToolCallPart
 }
 
 /** A file referenced in the transcript: a path exactly as it appeared in the
@@ -82,6 +95,7 @@ export interface BrowserRequest {
 export type SessionViewerRequest =
   | DelegationRequest
   | AgentSessionRequest
+  | AgentCallRequest
   | FileRequest
   | BrowserRequest
 
