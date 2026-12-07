@@ -4515,6 +4515,8 @@
         "noSelection": "未选择"
       },
       "configStale": {
+        "accountPending": "Antigravity 账号已切换，会话空闲后会自动重连。",
+        "accountDisconnectFailed": "无法断开原来的 Antigravity 连接，请重试以恢复这段会话。",
         "agentConfigTitle": "智能体配置已更新",
         "modelProviderTitle": "模型供应商已更新",
         "description": "当前会话仍在使用旧配置，重连后生效（对话历史不会丢失）。",

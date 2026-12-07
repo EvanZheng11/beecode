@@ -93,6 +93,7 @@ export interface SnapshotPatch {
    *  that the one-shot `session_config_stale` event won't replay. */
   configStale: boolean
   configStaleKind: ConfigStaleKind | null
+  accountConfigStale?: boolean
   /** Launched-but-unresolved background tasks carried by the snapshot, so a
    *  client attaching mid-episode recovers the sweep exemption the one-shot
    *  `background_activity` events won't replay. `0` when the server omitted
@@ -205,6 +206,7 @@ export function denormalizeSnapshot(wire: LiveSessionSnapshot): SnapshotPatch {
     supportsRewind: wire.rewind_supported ?? false,
     configStale: wire.config_stale ?? false,
     configStaleKind: wire.config_stale_kind ?? null,
+    accountConfigStale: wire.account_config_stale,
     backgroundOutstanding: wire.background_outstanding ?? 0,
     backgroundTasks: wire.background_outstanding_tasks ?? [],
     sessionFailures: wire.session_failures ?? [],

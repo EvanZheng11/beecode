@@ -982,10 +982,13 @@ const ConversationTabView = memo(function ConversationTabView({
   const appendingQueuedIdRef = useRef<string | null>(null)
   const waitingForAnswer = conn.pendingAskQuestion !== null
   const questionTimedOut = conn.questionTimedOut
-  const queueBlockedRef = useRef(waitingForAnswer || questionTimedOut)
+  const { accountSwitchPending } = conn
+  const queueBlocked =
+    waitingForAnswer || questionTimedOut || accountSwitchPending
+  const queueBlockedRef = useRef(queueBlocked)
   useLayoutEffect(() => {
-    queueBlockedRef.current = waitingForAnswer || questionTimedOut
-  }, [waitingForAnswer, questionTimedOut])
+    queueBlockedRef.current = queueBlocked
+  }, [queueBlocked])
 
   // Flush queued messages whenever the agent is idle. This is the queue's send
   // engine, covering BOTH:
@@ -1010,8 +1013,7 @@ const ConversationTabView = memo(function ConversationTabView({
     // lifecycle reconnects — which, for a not-installed target, never happens.
     if (!connectionReady) return
     // MCP 提问可跨越前台回合：connected 不代表已经收到用户答案。
-    if (waitingForAnswer) return
-    if (questionTimedOut) return
+    if (queueBlocked) return
     if (runtimeSyncState === "awaiting_persist") return
     // 追加为实时反馈进行中：暂停自动 flush，等追加结束（成功清理或失败回队
     // 首后状态复位）再重新进入本 effect，恢复正常 FIFO 与 TurnBusyError 回退。
@@ -1051,9 +1053,8 @@ const ConversationTabView = memo(function ConversationTabView({
     // so it is the only connection dependency this effect needs.
   }, [
     connectionReady,
-    waitingForAnswer,
+    queueBlocked,
     runtimeSyncState,
-    questionTimedOut,
     msgQueue.length,
     appendingQueuedId,
     editInFlight,
@@ -1264,7 +1265,7 @@ const ConversationTabView = memo(function ConversationTabView({
       // `connStatus === "connected"` is not enough: a chat draft mid-reconnect can
       // read a stale "connected" for the old cwd, and an inline send then would
       // deliver to the wrong workspace. Same predicate the flush effect uses.
-      if (!connectionReady) return
+      if (!connectionReady && !accountSwitchPending) return
 
       // While an edited message is on its way nothing else is sent or queued:
       // if the edit does not go through, a follow-up typed meanwhile must not
@@ -1274,6 +1275,13 @@ const ConversationTabView = memo(function ConversationTabView({
         return
       }
       const fromQueueFlush = opts?.fromQueueFlush ?? false
+      if (accountSwitchPending) {
+        if (opts?.onTurnInProgress) opts.onTurnInProgress()
+        else if (fromQueueFlush)
+          mqRequeueFront(draft, selectedModeIdArg ?? null)
+        else mqEnqueue(draft, selectedModeIdArg ?? null)
+        return
+      }
       // Preserve FIFO: a direct send issued while the queue is non-empty joins
       // the tail rather than racing ahead of the queued items. Read the
       // queue length synchronously (it reflects a same-tick bounce requeue).
@@ -1560,6 +1568,7 @@ const ConversationTabView = memo(function ConversationTabView({
       })()
     },
     [
+      accountSwitchPending,
       markOptimisticUnsent,
       handBackToComposer,
       appendOptimisticTurn,
@@ -2009,6 +2018,15 @@ const ConversationTabView = memo(function ConversationTabView({
 
   const handleAnswerQuestion = useCallback(
     (answer: string) => {
+      // 恢复表单的答案是下一条用户消息，将完整答案随队列保留。
+      if (accountSwitchPending) {
+        mqEnqueue(
+          { blocks: [{ type: "text", text: answer }], displayText: answer },
+          null
+        )
+        acpActions.clearRecoveredQuestion(tabId)
+        return true
+      }
       if (connStatus !== "connected") return false
       const optimisticTurn: MessageTurn = {
         id: `optimistic-${randomUUID()}`,
@@ -2039,7 +2057,15 @@ const ConversationTabView = memo(function ConversationTabView({
           // behind them. (Only the auto-flush path, whose draft WAS the head,
           // re-queues at the front.)
           // 恢复表单自行保留选择重试，避免同时排队造成重复发送。
-          if (!conn.pendingQuestion?.questions?.length) mqEnqueue(draft, null)
+          if (
+            connRef.current.accountSwitchPending ||
+            !conn.pendingQuestion?.questions?.length
+          ) {
+            mqEnqueue(draft, null)
+            if (connRef.current.accountSwitchPending) {
+              acpActions.clearRecoveredQuestion(tabId)
+            }
+          }
         },
         // Nothing went out (no connection): noted, as on the composer path.
         onNotSent: () =>
@@ -2052,12 +2078,15 @@ const ConversationTabView = memo(function ConversationTabView({
       })
     },
     [
+      acpActions,
+      accountSwitchPending,
       markOptimisticUnsent,
       appendOptimisticTurn,
       removeOptimisticTurn,
       mqEnqueue,
       connStatus,
       conn.pendingQuestion,
+      tabId,
       effectiveConversationId,
       lifecycleSend,
       setSyncState,
@@ -2770,6 +2799,7 @@ const ConversationTabView = memo(function ConversationTabView({
       pendingPlanApproval={conn.pendingPlanApproval}
       onFocus={handleFocus}
       onSend={handleSend}
+      allowOfflineCompose={accountSwitchPending}
       onCancel={handleCancel}
       onRespondPermission={handleRespondPermission}
       onAnswerQuestion={handleAnswerQuestion}

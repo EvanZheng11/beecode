@@ -633,6 +633,12 @@ async fn async_main(
         pet_state_handle,
     ));
 
+    tokio::spawn(codeg_lib::acp::antigravity_account::watch(
+        state.connection_manager.clone_ref(),
+        codeg_lib::db::AppDatabase { conn: state.db.conn.clone() },
+        state.data_dir.clone(),
+    ));
+
     // Spawn the idle sweep so connections abandoned without an explicit
     // disconnect (e.g. browser tab closed, panic survivors) are reaped.
     // Override the 60-second default via `CODEG_ACP_IDLE_TIMEOUT_SECS`

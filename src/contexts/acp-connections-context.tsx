@@ -127,6 +127,7 @@ import {
   type SessionFailureAction,
   type SessionFailureSettleScope,
 } from "@/lib/session-failures"
+import { TurnBusyError } from "@/lib/turn-busy"
 import {
   adoptUnknownAsyncTasks,
   mergeAsyncTasks,
@@ -561,6 +562,7 @@ export interface ConnectionState {
   configStale: boolean
   /** Which settings surface drifted, for the banner's wording. `null` when not stale. */
   configStaleKind: ConfigStaleKind | null
+  accountConfigStale?: boolean
   /**
    * Launched-but-unresolved background tasks (async sub-agents / background
    * shells) on this connection, mirrored from `background_activity` events
@@ -661,13 +663,47 @@ type ConnectRequest = {
   // (sessionId already distinguishes), but carried so a re-fired pending
   // request still runs discovery.
   conversationId?: number
+  requireExistingSession?: true
+}
+
+type AccountReconnect = {
+  cancelled: boolean
+  result: Promise<boolean>
 }
 
 function sameConnectRequest(a: ConnectRequest, b: ConnectRequest) {
   return (
     a.agentType === b.agentType &&
     (a.workingDir ?? null) === (b.workingDir ?? null) &&
-    (a.sessionId ?? null) === (b.sessionId ?? null)
+    (a.sessionId ?? null) === (b.sessionId ?? null) &&
+    a.requireExistingSession === b.requireExistingSession
+  )
+}
+
+function needsAccountReconnect(conn: ConnectionState | undefined): boolean {
+  return (
+    conn?.agentType === "antigravity" &&
+    !conn.isViewer &&
+    !conn.isDelegationChild &&
+    conn.accountConfigStale === true
+  )
+}
+
+function canReconnectAccount(
+  conn: ConnectionState | undefined,
+  retryDisconnected = false
+): boolean {
+  return (
+    (conn?.status === "connected" ||
+      (retryDisconnected && conn?.status === "disconnected")) &&
+    !!conn.sessionId &&
+    needsAccountReconnect(conn) &&
+    !isConnectionBusy(conn) &&
+    !conn.pendingPermission &&
+    !conn.pendingQuestion &&
+    !conn.pendingAskQuestion &&
+    !conn.pendingPlanApproval &&
+    !conn.askDelegate
   )
 }
 
@@ -2635,6 +2671,7 @@ function connectionsReducer(
         // preserved via `...current`.
         configStale: action.patch.configStale,
         configStaleKind: action.patch.configStaleKind,
+        accountConfigStale: action.patch.accountConfigStale ?? false,
         // Current-state field like `status`: a client attaching mid-episode
         // recovers the pending-background count the one-shot events won't
         // replay for it, so its teardown gates hold.
@@ -3415,6 +3452,15 @@ function connectionsReducer(
     case "CONFIG_STALE_CHANGED": {
       const conn = state.get(action.contextKey)
       if (!conn) return state
+      if (action.kind === "account") {
+        if (!!conn.accountConfigStale === action.stale) return state
+        const next = new Map(state)
+        next.set(action.contextKey, {
+          ...conn,
+          accountConfigStale: action.stale,
+        })
+        return next
+      }
       const kind = action.stale ? action.kind : null
       // A fresh stale=true is a NEW drift → un-dismiss so the banner reappears
       // even if the user had dismissed a previous one. stale=false clears it.
@@ -3882,6 +3928,7 @@ function connectionsReducer(
 export interface ConnectPendingInfo {
   agentType: AgentType
   workingDir: string | null
+  requireExistingSession?: true
 }
 
 /**
@@ -4015,7 +4062,8 @@ export interface AcpActionsValue {
     agentType: AgentType,
     workingDir?: string,
     sessionId?: string,
-    conversationId?: number
+    conversationId?: number,
+    requireExistingSession?: true
   ): Promise<void>
   /**
    * Release the connection for `contextKey`. The LOCAL entry always goes away
@@ -4039,6 +4087,7 @@ export interface AcpActionsValue {
    */
   disconnectIfIdle(contextKey: string): Promise<void>
   disconnectAll(): Promise<void>
+  clearRecoveredQuestion(contextKey: string): void
   sendPrompt(
     contextKey: string,
     blocks: PromptInputBlock[],
@@ -4592,6 +4641,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   // `reconnect` for callbacks created before it is (a connect failure's
   // "Retry").
   const reconnectRef = useRef<AcpActionsValue["reconnect"] | null>(null)
+  const accountReconnectsRef = useRef(new Map<string, AccountReconnect>())
+  const startAccountReconnectRef = useRef<
+    ((contextKey: string) => Promise<boolean> | undefined) | null
+  >(null)
 
   /**
    * Rebuild the `conversation → blocking prompt` index from every connection
@@ -5117,6 +5170,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         mirrorLiveMessage(action.toKey)
         notifyKeyListeners(action.fromKey)
         notifyKeyListeners(action.toKey)
+        if (canReconnectAccount(next.get(action.toKey))) {
+          queueMicrotask(() => startAccountReconnectRef.current?.(action.toKey))
+        }
       } else {
         const key = getAffectedKey(action)
         if (key) {
@@ -5134,6 +5190,13 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           mirrorLiveMessage(key)
           notifyKeyListeners(key)
           rememberCommands(key)
+          if (
+            canReconnectAccount(next.get(key)) &&
+            (action.type === "SELECTORS_READY" ||
+              !canReconnectAccount(prev.get(key)))
+          ) {
+            queueMicrotask(() => startAccountReconnectRef.current?.(key))
+          }
         }
       }
     },
@@ -7966,6 +8029,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
     const attachSubs = attachSubscriptionsRef.current
     const hydrationOwners = hydrationEchoOwnersRef.current
     const pendingConnectRequests = pendingConnectRequestsRef.current
+    const accountReconnects = accountReconnectsRef.current
+    const abandonedKeys = abandonedKeysRef.current
     // Capture the store ref at effect-setup time so the cleanup
     // function doesn't read a moving target (`storeRef.current` is the
     // same object across renders by design, but the lint rule
@@ -7976,6 +8041,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       // Cancelled waits settle immediately; their finally blocks must not
       // replay a queued connect into a Provider that has just unmounted.
       pendingConnectRequests.clear()
+      for (const [key, attempt] of accountReconnects) {
+        attempt.cancelled = true
+        abandonedKeys.add(key)
+      }
       for (const owner of Array.from(hydrationOwners.values())) {
         owner.cancel()
       }
@@ -8189,13 +8258,34 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       agentType: AgentType,
       workingDir?: string,
       sessionId?: string,
-      conversationId?: number
+      conversationId?: number,
+      requireExistingSession?: true
     ) => {
+      const switching = accountReconnectsRef.current.get(contextKey)
+      if (!requireExistingSession && switching && !switching.cancelled) {
+        const lastRequest = lastConnectParamsRef.current.get(contextKey)
+        if (
+          lastRequest?.agentType === agentType &&
+          lastRequest.sessionId === sessionId
+        ) {
+          await switching.result
+          return
+        }
+        switching.cancelled = true
+      }
+      const remembered = lastConnectParamsRef.current.get(contextKey)
+      if (
+        remembered?.agentType === agentType &&
+        remembered.sessionId === sessionId
+      ) {
+        requireExistingSession ??= remembered.requireExistingSession
+      }
       const request: ConnectRequest = {
         agentType,
         workingDir,
         sessionId,
         conversationId,
+        requireExistingSession,
       }
       // Remember BEFORE the in-flight early return and before the preflight can
       // throw: a connect that never produced a store entry is precisely when
@@ -8210,6 +8300,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         setConnectPending(contextKey, {
           agentType,
           workingDir: workingDir ?? null,
+          ...(requireExistingSession ? { requireExistingSession } : {}),
         })
         setConnectError(contextKey, null)
         return
@@ -8225,6 +8316,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       setConnectPending(contextKey, {
         agentType,
         workingDir: workingDir ?? null,
+        ...(requireExistingSession ? { requireExistingSession } : {}),
       })
       // A new attempt retires the last one's failure: the heart gives way to
       // the `connecting` state and turns red again only if THIS attempt fails
@@ -8398,7 +8490,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         // {agent}-{convId}"), and the orphaned connection holds the
         // in-flight live state (live_message, pending_permission, etc.)
         // that we want to preserve across the remount.
-        if (!existing && sessionId) {
+        if (!requireExistingSession && !existing && sessionId) {
           let orphanKey: string | null = null
           let orphanConn: ConnectionState | null = null
           for (const [key, conn] of storeRef.current.connections) {
@@ -8468,7 +8560,11 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         // streaming). Only for real persisted conversations (id > 0) — a
         // brand-new conversation has no live owner yet, so we spawn + own.
         // Best-effort: a discovery failure falls through to the owner spawn.
-        if (conversationId != null && conversationId > 0) {
+        if (
+          !requireExistingSession &&
+          conversationId != null &&
+          conversationId > 0
+        ) {
           let discovered: ConversationConnectionInfo | null = null
           try {
             // Pass sessionId so discovery can fall back to external_id when the
@@ -8563,7 +8659,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           sessionId,
           savedPrefs.modeId,
           savedPrefs.configValues,
-          conversationId != null && conversationId > 0 ? conversationId : null
+          conversationId != null && conversationId > 0 ? conversationId : null,
+          ...(requireExistingSession ? ([requireExistingSession] as const) : [])
         )
 
         // If disconnect was requested while connect was in flight, tear down
@@ -8758,11 +8855,15 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
                   pendingRequest.agentType,
                   pendingRequest.workingDir,
                   pendingRequest.sessionId,
-                  pendingRequest.conversationId
+                  pendingRequest.conversationId,
+                  pendingRequest.requireExistingSession
                 )
                 .catch(() => {})
             })
           }
+        }
+        if (canReconnectAccount(storeRef.current.connections.get(contextKey))) {
+          queueMicrotask(() => startAccountReconnectRef.current?.(contextKey))
         }
       }
     },
@@ -8794,7 +8895,14 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   )
 
   const disconnect = useCallback(
-    async (contextKey: string, onlyIfIdle = false): Promise<boolean> => {
+    async (
+      contextKey: string,
+      onlyIfIdle = false,
+      accountReconnect?: AccountReconnect
+    ): Promise<boolean> => {
+      const switching = accountReconnectsRef.current.get(contextKey)
+      if (switching && switching !== accountReconnect)
+        switching.cancelled = true
       pendingConnectRequestsRef.current.delete(contextKey)
       // Whatever the surface does next — close, switch agent, reconnect — the
       // last attempt's failure no longer describes it.
@@ -8863,10 +8971,23 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
           : acpDisconnect(conn.connectionId)
       ).catch((error: unknown) => {
         if (isConnectionGoneError(error)) return
+        // 自动切号要保留原连接 ID，供手动重试再次确认断开。
+        if (accountReconnect) throw error
         console.warn("[Acp] backend teardown failed, releasing locally:", error)
         tornDown = false
       })
       if (released === false) return false
+      if (accountReconnect) {
+        const latest = storeRef.current.connections.get(contextKey)
+        if (latest && latest.connectionId !== conn.connectionId) return false
+        if (tornDown && !accountReconnect.cancelled) {
+          setConnectPending(contextKey, {
+            agentType: conn.agentType,
+            workingDir: conn.workingDir,
+            requireExistingSession: true,
+          })
+        }
+      }
       releaseConnectionRoute(conn.connectionId, contextKey)
       teardownAttachSubscription(contextKey)
       lastActivityRef.current.delete(contextKey)
@@ -8879,6 +9000,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       dispatch,
       releaseConnectionRoute,
       retireTurnFailures,
+      setConnectPending,
       setConnectError,
       teardownAttachSubscription,
     ]
@@ -8932,6 +9054,87 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
     [connect, disconnect]
   )
 
+  const startAccountReconnect = useCallback(
+    (contextKey: string, retry = false): Promise<boolean> | undefined => {
+      const current = accountReconnectsRef.current.get(contextKey)
+      if (current) return current.result
+      const conn = storeRef.current.connections.get(contextKey)
+      if (!conn?.sessionId || !canReconnectAccount(conn, retry)) return
+      if (connectingKeysRef.current.has(contextKey)) return
+      if (!retry && storeRef.current.connectErrors.has(contextKey)) return
+
+      const { connectionId, agentType, workingDir, sessionId } = conn
+      const conversationId =
+        lastConnectParamsRef.current.get(contextKey)?.conversationId
+      let refusedWhileBusy = false
+      const attempt: AccountReconnect = {
+        cancelled: false,
+        result: Promise.resolve()
+          .then(async () => {
+            const live = storeRef.current.connections.get(contextKey)
+            if (
+              attempt.cancelled ||
+              live?.connectionId !== connectionId ||
+              !canReconnectAccount(live, retry)
+            )
+              return false
+
+            try {
+              if (
+                live.status !== "disconnected" &&
+                !(await disconnect(contextKey, true, attempt))
+              ) {
+                // 后端可在加锁期间暂时拒绝断开，此时前端不一定再收到状态事件。
+                refusedWhileBusy = true
+                await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+                return false
+              }
+            } catch {
+              if (attempt.cancelled) return false
+              const info = {
+                agentType,
+                title: t("connectFailedTitle", {
+                  agent: getAgentLabel(agentType),
+                }),
+                detail: tChat("configStale.accountDisconnectFailed"),
+                opensAgentSettings: false,
+              }
+              setConnectError(contextKey, info)
+              notifyConnectError(contextKey, info)
+              return false
+            }
+            if (attempt.cancelled) return false
+            await connect(
+              contextKey,
+              agentType,
+              workingDir ?? undefined,
+              sessionId,
+              conversationId,
+              true
+            )
+            return true
+          })
+          .catch(() => false)
+          .finally(() => {
+            accountReconnectsRef.current.delete(contextKey)
+            const latest = storeRef.current.connections.get(contextKey)
+            if (
+              !attempt.cancelled &&
+              (refusedWhileBusy || latest !== conn) &&
+              canReconnectAccount(latest)
+            ) {
+              queueMicrotask(() =>
+                startAccountReconnectRef.current?.(contextKey)
+              )
+            }
+          }),
+      }
+      accountReconnectsRef.current.set(contextKey, attempt)
+      return attempt.result
+    },
+    [connect, disconnect, notifyConnectError, setConnectError, t, tChat]
+  )
+
   // Params a reconnect would use: the LIVE connection wins (it carries what the
   // backend actually resolved — notably a sessionId minted after connect), with
   // the remembered request filling in what the store doesn't hold
@@ -8951,6 +9154,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         workingDir: conn?.workingDir ?? remembered?.workingDir ?? undefined,
         sessionId: conn?.sessionId ?? remembered?.sessionId ?? undefined,
         conversationId: remembered?.conversationId,
+        requireExistingSession: remembered?.requireExistingSession,
       }
     },
     []
@@ -9005,6 +9209,11 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
 
   const reconnect = useCallback(
     async (contextKey: string): Promise<boolean> => {
+      const accountReconnect = accountReconnectsRef.current.get(contextKey)
+      if (accountReconnect) return accountReconnect.result
+      if (needsAccountReconnect(storeRef.current.connections.get(contextKey))) {
+        return (await startAccountReconnect(contextKey, true)) ?? false
+      }
       // A connect() already in flight would SWALLOW this one: connect() parks a
       // same-parameter request as pending and its `finally` discards it as a
       // duplicate, so the button would spin once and change nothing — with no
@@ -9046,11 +9255,18 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         request.agentType,
         request.workingDir,
         request.sessionId,
-        request.conversationId
+        request.conversationId,
+        request.requireExistingSession
       )
       return true
     },
-    [connect, disconnect, resolveReconnectRequest, waitForConnectSettled]
+    [
+      connect,
+      disconnect,
+      resolveReconnectRequest,
+      startAccountReconnect,
+      waitForConnectSettled,
+    ]
   )
 
   // Synced in a layout effect rather than during render. Every reader runs
@@ -9059,6 +9275,10 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     connectRef.current = connect
     reconnectRef.current = reconnect
+    startAccountReconnectRef.current = startAccountReconnect
+    return () => {
+      startAccountReconnectRef.current = null
+    }
   })
 
   const dismissConfigStale = useCallback(
@@ -9076,6 +9296,9 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
   )
 
   const disconnectAll = useCallback(async () => {
+    for (const attempt of accountReconnectsRef.current.values()) {
+      attempt.cancelled = true
+    }
     const promises: Promise<void>[] = []
     cancelAllHydrationEchoes()
     pendingConnectRequestsRef.current.clear()
@@ -9172,6 +9395,14 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
         await Promise.allSettled(pendingSetters)
       }
       const conn = storeRef.current.connections.get(contextKey)
+      if (
+        accountReconnectsRef.current.has(contextKey) ||
+        needsAccountReconnect(conn)
+      ) {
+        startAccountReconnect(contextKey)
+        // 沿用会话的忙碌回队逻辑，等原会话恢复后再发这条消息。
+        throw new TurnBusyError()
+      }
       // Resolves whether the prompt went out: `false` when there is no
       // connection to send it on (a reconnect removed it meanwhile).
       if (!conn) {
@@ -9203,7 +9434,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       }
       return true
     },
-    [markConnectionGone]
+    [markConnectionGone, startAccountReconnect]
   )
 
   // Never writes the new-conversation default: this mostly runs as a send's
@@ -9622,6 +9853,8 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       disconnect,
       disconnectIfIdle,
       disconnectAll,
+      clearRecoveredQuestion: (contextKey) =>
+        dispatch({ type: "CLEAR_PENDING_QUESTION", contextKey }),
       sendPrompt,
       setMode,
       setConfigOption,
@@ -9658,6 +9891,7 @@ export function AcpConnectionsProvider({ children }: { children: ReactNode }) {
       disconnect,
       disconnectIfIdle,
       disconnectAll,
+      dispatch,
       sendPrompt,
       setMode,
       setConfigOption,

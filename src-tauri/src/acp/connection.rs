@@ -579,7 +579,7 @@ const ANTIGRAVITY_GATEWAY_ENV_VARS: &[&str] = &[
 /// So such a launch carries none of the Google credentials
 /// ([`apply_antigravity_env_policy`]) and switches the cached method back to
 /// Google sign-in when it is anything else ([`antigravity_gateway_auth_method`]).
-fn antigravity_gateway_bound(runtime_env: &BTreeMap<String, String>) -> bool {
+pub(crate) fn antigravity_gateway_bound(runtime_env: &BTreeMap<String, String>) -> bool {
     runtime_env
         .get(ANTIGRAVITY_GATEWAY_URL_ENV)
         .is_some_and(|url| !url.trim().is_empty())
@@ -769,7 +769,7 @@ fn antigravity_gemini_dir_arg_with_inherited(
 ///
 /// 当 `antigravity_gemini_dir_arg` 传入了显式目录时直接使用该目录；
 /// 否则 `agy acp` 默认使用子进程家目录下的 `.gemini`。
-fn resolve_antigravity_launch_gemini_home(
+pub(crate) fn resolve_antigravity_launch_gemini_home(
     runtime_env: &BTreeMap<String, String>,
 ) -> Option<PathBuf> {
     resolve_antigravity_launch_gemini_home_with_inherited(
@@ -1640,6 +1640,7 @@ pub struct AgentConnection {
     /// recomputed fingerprint after a settings save tells us whether the session
     /// has drifted onto stale config. Immutable for the connection's lifetime.
     pub config_fingerprint: String,
+    pub(crate) antigravity_account: Option<super::antigravity_account::LaunchAccount>,
     /// The most recent fingerprint seen by `refresh_connection_staleness`.
     /// Tracks "did anything change since we last looked" so a second settings
     /// save re-emits `SessionConfigStale` (re-showing a dismissed banner) while a
@@ -2755,6 +2756,7 @@ pub struct SpawnSeed {
     pub cli_root: Option<crate::cli_run::RootSeed>,
     /// The personal agent's own connection.
     pub personal_agent: bool,
+    pub(crate) require_existing_session: bool,
 }
 
 /// Spawn an ACP agent process and run the connection loop in a background task.
@@ -2779,7 +2781,7 @@ pub async fn spawn_agent_connection(
     delegation_injection: Option<DelegationInjection>,
     terminal_shell_config: TerminalShellRuntimeConfig,
     seed: SpawnSeed,
-) -> Result<tokio::sync::oneshot::Receiver<()>, AcpError> {
+) -> Result<tokio::sync::oneshot::Receiver<Result<(), String>>, AcpError> {
     // Use the same cwd for launch settings, the subprocess and session/new.
     let launch_cwd = resolve_working_dir(working_dir.as_deref());
     // Create the authoritative session state up front. Subsequent emit_with_state
@@ -3022,6 +3024,10 @@ pub async fn spawn_agent_connection(
     // settings save can be compared against it to detect a stale running session.
     let config_fingerprint =
         crate::commands::acp::fingerprint_config(agent_type, &runtime_env);
+    let antigravity_account = (agent_type == AgentType::Antigravity)
+        .then(|| super::antigravity_account::account_path(&runtime_env, &launch_cwd))
+        .flatten()
+        .map(super::antigravity_account::LaunchAccount::new);
 
     // Insert the entry BEFORE spawning the background task so that a
     // fast-failing `run_connection` can never remove it before it was
@@ -3039,6 +3045,7 @@ pub async fn spawn_agent_connection(
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             last_observed_fingerprint: config_fingerprint.clone(),
             config_fingerprint,
+            antigravity_account,
             child_pid,
         },
     );
@@ -3075,6 +3082,7 @@ pub async fn spawn_agent_connection(
             agent_type,
             working_dir,
             session_id,
+            seed.require_existing_session,
             cmd_rx,
             handshake,
             emitter_clone.clone(),
@@ -3129,6 +3137,11 @@ pub async fn spawn_agent_connection(
         }
 
         if let Err(e) = result {
+            if seed.require_existing_session {
+                if let Some(tx) = state_clone.write().await.session_started_tx.take() {
+                    let _ = tx.send(Err(e.to_string()));
+                }
+            }
             let code = e.code().map(String::from);
             emit_with_state(
                 &state_clone,
@@ -7244,7 +7257,7 @@ async fn emit_prompt_capabilities(
     .await;
 }
 
-fn resolve_working_dir(working_dir: Option<&str>) -> PathBuf {
+pub(crate) fn resolve_working_dir(working_dir: Option<&str>) -> PathBuf {
     match working_dir {
         Some(dir) => {
             let path = PathBuf::from(dir);
@@ -8931,6 +8944,7 @@ async fn run_connection(
     agent_type: AgentType,
     working_dir: Option<String>,
     session_id: Option<String>,
+    require_existing_session: bool,
     mut cmd_rx: mpsc::Receiver<ConnectionCommand>,
     // `AgentConnection::handshake`: once cancelled, every wait on the agent
     // that establishes the session gives up.
@@ -9863,14 +9877,16 @@ async fn run_connection(
             // selectors and enable sending while the session initialises.
             // Prompts sent before run_conversation_loop are buffered in
             // the cmd_rx channel and processed as soon as the loop starts.
-            emit_with_state(
-                &state,
-                &emitter_clone,
-                AcpEvent::StatusChanged {
-                    status: ConnectionStatus::Connected,
-                },
-            )
-            .await;
+            if !require_existing_session {
+                emit_with_state(
+                    &state,
+                    &emitter_clone,
+                    AcpEvent::StatusChanged {
+                        status: ConnectionStatus::Connected,
+                    },
+                )
+                .await;
+            }
 
             // Fixed for the connection, so every session request below names
             // the same Claude settings (see `claude_raw_sdk_session_meta`).
@@ -10314,6 +10330,33 @@ async fn run_connection(
                         .await
                     }
                     Err(e) => {
+                        if require_existing_session {
+                            let message = agent_error_text(&e);
+                            emit_with_state(
+                                &state,
+                                &emitter_clone,
+                                AcpEvent::SessionLoadFailed {
+                                    session_id: sid,
+                                    message: message.clone(),
+                                    code: classify_session_load_error(&e)
+                                        .unwrap_or("session_load_failed")
+                                        .to_string(),
+                                },
+                            )
+                            .await;
+                            emit_with_state(
+                                &state,
+                                &emitter_clone,
+                                AcpEvent::StatusChanged {
+                                    status: ConnectionStatus::Error,
+                                },
+                            )
+                            .await;
+                            if let Some(tx) = state.write().await.session_started_tx.take() {
+                                let _ = tx.send(Err(message));
+                            }
+                            return Ok(());
+                        }
                         // session/load failed. Classify it: an unrecoverable
                         // historical session — the agent has no record of it
                         // (ResourceNotFound, -32002) or the agent process/session
@@ -10579,6 +10622,10 @@ async fn run_connection(
                     }
                 }
             } else {
+                if require_existing_session {
+                    return Err(agent_client_protocol::Error::invalid_params()
+                        .data("an existing session ID is required"));
+                }
                 // Create new session
                 let (new_resp, models_raw) = retry_session_establishment(
                     &handshake,
@@ -41793,6 +41840,7 @@ mod tests {
         fail_session_new: bool,
         /// Advertise `loadSession` and answer session/load with this ACP error.
         load_error: Option<serde_json::Value>,
+        load_supported: bool,
         /// Advertise `session/resume` and answer it with this ACP error.
         resume_error: Option<serde_json::Value>,
         /// Hold `session/prompt` until `session/cancel`, then answer it
@@ -41863,9 +41911,10 @@ mod tests {
                 permission_on_inserted,
                 steering_outcome,
                 load_error,
+                load_supported,
                 resume_error,
             } = script;
-            let advertises_load = load_error.is_some();
+            let advertises_load = load_supported || load_error.is_some();
             let advertises_resume = resume_error.is_some();
             let (seen_tx, seen) = mpsc::unbounded_channel();
             let (init_seen, new_seen, load_seen, resume_seen, prompt_seen) = (
@@ -42165,7 +42214,7 @@ mod tests {
             client_end: agent_client_protocol::Channel,
             agent_type: AgentType,
         ) -> Self {
-            Self::start_with_session(client_end, agent_type, None).await
+            Self::start_with_session(client_end, agent_type, None, false).await
         }
 
         /// [`Self::start`] for a conversation that already has the agent
@@ -42174,13 +42223,14 @@ mod tests {
             client_end: agent_client_protocol::Channel,
             session_id: Option<&str>,
         ) -> Self {
-            Self::start_with_session(client_end, AgentType::OpenClaw, session_id).await
+            Self::start_with_session(client_end, AgentType::OpenClaw, session_id, false).await
         }
 
         async fn start_with_session(
             client_end: agent_client_protocol::Channel,
             agent_type: AgentType,
             session_id: Option<&str>,
+            require_existing_session: bool,
         ) -> Self {
             let session_id = session_id.map(str::to_string);
             let dir = tempfile::tempdir().expect("tempdir");
@@ -42208,6 +42258,7 @@ mod tests {
                         agent_type,
                         Some(cwd.to_string_lossy().into_owned()),
                         session_id,
+                        require_existing_session,
                         cmd_rx,
                         run_handshake,
                         EventEmitter::Noop,
@@ -43409,6 +43460,79 @@ mod tests {
             )),
             "{emitted:#?}"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn strict_existing_session_never_falls_back_to_new() {
+        let unknown_error = serde_json::json!({"code": -32603, "message": "unclassified"});
+        for (session, script, expected) in [
+            (None, HandshakeScript::default(), vec!["initialize"]),
+            (Some("s-old"), HandshakeScript::default(), vec!["initialize"]),
+            (
+                Some("s-old"),
+                HandshakeScript {
+                    load_error: Some(unknown_error.clone()),
+                    resume_error: Some(unknown_error.clone()),
+                    ..Default::default()
+                },
+                vec!["initialize", "session/resume", "session/load"],
+            ),
+        ] {
+            let (client, agent_end) = agent_client_protocol::Channel::duplex();
+            let mut agent = HandshakeAgent::start(agent_end, script);
+            let run = HandshakeRun::start_with_session(client, AgentType::OpenClaw, session, true)
+                .await;
+            let (ended, events) = run.ended().await;
+            let mut requests = Vec::new();
+            while let Ok(request) = agent.seen.try_recv() {
+                requests.push(request);
+            }
+            assert_eq!(requests, expected);
+            if let Some(sid) = session {
+                assert!(ended.is_ok());
+                assert!(events.iter().any(|event| matches!(
+                    event,
+                    AcpEvent::SessionLoadFailed { session_id, .. } if session_id == sid
+                )));
+            } else {
+                assert!(ended.is_err());
+            }
+            agent.closed().await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn strict_existing_session_can_load_the_same_id_after_resume_fails() {
+        let (client, agent_end) = agent_client_protocol::Channel::duplex();
+        let mut agent = HandshakeAgent::start(
+            agent_end,
+            HandshakeScript {
+                load_supported: true,
+                resume_error: Some(serde_json::json!({"code": -32601, "message": "not implemented"})),
+                ..Default::default()
+            },
+        );
+        let mut run = HandshakeRun::start_with_session(client, AgentType::OpenClaw, Some("s-old"), true)
+            .await;
+        for expected in ["initialize", "session/resume", "session/load"] {
+            assert_eq!(agent.next_request().await, expected);
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if matches!(
+                    &run.events.recv().await.unwrap().payload,
+                    AcpEvent::SessionStarted { session_id } if session_id == "s-old"
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        run.cmd_tx.send(ConnectionCommand::Disconnect).await.unwrap();
+        assert!(run.ended().await.0.is_ok());
+        assert!(agent.seen.try_recv().is_err());
+        agent.closed().await;
     }
 
     /// A [`HandshakeAgent`] that starts a terminal while opening the session,

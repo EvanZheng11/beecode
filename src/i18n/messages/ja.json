@@ -4515,6 +4515,8 @@
         "noSelection": "選択なし"
       },
       "configStale": {
+        "accountPending": "Antigravity アカウントが切り替わりました。このチャットは処理が終わり次第、再接続します。",
+        "accountDisconnectFailed": "以前の Antigravity 接続を切断できませんでした。再試行してこのチャットを再開してください。",
         "agentConfigTitle": "エージェント設定が更新されました",
         "modelProviderTitle": "モデルプロバイダーが更新されました",
         "description": "このセッションは以前の設定のままです。再接続すると適用されます（会話履歴は保持されます）。",

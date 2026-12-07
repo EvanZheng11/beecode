@@ -6519,7 +6519,7 @@ export type AcpEvent =
 
 /** Which settings surface drifted (mirror of Rust `ConfigStaleKind`), used to
  *  word the "restart to apply" banner. */
-export type ConfigStaleKind = "agent_config" | "model_provider"
+export type ConfigStaleKind = "agent_config" | "model_provider" | "account"
 
 /** A block of a broadcast user prompt (mirror of Rust `UserMessageBlock`).
  *  Narrower than the persisted `ContentBlock`: only what a viewer needs to
@@ -6963,6 +6963,7 @@ export interface LiveSessionSnapshot {
   config_stale?: boolean
   /** Which settings surface drifted; present only while `config_stale`. */
   config_stale_kind?: ConfigStaleKind | null
+  account_config_stale?: boolean
   /** Latest agent/runtime error recoverable after reconnect. */
   last_error?: SessionLastError | null
   /** AIR typed session failure table — resolved entries and their revision

@@ -135,6 +135,7 @@ export interface UseConnectionReturn {
   configStaleKind: ConfigStaleKind | null
   /** Client-local: the user dismissed the stale banner for the current drift. */
   configStaleDismissed: boolean
+  accountSwitchPending: boolean
   /** True for a delegation-spawned child connection (broker-owned). The stale
    *  banner hides for these — the user can't restart a broker-owned process. */
   isDelegationChild: boolean
@@ -355,6 +356,12 @@ export function useConnection(contextKey: string): UseConnectionReturn {
   const configStaleKind = connection?.configStaleKind ?? null
   const configStaleDismissed = connection?.configStaleDismissed ?? false
   const isDelegationChild = connection?.isDelegationChild ?? false
+  const accountSwitchPending =
+    (connectPending?.agentType === "antigravity" &&
+      connectPending.requireExistingSession === true) ||
+    (connection?.accountConfigStale === true &&
+      !connection?.isViewer &&
+      !isDelegationChild)
   const backgroundOutstanding = connection?.backgroundOutstanding ?? 0
   const backgroundTasks = connection?.backgroundTasks ?? EMPTY_BACKGROUND_TASKS
   const delegatedChildren =
@@ -496,6 +503,7 @@ export function useConnection(contextKey: string): UseConnectionReturn {
       configStale,
       configStaleKind,
       configStaleDismissed,
+      accountSwitchPending,
       isDelegationChild,
       backgroundOutstanding,
       backgroundTasks,
@@ -552,6 +560,7 @@ export function useConnection(contextKey: string): UseConnectionReturn {
       configStale,
       configStaleKind,
       configStaleDismissed,
+      accountSwitchPending,
       isDelegationChild,
       backgroundOutstanding,
       backgroundTasks,

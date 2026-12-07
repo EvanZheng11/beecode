@@ -44,17 +44,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          run_install: false
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: "pnpm"
-
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -66,6 +55,20 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
           shared-key: "aarch64-apple-darwin"
+
+      # Rust 缓存精确命中时不会安装前端依赖，此时也不初始化 pnpm 缓存。
+      - name: Setup pnpm
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Setup Node
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: "pnpm"
 
       - name: Install frontend dependencies
         if: steps.rust-cache.outputs.cache-hit != 'true'

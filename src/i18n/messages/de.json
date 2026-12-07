@@ -4515,6 +4515,8 @@
         "noSelection": "Keine Auswahl"
       },
       "configStale": {
+        "accountPending": "Das Antigravity-Konto wurde gewechselt. Dieser Chat verbindet sich im Leerlauf neu.",
+        "accountDisconnectFailed": "Die bisherige Antigravity-Verbindung konnte nicht getrennt werden. Versuche es erneut, um diesen Chat fortzusetzen.",
         "agentConfigTitle": "Agent-Einstellungen aktualisiert",
         "modelProviderTitle": "Modellanbieter aktualisiert",
         "description": "Diese Sitzung verwendet weiterhin die bisherige Konfiguration. Zum Anwenden neu verbinden (der Gesprächsverlauf bleibt erhalten).",

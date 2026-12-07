@@ -12544,6 +12544,7 @@ pub(crate) async fn spawn_with_conversation_selection(
     conversation_id: Option<i32>,
     client_mode_id: Option<String>,
     client_config_values: BTreeMap<String, String>,
+    require_existing_session: bool,
 ) -> Result<String, AcpError> {
     let spawned = spawn_and_bind_conversation_selection(
         manager,
@@ -12557,6 +12558,7 @@ pub(crate) async fn spawn_with_conversation_selection(
         conversation_id,
         client_mode_id,
         client_config_values,
+        require_existing_session,
     )
     .await?;
     spawned.bound?;
@@ -12592,6 +12594,7 @@ pub(crate) async fn spawn_and_bind_conversation_selection(
     conversation_id: Option<i32>,
     client_mode_id: Option<String>,
     client_config_values: BTreeMap<String, String>,
+    require_existing_session: bool,
 ) -> Result<SpawnedConversationConnection, AcpError> {
     let selection = resolve_connect_selection(
         db,
@@ -12604,7 +12607,7 @@ pub(crate) async fn spawn_and_bind_conversation_selection(
     )
     .await;
     let connection_id = manager
-        .spawn_agent(
+        .spawn_agent_seeded(
             agent_type,
             working_dir,
             session_id,
@@ -12613,8 +12616,13 @@ pub(crate) async fn spawn_and_bind_conversation_selection(
             emitter,
             selection.mode_id.clone(),
             selection.config_values.clone(),
+            crate::acp::connection::SpawnSeed {
+                require_existing_session,
+                ..Default::default()
+            },
         )
-        .await?;
+        .await?
+        .connection_id;
     // Before returning, so a setter right after connect finds the binding.
     let bound = match selection.row_id {
         Some(row_id) => {
@@ -12774,6 +12782,7 @@ pub async fn acp_connect(
     preferred_mode_id: Option<String>,
     preferred_config_values: Option<BTreeMap<String, String>>,
     conversation_id: Option<i32>,
+    require_existing_session: Option<bool>,
     manager: State<'_, ConnectionManager>,
     db: State<'_, AppDatabase>,
     app_handle: tauri::AppHandle,
@@ -12810,6 +12819,7 @@ pub async fn acp_connect(
         conversation_id,
         preferred_mode_id,
         preferred_config_values.unwrap_or_default(),
+        require_existing_session.unwrap_or_default(),
     )
     .await?;
     if let Err(e) = spawned.bound {

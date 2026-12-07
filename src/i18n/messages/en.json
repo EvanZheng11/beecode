@@ -4515,6 +4515,8 @@
         "noSelection": "No selection"
       },
       "configStale": {
+        "accountPending": "Antigravity account changed. This chat will reconnect when idle.",
+        "accountDisconnectFailed": "Could not stop the previous Antigravity connection. Retry to resume this chat.",
         "agentConfigTitle": "Agent settings updated",
         "modelProviderTitle": "Model provider updated",
         "description": "This session is still using its previous configuration. Reconnect to apply — your conversation history is kept.",

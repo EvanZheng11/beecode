@@ -1495,6 +1495,12 @@ mod tauri_app {
                     Err(err) => tracing::error!("[WEB] failed to load auto-start config: {err}"),
                 }
 
+                tauri::async_runtime::spawn(crate::acp::antigravity_account::watch(
+                    app.state::<ConnectionManager>().clone_ref(),
+                    db::AppDatabase { conn: db.conn.clone() },
+                    effective_data_dir.clone(),
+                ));
+
                 // Spawn the idle sweep so connections abandoned without an
                 // explicit disconnect (e.g. window/tab closed without
                 // teardown, panic survivors) are reaped. Override the

@@ -477,11 +477,10 @@ describe("ConversationDetailPanel chat-mode send path", () => {
     expect(block).not.toContain("mqEnqueue")
   })
 
-  it("gates the chat-draft composer on a live connection (no offline compose)", () => {
-    // allowOfflineCompose let the user send before connecting, which is what
-    // parked the first prompt in the never-flushed queue. The composer now
-    // waits for `connected` like a normal conversation.
-    expect(source).not.toContain("allowOfflineCompose")
+  it("只在已有 Antigravity 会话切号时允许重连期间排队", () => {
+    expect(source.match(/allowOfflineCompose=\{[^}]+\}/g)).toEqual([
+      "allowOfflineCompose={accountSwitchPending}",
+    ])
   })
 
   it("surfaces a non-silent error when the eager scratch-dir prepare fails", () => {
@@ -549,8 +548,11 @@ describe("ConversationDetailPanel send-path hardening", () => {
     expect(deps.split(",").map((dep) => dep.trim())).toContain(
       "appendingQueuedId"
     )
-    expect(effectWithDeps).toContain("if (waitingForAnswer) return")
-    expect(effectWithDeps).toMatch(/waitingForAnswer,\s*runtimeSyncState/)
+    expect(source).toMatch(
+      /waitingForAnswer \|\| questionTimedOut \|\| accountSwitchPending/
+    )
+    expect(effectWithDeps).toContain("if (queueBlocked) return")
+    expect(effectWithDeps).toMatch(/queueBlocked,\s*runtimeSyncState/)
 
     const appendStart = source.indexOf(
       "const handleAppendQueuedAsFeedback = useCallback"

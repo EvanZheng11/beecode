@@ -1087,7 +1087,8 @@ jobs:
             target: "aarch64-unknown-linux-gnu"
             artifact: "beecode-server-linux-arm64"
           - name: "macOS x64"
-            runner: "macos-latest"
+            # x64 服务器使用原生 Intel runner，给 arm64 安装包和验签留出容量。
+            runner: "macos-15-intel"
             target: "x86_64-apple-darwin"
             artifact: "beecode-server-darwin-x64"
           - name: "macOS arm64"
@@ -1231,22 +1232,17 @@ jobs:
           echo "已生成 computer-use 双向验签条件（证书 SHA-1 指纹：${sha1}）。"
 
       - name: Build server + codeg-mcp companion + computer-use helper + codeg-cli
-
         working-directory: src-tauri
-        # `codeg-mcp` is the stdio MCP companion the runtime injects per
-        # session (see acp/delegation/companion.rs). Built with the same
-        # `--no-default-features --target` flags as the server so it shares
-        # the cross-compile env (Linux arm64) without dragging in tauri
-        # runtime deps. Each binary target needs its own feature (Cargo.toml).
+        # 四个二进制共享一次 Rust 库和依赖编译。显式列出产物和所需 feature，
+        # 保持服务器构建不启用 Tauri，并沿用同一套交叉编译和签名环境。
         # helper 保持随服务器分发；macOS 在编译期锚定自签名证书的双向验签
         # 条件（computer-use 保留），其他平台仍仅在桌面会话设置
         # CODEG_COMPUTER_USE=1 时启用。
-        # codeg-cli 是命令行客户端（codeg-cli run），供服务器本机的 CI 与脚本使用，也可通过 --url 连接。
-        run: |
-          cargo build --release --bin codeg-server --no-default-features --features server-bin --target ${{ matrix.target }}
-          cargo build --release --bin codeg-mcp --no-default-features --features mcp-bin --target ${{ matrix.target }}
-          cargo build --release --bin codeg-computer-helper --no-default-features --features computer-helper --target ${{ matrix.target }}
-          cargo build --release --bin codeg-cli --no-default-features --features cli-bin --target ${{ matrix.target }}
+        run: >-
+          cargo build --locked --release --no-default-features
+          --features server-bin,mcp-bin,computer-helper,cli-bin
+          --bin codeg-server --bin codeg-mcp --bin codeg-computer-helper --bin codeg-cli
+          --target ${{ matrix.target }}
 
       # 固定证书和标识使 macOS 权限授权跨更新保持稳定，避免 ad-hoc 签名随构建改变。
       # 沿用已配置的自签名证书；helper 标识与编译期双向验签条件保持一致。

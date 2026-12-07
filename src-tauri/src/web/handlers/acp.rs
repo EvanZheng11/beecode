@@ -78,6 +78,20 @@ pub struct AcpConnectParams {
     /// clients omit it and fall back to the session-id lookup.
     #[serde(default)]
     pub conversation_id: Option<i32>,
+    #[serde(default)]
+    pub require_existing_session: bool,
+}
+
+#[cfg(test)]
+#[test]
+fn strict_existing_session_web_connect_defaults_off_and_accepts_camel_case() {
+    let mut body = serde_json::json!({"agentType": "antigravity", "sessionId": "original"});
+    let params: AcpConnectParams = serde_json::from_value(body.clone()).unwrap();
+    assert!(!params.require_existing_session);
+    body["requireExistingSession"] = true.into();
+    let params: AcpConnectParams = serde_json::from_value(body).unwrap();
+    assert!(params.require_existing_session);
+    assert_eq!(params.session_id.as_deref(), Some("original"));
 }
 
 pub async fn acp_connect(
@@ -116,6 +130,7 @@ pub async fn acp_connect(
         params.conversation_id,
         params.preferred_mode_id,
         params.preferred_config_values.unwrap_or_default(),
+        params.require_existing_session,
     )
     .await
     .map_err(|e| AppCommandError::task_execution_failed(e.to_string()))?;

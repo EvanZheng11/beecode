@@ -68,7 +68,7 @@ const usePanelQueueActions = runInNewContext(
       feedback, feedbackSteer, appendingQueuedIdRef, appendingQueuedId,
       editInFlight, editInFlightRef,
       setAppendingQueuedId, notify, toErrorMessage, buildSteerPayload, tabId, tCmp,
-      connectionReady, connectionReadyRef, waitingForAnswer, questionTimedOut, queueBlockedRef, runtimeSyncState, flushRetryDelayMs,
+      connectionReady, connectionReadyRef, queueBlocked, queueBlockedRef, runtimeSyncState, flushRetryDelayMs,
       lastFlushBounceAtRef, autoSendQueueRef, handleSendRef, selectedModeIdRef,
       setTimeout, clearTimeout }) {
       ${source.slice(handlerStart, handlerEnd)}
@@ -113,6 +113,7 @@ function useQueuePanelHarness({
   connectionReady = false,
   waitingForAnswer = false,
   questionTimedOut = false,
+  accountSwitchPending = false,
 } = {}) {
   const queue = useMessageQueue()
   const feedback = useSessionFeedback({
@@ -131,11 +132,13 @@ function useQueuePanelHarness({
   const appendingQueuedIdRef = useRef<string | null>(null)
   const editInFlightRef = useRef(false)
   const connectionReadyRef = useRef(connectionReady)
-  const queueBlockedRef = useRef(waitingForAnswer || questionTimedOut)
+  const queueBlocked =
+    waitingForAnswer || questionTimedOut || accountSwitchPending
+  const queueBlockedRef = useRef(queueBlocked)
   useLayoutEffect(() => {
     connectionReadyRef.current = connectionReady
-    queueBlockedRef.current = waitingForAnswer || questionTimedOut
-  }, [connectionReady, waitingForAnswer, questionTimedOut])
+    queueBlockedRef.current = queueBlocked
+  }, [connectionReady, queueBlocked])
   const lastFlushBounceAtRef = useRef(0)
   const autoSendQueueRef = useRef(queue.dequeue)
   const [flushSend] = useState(() => vi.fn())
@@ -162,8 +165,7 @@ function useQueuePanelHarness({
     tCmp,
     connectionReady,
     connectionReadyRef,
-    waitingForAnswer,
-    questionTimedOut,
+    queueBlocked,
     queueBlockedRef,
     runtimeSyncState: "idle",
     flushRetryDelayMs,
@@ -191,6 +193,7 @@ async function setup(connectionReady = false, waitingForAnswer = false) {
     connectionReady: boolean
     waitingForAnswer?: boolean
     questionTimedOut?: boolean
+    accountSwitchPending?: boolean
   } = { connectionReady, waitingForAnswer }
   const harness = renderHook(useQueuePanelHarness, {
     initialProps,
@@ -218,6 +221,26 @@ afterEach(() => {
 })
 
 describe("ConversationDetailPanel 追加队列反馈行为", () => {
+  it("切号期间保留带附件的队列，重连后按原顺序发送队首", async () => {
+    const { result, rerender } = await setup()
+    vi.useFakeTimers()
+    rerender({ connectionReady: true, accountSwitchPending: true })
+    act(() => vi.runOnlyPendingTimers())
+    expect(result.current.flushSend).not.toHaveBeenCalled()
+    expect(result.current.queue.queue.map((row) => row.draft)).toEqual([
+      nextDraft,
+      attachmentDraft,
+    ])
+    rerender({ connectionReady: true, accountSwitchPending: false })
+    act(() => vi.runOnlyPendingTimers())
+    expect(result.current.flushSend).toHaveBeenCalledExactlyOnceWith(
+      nextDraft,
+      "下一条模式",
+      { fromQueueFlush: true }
+    )
+    expect(result.current.queue.queue[0]?.draft).toEqual(attachmentDraft)
+  })
+
   it("耗尽撤卡后不自动发送且保留旧队列", async () => {
     const { result, rerender } = await setup(false, true)
     vi.useFakeTimers()

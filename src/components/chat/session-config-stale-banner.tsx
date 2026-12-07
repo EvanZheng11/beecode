@@ -45,6 +45,7 @@ export function SessionConfigStaleBanner({
     configStale,
     configStaleKind,
     configStaleDismissed,
+    accountSwitchPending,
     isViewer,
     isDelegationChild,
     status,
@@ -57,8 +58,19 @@ export function SessionConfigStaleBanner({
 
   // Owners only: viewers and delegation children don't own the backend process,
   // so "reconnect to apply" isn't theirs to do.
-  if (!configStale || configStaleDismissed || isViewer || isDelegationChild)
-    return null
+  if (isViewer || isDelegationChild) return null
+
+  if (accountSwitchPending) {
+    return (
+      <div
+        role="status"
+        className="border-b border-tone-info/30 bg-tone-info/10 px-3 py-2 text-xs text-tone-info"
+      >
+        <div className="mx-auto chat-content-w">{t("accountPending")}</div>
+      </div>
+    )
+  }
+  if (!configStale || configStaleDismissed) return null
 
   const turnInFlight = status === "prompting"
   // Spinner while our reconnect is in flight OR the connection is

@@ -24,6 +24,7 @@ This file provides guidance to Code Agent when working with code in this reposit
 | 委派子任务 → 标题栏 | 显示本次运行的实际模型和推理强度 | `src/components/message/sub-agent-session-dialog.test.tsx` |
 | 委派子任务 → 通知主智能体 | 按当前子任务 ID 请求通知并显示结果 | `src/components/message/sub-agent-session-dialog.test.tsx` |
 | 本地桌面输入框 → `@` → 远程 | 从连接逐层进入项目、资源类型和资源，并插入所选引用 | `src/components/chat/composer/suggestion/suggestion-popup.test.tsx` |
+| Cockpit Tools 切换 Antigravity 账号 → BeeCode 的 Antigravity 聊天 | 等回合和后台工作结束，按原会话 ID 自动恢复，待发消息等恢复后再发送，失败可重试 | `src/contexts/acp-connections-context.test.tsx`。用两个真实账号切换，核对原聊天的新请求使用新账号且保留上下文 |
 
 ## 项目概述
 

@@ -4515,6 +4515,8 @@
         "noSelection": "Sin selección"
       },
       "configStale": {
+        "accountPending": "La cuenta de Antigravity ha cambiado. El chat se reconectará cuando esté inactivo.",
+        "accountDisconnectFailed": "No se pudo cerrar la conexión anterior de Antigravity. Vuelve a intentarlo para continuar este chat.",
         "agentConfigTitle": "Configuración del agente actualizada",
         "modelProviderTitle": "Proveedor de modelo actualizado",
         "description": "Esta sesión sigue usando su configuración anterior. Vuelve a conectarte para aplicarla (se conserva el historial de la conversación).",

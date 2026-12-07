@@ -1178,6 +1178,8 @@ pub enum ConfigStaleKind {
     AgentConfig,
     /// A model provider row this agent is bound to (url / key / model) changed.
     ModelProvider,
+    /// Antigravity 的本地登录账号已变化。
+    Account,
 }
 
 /// A block of the user's submitted prompt, broadcast via [`AcpEvent::UserMessage`]

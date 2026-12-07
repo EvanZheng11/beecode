@@ -328,7 +328,8 @@ export async function acpConnect(
   /** The existing conversation this connect opens (a real row id). Its own
    *  stored selection then wins over the preferences above, which are only
    *  the new-conversation default (codeg#1179). */
-  conversationId?: number | null
+  conversationId?: number | null,
+  requireExistingSession?: true
 ): Promise<string> {
   // 启动前可能等待人工确认目录信任（后端最多等待 10 分钟）。
   // 为后续进程启动留余量，避免 Web 默认 60 秒先中断原连接任务。
@@ -341,6 +342,7 @@ export async function acpConnect(
       preferredModeId: preferredModeId ?? null,
       preferredConfigValues: preferredConfigValues ?? null,
       conversationId: conversationId ?? null,
+      ...(requireExistingSession ? { requireExistingSession } : {}),
     },
     { timeoutMs: 720_000 }
   )

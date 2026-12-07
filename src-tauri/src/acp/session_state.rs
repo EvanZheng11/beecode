@@ -672,7 +672,7 @@ pub struct SessionState {
     /// SessionStarted`; `None` thereafter (the signal is one-shot per
     /// connection). Lives only on the in-memory `SessionState`; not
     /// transmitted on the wire (`LiveSessionSnapshot` doesn't include it).
-    pub(crate) session_started_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    pub(crate) session_started_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
 
     // 事件锚点
     pub event_seq: u64,
@@ -994,6 +994,8 @@ pub struct SessionState {
     /// Which settings surface drifted, for the banner's wording. `Some` iff
     /// `config_stale`; reset to `None` when staleness clears.
     pub config_stale_kind: Option<ConfigStaleKind>,
+    /// 账号变化与普通配置变化独立，配置保存不能撤销待切号状态。
+    pub account_config_stale: bool,
 
     /// Last live ACP session title we actually emitted on this connection.
     /// Used to skip identical `session_info_update.title` repeats (CodeBuddy
@@ -1202,6 +1204,7 @@ impl SessionState {
             last_turn_ended_abnormally: false,
             config_stale: false,
             config_stale_kind: None,
+            account_config_stale: false,
             last_native_title: None,
             held_wire_title: None,
             wire_title_wake: Arc::new(tokio::sync::Notify::new()),
@@ -1260,7 +1263,9 @@ impl SessionState {
     /// more than once on the same state replaces the previous sender,
     /// silently dropping it — the contract is "exactly one install per
     /// connection lifetime" and that's what `spawn_agent_connection` does.
-    pub fn install_session_started_signal(&mut self) -> tokio::sync::oneshot::Receiver<()> {
+    pub fn install_session_started_signal(
+        &mut self,
+    ) -> tokio::sync::oneshot::Receiver<Result<(), String>> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.session_started_tx = Some(tx);
         rx
@@ -1463,7 +1468,7 @@ impl SessionState {
                 // Err only when the receiver dropped (timeout already
                 // fired in spawn_agent) — also a no-op.
                 if let Some(tx) = self.session_started_tx.take() {
-                    let _ = tx.send(());
+                    let _ = tx.send(Ok(()));
                 }
             }
             AcpEvent::StatusChanged { status } => {
@@ -1563,8 +1568,12 @@ impl SessionState {
                 self.config_options = Some(config_options.clone());
             }
             AcpEvent::SessionConfigStale { stale, kind } => {
-                self.config_stale = *stale;
-                self.config_stale_kind = if *stale { Some(*kind) } else { None };
+                if *kind == ConfigStaleKind::Account {
+                    self.account_config_stale = *stale;
+                } else {
+                    self.config_stale = *stale;
+                    self.config_stale_kind = if *stale { Some(*kind) } else { None };
+                }
             }
             AcpEvent::PromptCapabilities {
                 prompt_capabilities,
@@ -3103,6 +3112,7 @@ impl SessionState {
             composer_mode_id: self.composer_mode_id.clone(),
             config_stale: self.config_stale,
             config_stale_kind: self.config_stale_kind,
+            account_config_stale: self.account_config_stale,
             last_error: self.last_error.clone(),
             session_failures: self.session_failures.values().cloned().collect(),
             async_tasks: self.async_tasks.values().cloned().collect(),
@@ -3434,6 +3444,8 @@ pub struct LiveSessionSnapshot {
     /// byte-identical with the pre-feature wire shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_stale_kind: Option<ConfigStaleKind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub account_config_stale: bool,
     /// Most recent agent/runtime error for this live connection. Omitted when
     /// no error has occurred so older clients and common snapshots stay small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5302,7 +5314,7 @@ mod tests {
         // never hang if the signal logic regresses.
         let result = tokio::time::timeout(std::time::Duration::from_millis(50), rx).await;
         assert!(
-            matches!(result, Ok(Ok(()))),
+            matches!(result, Ok(Ok(Ok(())))),
             "rx must fire on SessionStarted; got {result:?}"
         );
     }
@@ -5320,7 +5332,7 @@ mod tests {
         });
         // The first send delivered; rx is consumed.
         let result = tokio::time::timeout(std::time::Duration::from_millis(50), rx).await;
-        assert!(matches!(result, Ok(Ok(()))));
+        assert!(matches!(result, Ok(Ok(Ok(())))));
     }
 
     #[tokio::test]

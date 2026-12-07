@@ -572,6 +572,299 @@ function hydrateSnapshot(
   })
 }
 
+describe("Antigravity 自动切号", () => {
+  async function connectAntigravity(viewer = false) {
+    if (viewer) {
+      h.acpFindConnectionForConversation.mockResolvedValue({
+        connection_id: "spawned-conn",
+        event_seq: 0,
+      })
+    }
+    await mountProvider()
+    await act(async () => {
+      await h.actions!.connect(TAB, "antigravity", "/tmp/x", "sess-1", 42)
+    })
+    const handlers = latestAttachHandlers()
+    emitAcpEvent(handlers, {
+      seq: 1,
+      connection_id: "spawned-conn",
+      type: "session_started",
+      session_id: "sess-1",
+    })
+    emitAcpEvent(handlers, {
+      seq: 2,
+      connection_id: "spawned-conn",
+      type: "status_changed",
+      status: "connected",
+    })
+    return handlers
+  }
+
+  function changed(handlers: AttachHandlers, seq: number, stale = true) {
+    emitAcpEvent(handlers, {
+      seq,
+      connection_id: "spawned-conn",
+      type: "session_config_stale",
+      kind: "account",
+      stale,
+    })
+  }
+
+  it("空闲时只重连一次，按原会话严格恢复", async () => {
+    const handlers = await connectAntigravity()
+    changed(handlers, 3)
+    changed(handlers, 4)
+    await act(async () => {})
+    expect(h.acpDisconnect).toHaveBeenCalledExactlyOnceWith(
+      "spawned-conn",
+      true
+    )
+    expect(h.acpConnect).toHaveBeenCalledTimes(2)
+    expect(h.acpConnect).toHaveBeenLastCalledWith(
+      "antigravity",
+      "/tmp/x",
+      "sess-1",
+      undefined,
+      {},
+      42,
+      true
+    )
+  })
+
+  it("正在回复时保留原连接，下一条消息等到恢复后才发送", async () => {
+    const handlers = await connectAntigravity()
+    emitAcpEvent(handlers, {
+      seq: 3,
+      connection_id: "spawned-conn",
+      type: "status_changed",
+      status: "prompting",
+    })
+    changed(handlers, 4)
+    emitAcpEvent(handlers, {
+      seq: 5,
+      connection_id: "spawned-conn",
+      type: "session_config_stale",
+      kind: "agent_config",
+      stale: true,
+    })
+    const blocks = [{ type: "text" as const, text: "下一条消息" }]
+    const prompt = vi.mocked(acpPrompt)
+    prompt.mockClear()
+    await expect(h.actions!.sendPrompt(TAB, blocks)).rejects.toThrow()
+    expect(prompt).not.toHaveBeenCalled()
+    expect(h.acpDisconnect).not.toHaveBeenCalled()
+    h.acpConnect.mockResolvedValueOnce("new-account-conn")
+    emitAcpEvent(handlers, {
+      seq: 6,
+      connection_id: "spawned-conn",
+      type: "turn_complete",
+      session_id: "sess-1",
+      stop_reason: "end_turn",
+    })
+    await act(async () => {})
+    expect(h.acpDisconnect).toHaveBeenCalledExactlyOnceWith(
+      "spawned-conn",
+      true
+    )
+    await expect(h.actions!.sendPrompt(TAB, blocks)).resolves.toBe(true)
+    expect(prompt.mock.calls[0]?.slice(0, 2)).toEqual([
+      "new-account-conn",
+      blocks,
+    ])
+  })
+
+  it("转回原账号时撤销尚未执行的重连", async () => {
+    const handlers = await connectAntigravity()
+    changed(handlers, 3)
+    changed(handlers, 4, false)
+    await act(async () => {})
+    expect(h.acpDisconnect).not.toHaveBeenCalled()
+  })
+
+  it("有后台任务或待答权限时延后重连", async () => {
+    const handlers = await connectAntigravity()
+    const background = {
+      connection_id: "spawned-conn",
+      type: "background_activity" as const,
+      session_id: "sess-1",
+      turns: [],
+      settled: [],
+      watermark: 0,
+    }
+    emitAcpEvent(handlers, { ...background, seq: 3, outstanding: 1 })
+    emitAcpEvent(handlers, {
+      seq: 4,
+      connection_id: "spawned-conn",
+      type: "permission_request",
+      request_id: "approval",
+      tool_call: { toolCallId: "background-call" },
+      options: [],
+    })
+    changed(handlers, 5)
+    emitAcpEvent(handlers, { ...background, seq: 6, outstanding: 0 })
+    await act(async () => {})
+    expect(h.acpDisconnect).not.toHaveBeenCalled()
+    emitAcpEvent(handlers, {
+      seq: 7,
+      connection_id: "spawned-conn",
+      type: "permission_resolved",
+      request_id: "approval",
+    })
+    await act(async () => {})
+    expect(h.acpDisconnect).toHaveBeenCalledExactlyOnceWith(
+      "spawned-conn",
+      true
+    )
+  })
+
+  it("观察者不会销毁所有者的连接", async () => {
+    const handlers = await connectAntigravity(true)
+    changed(handlers, 3)
+    await act(async () => {})
+    expect(h.acpDisconnect).not.toHaveBeenCalled()
+    expect(h.acpConnect).not.toHaveBeenCalled()
+  })
+
+  it("恢复失败时展示错误且重试仍使用原会话", async () => {
+    const handlers = await connectAntigravity()
+    h.acpConnect.mockRejectedValueOnce(new Error("无法恢复原会话"))
+    changed(handlers, 3)
+    await act(async () => {})
+    expect(h.store!.getConnectError(TAB)?.detail).toBe("无法恢复原会话")
+    await act(async () => {
+      await h.actions!.reconnect(TAB)
+    })
+    expect(h.acpConnect).toHaveBeenCalledTimes(3)
+    expect(h.acpConnect).toHaveBeenLastCalledWith(
+      "antigravity",
+      "/tmp/x",
+      "sess-1",
+      undefined,
+      {},
+      42,
+      true
+    )
+  })
+
+  it("断开失败时保留旧连接供重试，不会继续使用旧账号发消息", async () => {
+    const handlers = await connectAntigravity()
+    h.acpDisconnect.mockRejectedValueOnce(new Error("网络不可用"))
+    changed(handlers, 3)
+    await act(async () => {})
+    expect(h.store!.getConnectError(TAB)).toBeDefined()
+    expect(h.store!.getConnection(TAB)?.connectionId).toBe("spawned-conn")
+    expect(h.acpConnect).toHaveBeenCalledTimes(1)
+    await expect(
+      h.actions!.sendPrompt(TAB, [{ type: "text", text: "稍后发送" }])
+    ).rejects.toThrow()
+    await act(async () => {
+      await h.actions!.reconnect(TAB)
+    })
+    expect(h.acpDisconnect.mock.calls).toEqual([
+      ["spawned-conn", true],
+      ["spawned-conn", true],
+    ])
+    expect(h.acpConnect).toHaveBeenCalledTimes(2)
+  })
+
+  it("暂时无法安全断开时，无需新事件即可重试", async () => {
+    const handlers = await connectAntigravity()
+    h.acpDisconnect.mockResolvedValueOnce(false)
+    vi.useFakeTimers()
+    try {
+      changed(handlers, 3)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(h.acpConnect).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+      expect(h.acpDisconnect).toHaveBeenCalledTimes(2)
+      expect(h.acpConnect).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("断开回执丢失但旧进程已退出时，重试仍按原 ID 恢复", async () => {
+    const handlers = await connectAntigravity()
+    h.acpDisconnect.mockRejectedValueOnce(new Error("未收到断开回执"))
+    changed(handlers, 3)
+    await act(async () => {})
+    emitAcpEvent(handlers, {
+      seq: 4,
+      connection_id: "spawned-conn",
+      type: "status_changed",
+      status: "disconnected",
+    })
+    await act(async () => {
+      expect(await h.actions!.reconnect(TAB)).toBe(true)
+    })
+    expect(h.acpDisconnect).toHaveBeenCalledTimes(1)
+    expect(h.acpConnect).toHaveBeenLastCalledWith(
+      "antigravity",
+      "/tmp/x",
+      "sess-1",
+      undefined,
+      {},
+      42,
+      true
+    )
+  })
+
+  it("恢复提问在提交答案前保持显示", async () => {
+    const handlers = await connectAntigravity()
+    emitAcpEvent(handlers, {
+      seq: 3,
+      connection_id: "spawned-conn",
+      type: "status_changed",
+      status: "prompting",
+    })
+    emitAcpEvent(handlers, {
+      seq: 4,
+      connection_id: "spawned-conn",
+      type: "tool_call",
+      tool_call_id: "ask-result",
+      title: "mcp__codeg-mcp__ask_user_question",
+      kind: "other",
+      status: "failed",
+      content: "Error: MCP error -32001: Request timed out",
+      raw_output: null,
+      raw_input: JSON.stringify({
+        questions: [
+          {
+            question: "修复方式？",
+            header: "方式",
+            options: [{ label: "增量", description: "保留代码" }],
+            multiSelect: true,
+          },
+        ],
+      }),
+    })
+    changed(handlers, 5)
+    emitAcpEvent(handlers, {
+      seq: 6,
+      connection_id: "spawned-conn",
+      type: "turn_complete",
+      session_id: "sess-1",
+      stop_reason: "end_turn",
+    })
+    await act(async () => {})
+    expect(h.store!.getConnection(TAB)?.pendingQuestion?.tool_call_id).toBe(
+      "ask-result"
+    )
+    expect(h.acpDisconnect).not.toHaveBeenCalled()
+    await act(async () => {
+      h.actions!.clearRecoveredQuestion(TAB)
+    })
+    expect(h.acpDisconnect).toHaveBeenCalledExactlyOnceWith(
+      "spawned-conn",
+      true
+    )
+  })
+})
+
 /** The fields every mocked `denormalizeSnapshot` patch carries — an idle,
  *  error-free snapshot of the "spawned-conn" connection. */
 function snapshotBase() {

@@ -362,16 +362,17 @@ impl HandshakeWaitOutcome {
 /// Extracted so the outcome enum can be unit-tested without spawning a
 /// real agent process.
 async fn wait_for_session_started(
-    rx: tokio::sync::oneshot::Receiver<()>,
+    rx: tokio::sync::oneshot::Receiver<Result<(), String>>,
     timeout: Duration,
-) -> (HandshakeWaitOutcome, Duration) {
+) -> (HandshakeWaitOutcome, Duration, Option<String>) {
     let start = std::time::Instant::now();
-    let outcome = match tokio::time::timeout(timeout, rx).await {
-        Ok(Ok(())) => HandshakeWaitOutcome::Ready,
-        Ok(Err(_)) => HandshakeWaitOutcome::Aborted,
-        Err(_) => HandshakeWaitOutcome::TimedOut,
+    let (outcome, error) = match tokio::time::timeout(timeout, rx).await {
+        Ok(Ok(Ok(()))) => (HandshakeWaitOutcome::Ready, None),
+        Ok(Ok(Err(error))) => (HandshakeWaitOutcome::Aborted, Some(error)),
+        Ok(Err(_)) => (HandshakeWaitOutcome::Aborted, None),
+        Err(_) => (HandshakeWaitOutcome::TimedOut, None),
     };
-    (outcome, start.elapsed())
+    (outcome, start.elapsed(), error)
 }
 
 /// A connection that has left the map while its process may still be running.
@@ -981,6 +982,7 @@ impl ConnectionManager {
             emitter,
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_fingerprint: String::new(),
+            antigravity_account: None,
             last_observed_fingerprint: String::new(),
             child_pid: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         };
@@ -1024,6 +1026,7 @@ impl ConnectionManager {
             emitter,
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_fingerprint: String::new(),
+            antigravity_account: None,
             last_observed_fingerprint: String::new(),
             child_pid: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         };
@@ -1156,7 +1159,7 @@ impl ConnectionManager {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn spawn_agent_seeded(
+    pub(crate) async fn spawn_agent_seeded(
         &self,
         agent_type: AgentType,
         working_dir: Option<String>,
@@ -1168,6 +1171,10 @@ impl ConnectionManager {
         preferred_config_values: BTreeMap<String, String>,
         seed: crate::acp::connection::SpawnSeed,
     ) -> Result<SpawnOutcome, AcpError> {
+        let require_existing_session = seed.require_existing_session;
+        if require_existing_session && session_id.as_deref().is_none_or(|id| id.trim().is_empty()) {
+            return Err(AcpError::protocol("An existing session ID is required"));
+        }
         let trust_cwd = working_dir.as_deref().map(PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         crate::acp::project_trust::broker()
@@ -1219,6 +1226,9 @@ impl ConnectionManager {
             .find_connection_for_reuse(agent_type, working_dir_path.as_ref(), session_id.as_deref())
             .await
         {
+            if require_existing_session {
+                self.check_strict_reuse(&existing, &runtime_env, working_dir.as_deref()).await?;
+            }
             tracing::info!(
                 "[ACP] reusing connection id={} for session_id={}",
                 existing,
@@ -1272,7 +1282,8 @@ impl ConnectionManager {
         // latencies and tune `CODEG_ACP_SPAWN_HANDSHAKE_TIMEOUT_SECS`.
         if dedup_lock.is_some() {
             let timeout = self.spawn_handshake_timeout;
-            let (outcome, elapsed) = wait_for_session_started(session_started_rx, timeout).await;
+            let (outcome, elapsed, error) =
+                wait_for_session_started(session_started_rx, timeout).await;
             tracing::info!(
                 "[ACP] dedup_wait connection_id={} session_id={} outcome={} \
                  elapsed_ms={} timeout_ms={}",
@@ -1282,6 +1293,13 @@ impl ConnectionManager {
                 elapsed.as_millis(),
                 timeout.as_millis(),
             );
+            if require_existing_session && outcome != HandshakeWaitOutcome::Ready {
+                let _ = self.disconnect(&connection_id).await;
+                return Err(AcpError::protocol(error.unwrap_or_else(|| match outcome {
+                    HandshakeWaitOutcome::TimedOut => "Timed out restoring the existing session".into(),
+                    _ => "The agent exited before restoring the existing session".into(),
+                })));
+            }
         }
         // session_started_rx (in the no-dedup branch) is dropped here. tx
         // staying inside SessionState gets dropped naturally when the
@@ -1500,6 +1518,62 @@ impl ConnectionManager {
             emit_with_state(&state, &emitter, AcpEvent::SessionConfigStale { stale, kind }).await;
         }
         stale_count
+    }
+
+    pub(crate) async fn refresh_antigravity_account(
+        &self,
+        path: &std::path::Path,
+        digest: super::antigravity_account::AccountDigest,
+    ) -> usize {
+        let mut changed = Vec::new();
+        {
+            let mut connections = self.connections.lock().await;
+            for conn in connections.values_mut() {
+                if let Some(account) = conn.antigravity_account.as_mut().filter(|a| a.path == path) {
+                    if let Some(stale) = account.observe(digest) {
+                        changed.push((conn.state.clone(), conn.emitter.clone(), stale));
+                    }
+                }
+            }
+        }
+        let count = changed.len();
+        for (state, emitter, stale) in changed {
+            emit_with_state(&state, &emitter, AcpEvent::SessionConfigStale {
+                stale,
+                kind: ConfigStaleKind::Account,
+            }).await;
+        }
+        count
+    }
+
+    async fn check_strict_reuse(
+        &self,
+        id: &str,
+        runtime_env: &BTreeMap<String, String>,
+        working_dir: Option<&str>,
+    ) -> Result<(), AcpError> {
+        let connections = self.connections.lock().await;
+        let conn = connections
+            .get(id)
+            .ok_or_else(|| AcpError::ConnectionNotFound(id.into()))?;
+        if conn.agent_type == AgentType::Antigravity {
+            let cwd = super::connection::resolve_working_dir(working_dir);
+            let path = super::antigravity_account::account_path(runtime_env, &cwd);
+            let matches_account = match (path.as_deref(), conn.antigravity_account.as_ref()) {
+                (Some(path), Some(account)) if account.path == path => {
+                    super::antigravity_account::read_account(path)
+                        .is_some_and(|current| account.launch == Some(current))
+                }
+                (None, None) => true,
+                _ => false,
+            };
+            if !matches_account {
+                return Err(AcpError::protocol(
+                    "An existing connection is still using the previous Antigravity account",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Look up an existing live connection that we can reuse instead of
@@ -3750,14 +3824,32 @@ impl ConnectionManager {
             } else {
                 None
             };
+            let _plans = if idle_before.is_some() {
+                let plans = self.pending_plan_approvals.lock().await;
+                if plans.values().any(|entry| entry.parent_connection_id == conn_id) {
+                    return Ok(false);
+                }
+                Some(plans)
+            } else {
+                None
+            };
             // The map lock is held ACROSS the handoff into `draining`, and
             // readers take it in the same order, so an observer can never see
             // the connection in neither place.
             let mut connections = self.connections.lock().await;
-            let state = connections
-                .get(conn_id)
-                .filter(|_| idle_before.is_some())
-                .map(|conn| Arc::clone(&conn.state));
+            let idle_conn = connections.get(conn_id).filter(|_| idle_before.is_some());
+            // 与 prompt 的预处理和入队互斥。断开先拿到锁时，发消息方会在入队前发现连接已移除。
+            let _prompt_guard = match idle_conn {
+                Some(conn) => match conn.prompt_lock.clone().try_lock_owned() {
+                    Ok(guard) => Some(guard),
+                    Err(_) => return Ok(false),
+                },
+                None => None,
+            };
+            let account_changed = idle_conn
+                .and_then(|conn| conn.antigravity_account.as_ref())
+                .is_some_and(|account| account.launch != account.observed);
+            let state = idle_conn.map(|conn| Arc::clone(&conn.state));
             let idle_state = if let (Some(deadline), Some(state)) = (idle_before, &state) {
                 let Ok(state) = state.try_read() else {
                     return Ok(false);
@@ -3767,6 +3859,12 @@ impl ConnectionManager {
                 // its original inactivity deadline below.
                 if state.status == ConnectionStatus::Prompting
                     || state.turn_in_flight
+                    || state.pending_question.is_some()
+                    || state.pending_plan_approval.is_some()
+                    || state.prompt_barrier
+                    || state.replacing_turn
+                    || state.rewind_hold.is_some()
+                    || (account_changed && !state.selectors_ready)
                     || state.last_activity_at > deadline
                     || state.has_live_remote_delegation()
                     || teardown_blocker(&state, chrono::Utc::now(), |id| {
@@ -5886,6 +5984,10 @@ impl ConnectionManager {
         let (tx, rx) = tokio::sync::oneshot::channel();
         {
             let mut reg = self.pending_plan_approvals.lock().await;
+            let connections = self.connections.lock().await;
+            if !connections.contains_key(conn_id) {
+                return None;
+            }
             if reg.values().any(|e| e.parent_connection_id == conn_id) {
                 return None;
             }
@@ -7642,6 +7744,7 @@ mod tests {
             emitter: EventEmitter::Noop,
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_fingerprint: String::new(),
+            antigravity_account: None,
             last_observed_fingerprint: String::new(),
             child_pid: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         }
@@ -8127,6 +8230,61 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn antigravity_account_events_target_the_launch_path_and_protect_prompt_admission() {
+        use crate::acp::antigravity_account::{account_path, read_account, LaunchAccount};
+
+        let manager = ConnectionManager::new();
+        let dir = tempfile::tempdir().unwrap();
+        let env = BTreeMap::from([("GEMINI_HOME".into(), dir.path().display().to_string())]);
+        let path = account_path(&env, dir.path()).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, br#"{"token":{"refresh_token":"A"}}"#).unwrap();
+        let original = read_account(&path).unwrap();
+        let mut commands = manager
+            .insert_test_connection_live("agy", AgentType::Antigravity, None, EventEmitter::Noop)
+            .await;
+        insert_fake_connection(&manager, "codex", AgentType::Codex, None, EventEmitter::Noop).await;
+        manager.connections.lock().await.get_mut("agy").unwrap().antigravity_account =
+            Some(LaunchAccount::new(path.clone()));
+        let mut events = subscribe_conn_stream(&manager, "agy").await;
+        let mut other_events = subscribe_conn_stream(&manager, "codex").await;
+        let state = manager.get_state("agy").await.unwrap();
+        state.write().await.selectors_ready = true;
+        std::fs::write(&path, br#"{"token":{"refresh_token":"B"}}"#).unwrap();
+        let updated = read_account(&path).unwrap();
+        assert_eq!(manager.refresh_antigravity_account(dir.path(), updated).await, 0);
+        assert_eq!(manager.refresh_antigravity_account(&path, updated).await, 1);
+        assert_eq!(manager.refresh_antigravity_account(&path, updated).await, 0);
+        assert!(matches!(
+            events.try_recv().unwrap().payload,
+            AcpEvent::SessionConfigStale { stale: true, kind: ConfigStaleKind::Account }
+        ));
+        assert!(other_events.try_recv().is_err());
+        assert!(manager.check_strict_reuse("agy", &env, None).await.is_err());
+
+        let gate = manager.clone_prompt_lock("agy").await.unwrap().lock_owned().await;
+        assert!(!manager.release_idle("agy", chrono::Utc::now()).await.unwrap());
+        drop(gate);
+        manager.send_prompt(
+            "agy", vec![PromptInputBlock::Text { text: "hello".into() }],
+        ).await.unwrap();
+        assert!(!manager.release_idle("agy", chrono::Utc::now()).await.unwrap());
+        assert!(matches!(commands.try_recv().unwrap(), ConnectionCommand::Prompt { .. }));
+        state.write().await.turn_in_flight = false;
+
+        assert_eq!(manager.refresh_antigravity_account(&path, original).await, 1);
+        assert!(matches!(
+            events.try_recv().unwrap().payload,
+            AcpEvent::SessionConfigStale { stale: false, kind: ConfigStaleKind::Account }
+        ));
+        assert!(manager.release_idle("agy", chrono::Utc::now()).await.unwrap());
+        assert!(matches!(commands.try_recv().unwrap(), ConnectionCommand::Disconnect));
+        assert!(manager.send_prompt(
+            "agy", vec![PromptInputBlock::Text { text: "late".into() }],
+        ).await.is_err());
+    }
+
     /// Subscribe directly to the per-connection event stream. Phase 4b
     /// removed the dual-broadcast through the global `WebEventBroadcaster`
     /// for ACP events; the per-connection stream is now the only delivery
@@ -8229,6 +8387,7 @@ mod tests {
             emitter: EventEmitter::Noop,
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_fingerprint: String::new(),
+            antigravity_account: None,
             last_observed_fingerprint: String::new(),
             child_pid: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         };
@@ -9521,6 +9680,7 @@ mod tests {
             emitter: EventEmitter::Noop,
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_fingerprint: String::new(),
+            antigravity_account: None,
             last_observed_fingerprint: String::new(),
             child_pid: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         };
@@ -11360,9 +11520,9 @@ mod tests {
         // Fire immediately on a separate task so the wait future actually
         // gets to register.
         tokio::spawn(async move {
-            let _ = tx.send(());
+            let _ = tx.send(Ok(()));
         });
-        let (outcome, elapsed) = wait_for_session_started(rx, Duration::from_millis(500)).await;
+        let (outcome, elapsed, _) = wait_for_session_started(rx, Duration::from_millis(500)).await;
         assert_eq!(outcome, HandshakeWaitOutcome::Ready);
         assert!(
             elapsed < Duration::from_millis(500),
@@ -11372,11 +11532,11 @@ mod tests {
 
     #[tokio::test]
     async fn wait_for_session_started_returns_aborted_when_sender_drops() {
-        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let (tx, rx) = tokio::sync::oneshot::channel();
         // Drop the sender — emulates "connection died before SessionStarted",
         // i.e. SessionState's tx was dropped during cleanup.
         drop(tx);
-        let (outcome, elapsed) = wait_for_session_started(rx, Duration::from_millis(500)).await;
+        let (outcome, elapsed, _) = wait_for_session_started(rx, Duration::from_millis(500)).await;
         assert_eq!(outcome, HandshakeWaitOutcome::Aborted);
         assert!(
             elapsed < Duration::from_millis(500),
@@ -11386,10 +11546,10 @@ mod tests {
 
     #[tokio::test]
     async fn wait_for_session_started_returns_timed_out_when_neither_happens() {
-        let (_tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let (_tx, rx) = tokio::sync::oneshot::channel();
         // Hold the sender alive but never fire and never drop. Tight
         // timeout so the test stays fast; production timeout is 60s.
-        let (outcome, elapsed) = wait_for_session_started(rx, Duration::from_millis(40)).await;
+        let (outcome, elapsed, _) = wait_for_session_started(rx, Duration::from_millis(40)).await;
         assert_eq!(outcome, HandshakeWaitOutcome::TimedOut);
         assert!(
             elapsed >= Duration::from_millis(40),
@@ -11567,6 +11727,7 @@ mod tests {
             emitter: EventEmitter::Noop,
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_fingerprint: String::new(),
+            antigravity_account: None,
             last_observed_fingerprint: String::new(),
             child_pid: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         };
@@ -12360,6 +12521,7 @@ mod tests {
             emitter: EventEmitter::Noop,
             prompt_lock: Arc::new(tokio::sync::Mutex::new(())),
             config_fingerprint: String::new(),
+            antigravity_account: None,
             last_observed_fingerprint: String::new(),
             child_pid: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         };

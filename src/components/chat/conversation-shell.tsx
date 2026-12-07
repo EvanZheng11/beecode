@@ -104,6 +104,7 @@ interface ConversationShellProps {
   /** Pass-through: see `MessageInput.getSentHistory`. */
   getSentHistory?: () => string[]
   hideInput?: boolean
+  allowOfflineCompose?: boolean
   /** Optional banner rendered in the composer dock, where the input sits.
    *  Used with `hideInput` to explain WHY the composer is unavailable (e.g.
    *  the agent failed to load this session) without hijacking the message
@@ -207,6 +208,7 @@ export function ConversationShell({
   draftStorageKey,
   getSentHistory,
   hideInput = false,
+  allowOfflineCompose,
   composerBanner,
   feedbackList,
   onAddFeedback,
@@ -319,6 +321,7 @@ export function ConversationShell({
           <div className="mx-auto w-full chat-content-w">
             <ChatInput
               status={status}
+              allowOfflineCompose={allowOfflineCompose}
               promptCapabilities={promptCapabilities}
               defaultPath={defaultPath}
               agentName={agentName}

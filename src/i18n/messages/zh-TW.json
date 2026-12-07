@@ -4515,6 +4515,8 @@
         "noSelection": "未選擇"
       },
       "configStale": {
+        "accountPending": "Antigravity 帳號已切換，工作階段閒置後會自動重新連線。",
+        "accountDisconnectFailed": "無法中斷原本的 Antigravity 連線，請重試以恢復此對話。",
         "agentConfigTitle": "智能體設定已更新",
         "modelProviderTitle": "模型供應商已更新",
         "description": "目前的工作階段仍在使用舊設定，重新連線後生效（對話紀錄不會遺失）。",
