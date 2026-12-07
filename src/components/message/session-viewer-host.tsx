@@ -28,6 +28,7 @@
 import * as React from "react"
 
 import { BrowserViewerDrawer } from "@/components/browser/browser-viewer-drawer"
+import { AgentCallSessionDialog } from "@/components/message/agent-call-session-dialog"
 import { FileViewerDrawer } from "@/components/files/file-viewer-drawer"
 import {
   SessionViewerHostContext,
@@ -41,6 +42,7 @@ import {
   useDelegationCardModel,
   type DelegationCardSource,
 } from "@/hooks/use-delegation-card-model"
+import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
 
 // The request shapes and `useSessionViewerHost` live in the leaf module beside
 // this one; re-exported here so the cards that already import them from this
@@ -55,10 +57,13 @@ export function SessionViewerHost({
   onOpen,
   parentConversationId,
   parentRuntimeKey,
+  resolveAgentCall,
 }: {
   children: React.ReactNode
   parentConversationId?: number
   parentRuntimeKey?: number
+  /** 按发起调用的 ID 取转录里最新的子智能体卡片，供 `agentCall` 抽屉实时更新。 */
+  resolveAgentCall?: (toolCallId: string) => AdaptedToolCallPart | null
   /**
    * Told each time a viewer opens. For a page that keeps side panels of its
    * own beside this host's (the assistants page's session and work drawers):
@@ -117,6 +122,16 @@ export function SessionViewerHost({
           subagentType={request.subagentType}
           description={request.description}
           live={request.live}
+        />
+      )}
+      {request?.kind === "agentCall" && (
+        <AgentCallSessionDialog
+          key={request.toolCallId}
+          open={open}
+          onOpenChange={setOpen}
+          // 每次渲染都按调用 ID 取转录里最新的一份，子智能体的进度随父会话的
+          // 实时流更新；取不到（宿主外打开、所在回合未加载）时用打开时的快照。
+          part={resolveAgentCall?.(request.toolCallId) ?? request.part}
         />
       )}
       {request?.kind === "file" && (

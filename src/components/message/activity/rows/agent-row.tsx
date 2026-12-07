@@ -12,12 +12,11 @@ import { describeToolCall } from "@/lib/activity/describe-tool-call"
 import { cleanTitle, tallySteps } from "@/lib/activity/progress"
 import { previewLine } from "@/lib/activity/format"
 import type { StepStatus } from "@/lib/activity/types"
-import type { AdaptedContentPart } from "@/lib/adapters/ai-elements-adapter"
 import { shortAgentId } from "@/lib/collab-tool"
 import { unwrapWholeFence } from "@/lib/fenced-text"
 import { cn } from "@/lib/utils"
 import { SubagentSessionDialog } from "../../subagent-session-dialog"
-import { useAgentCallModel } from "../../use-agent-call-model"
+import { agentChildParts, useAgentCallModel } from "../../use-agent-call-model"
 import { useActivityRender } from "../activity-context"
 import { ActivityRow } from "../activity-row"
 import { DetailBox } from "../detail-box"
@@ -86,33 +85,13 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
     // pi 原生 subagent：正文就是它的子任务记录（single 派发直接铺开，parallel /
     // chain 每条一张卡片）。和 transcript 一样交给 `buildActivity` 画，嵌套的
     // 下级 subagent 调用自己又带着记录，于是可以一直递归下去。
-    if (m.piSubagentParts.length > 0) {
-      return buildActivity(m.piSubagentParts, {
-        isStreaming: m.isRunning,
-        keepAnswer: true,
-      })
-    }
-    const parts: AdaptedContentPart[] = []
-    if (m.hasTimeline) {
-      m.transcript.forEach((entry, at) => {
-        if (entry.type === "tool_call") {
-          const call = m.adaptedToolCalls[entry.childIndex]
-          if (call) parts.push(call)
-        } else if (entry.type === "thinking") {
-          if (entry.text.trim()) {
-            parts.push({
-              type: "reasoning",
-              content: entry.text,
-              isStreaming: m.isRunning && at === m.transcript.length - 1,
-            })
-          }
-        } else if (entry.text.trim()) {
-          parts.push({ type: "text", text: entry.text })
-        }
-      })
-    } else {
-      parts.push(...m.adaptedToolCalls)
-    }
+    const parts = agentChildParts({
+      piSubagentParts: m.piSubagentParts,
+      hasTimeline: m.hasTimeline,
+      transcript: m.transcript,
+      adaptedToolCalls: m.adaptedToolCalls,
+      isRunning: m.isRunning,
+    })
     return parts.length > 0
       ? buildActivity(parts, { isStreaming: m.isRunning, keepAnswer: true })
       : null
@@ -248,7 +227,7 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
             working={live}
             summary={summaryLine}
             summaryLive={live}
-            onOpenSession={m.openChildSession}
+            onOpenSession={m.openChildSession ?? m.openTimeline}
           />
         }
         detail={() => (
@@ -395,7 +374,11 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
           agentType={m.childSession.agentType}
           subagentType={m.subagentType}
           description={m.description}
-          live={m.isRunning || m.isLiveBackgroundLaunch}
+          live={
+            m.isRunning ||
+            m.isLiveBackgroundLaunch ||
+            (m.isCodexSubagent && m.codexSubagentState === null)
+          }
         />
       ) : null}
     </>

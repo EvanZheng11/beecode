@@ -55,6 +55,23 @@ vi.mock("./subagent-session-dialog", () => ({
     ) : null,
 }))
 
+vi.mock("./agent-call-session-dialog", () => ({
+  AgentCallSessionDialog: ({
+    open,
+    part,
+  }: {
+    open: boolean
+    part: { toolCallId: string; output?: string | null }
+  }) =>
+    open ? (
+      <div
+        data-testid="agent-call-viewer"
+        data-tool-call-id={part.toolCallId}
+        data-output={part.output ?? ""}
+      />
+    ) : null,
+}))
+
 // The file viewer reads the workspace file-tab store. Stub the BODY but keep a
 // real `Drawer` around it: a plain `<div>` sentinel would still "open", so a
 // stacking assertion against it would pass even if the panel were rendered as a
@@ -218,6 +235,67 @@ describe("SessionViewerHost", () => {
     const viewer = screen.getByTestId("agent-session-viewer")
     expect(viewer).toHaveAttribute("data-session-id", "sess-7")
     expect(viewer).toHaveAttribute("data-live", "true")
+  })
+
+  it("跟随转录里最新的子智能体卡片实时更新 agentCall 抽屉", () => {
+    const snapshot = {
+      type: "tool-call" as const,
+      toolCallId: "call-1",
+      toolName: "Task",
+      state: "input-available" as const,
+      output: null,
+    }
+    function AgentCallOpener() {
+      const host = useSessionViewerHost()
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            host?.open({
+              kind: "agentCall",
+              toolCallId: "call-1",
+              part: snapshot,
+            })
+          }
+        >
+          open agent call
+        </button>
+      )
+    }
+    function LiveHarness({ latest }: { latest: string | null }) {
+      return (
+        <SessionViewerHost
+          resolveAgentCall={(id) =>
+            id === "call-1" && latest !== null
+              ? { ...snapshot, state: "output-available", output: latest }
+              : null
+          }
+        >
+          <AgentCallOpener />
+        </SessionViewerHost>
+      )
+    }
+
+    const { rerender } = render(<LiveHarness latest={null} />)
+    act(() => {
+      screen.getByText("open agent call").click()
+    })
+    // 转录里还取不到时用打开时的快照。
+    expect(screen.getByTestId("agent-call-viewer")).toHaveAttribute(
+      "data-output",
+      ""
+    )
+
+    // 父会话的实时流更新了这张卡片：抽屉跟着显示最新内容。
+    rerender(<LiveHarness latest="child finished" />)
+    expect(screen.getByTestId("agent-call-viewer")).toHaveAttribute(
+      "data-output",
+      "child finished"
+    )
+    expect(screen.getByTestId("agent-call-viewer")).toHaveAttribute(
+      "data-tool-call-id",
+      "call-1"
+    )
   })
 
   it("renders nothing until something asks for a viewer", () => {

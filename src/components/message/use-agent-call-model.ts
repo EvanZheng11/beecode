@@ -547,7 +547,12 @@ export function useAgentCallModel(
             // Keep re-reading the child's transcript from disk while its launch
             // call is unsettled or the background child is still out. A snapshot
             // once handed over — see the note on `AgentSessionRequest.live`.
-            live: isRunning || isLiveBackgroundLaunch,
+            // Codex 的 spawn 一确认就结束，子线程还在跑；codex 没报告子线程
+            // 结局之前都按仍在运行处理。
+            live:
+              isRunning ||
+              isLiveBackgroundLaunch ||
+              (isCodexSubagent && codexSubagentState === null),
           })
         : setSessionOpen(true)
   }, [
@@ -557,6 +562,29 @@ export function useAgentCallModel(
     description,
     isRunning,
     isLiveBackgroundLaunch,
+    isCodexSubagent,
+    codexSubagentState,
+  ])
+
+  // 没有独立子会话的子智能体（Claude Code、OpenCode、pi 等）：它的过程随父会话
+  // 的实时流挂在这张卡片上，按发起调用的 ID 在宿主的抽屉里实时查看。只在有内容
+  // 可看（或还在跑）且有宿主时提供入口。
+  const hasChildContent =
+    piSubagentParts.length > 0 ||
+    transcript.length > 0 ||
+    adaptedToolCalls.length > 0
+  const openTimeline = useMemo(() => {
+    if (childSession || !viewerHost) return null
+    if (!hasChildContent && !isRunning && !isLiveBackgroundLaunch) return null
+    return () =>
+      viewerHost.open({ kind: "agentCall", toolCallId: part.toolCallId, part })
+  }, [
+    childSession,
+    viewerHost,
+    hasChildContent,
+    isRunning,
+    isLiveBackgroundLaunch,
+    part,
   ])
 
   return {
@@ -595,7 +623,48 @@ export function useAgentCallModel(
     grokProgressLine,
     durationSuffix,
     openChildSession,
+    openTimeline,
   }
 }
 
 export type AgentCallModel = ReturnType<typeof useAgentCallModel>
+
+/**
+ * 子智能体自己的步骤，按到达顺序转成 part 列表：pi 的子任务记录；有正文可穿插
+ * 时用实时/历史转录（正文、思考、按序号取到的工具调用）；否则只有它的工具调用。
+ * Agent 卡片的嵌套时间线和实时查看抽屉共用这一份。
+ */
+export function agentChildParts(
+  m: Pick<
+    AgentCallModel,
+    | "piSubagentParts"
+    | "hasTimeline"
+    | "transcript"
+    | "adaptedToolCalls"
+    | "isRunning"
+  >
+): AdaptedContentPart[] {
+  if (m.piSubagentParts.length > 0) return m.piSubagentParts
+  const parts: AdaptedContentPart[] = []
+  if (m.hasTimeline) {
+    m.transcript.forEach((entry, at) => {
+      if (entry.type === "tool_call") {
+        const call = m.adaptedToolCalls[entry.childIndex]
+        if (call) parts.push(call)
+      } else if (entry.type === "thinking") {
+        if (entry.text.trim()) {
+          parts.push({
+            type: "reasoning",
+            content: entry.text,
+            isStreaming: m.isRunning && at === m.transcript.length - 1,
+          })
+        }
+      } else if (entry.text.trim()) {
+        parts.push({ type: "text", text: entry.text })
+      }
+    })
+  } else {
+    parts.push(...m.adaptedToolCalls)
+  }
+  return parts
+}

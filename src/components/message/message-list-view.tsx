@@ -2700,6 +2700,20 @@ export function MessageListView({
       delegationBindings,
     ]
   )
+  // 实时查看抽屉按调用 ID 取子智能体卡片的最新一份（从最新的回复往前找），
+  // 线程每次更新宿主都会重新渲染，抽屉里的内容就跟着子智能体的进度走。
+  const resolveAgentCall = useCallback(
+    (toolCallId: string) => {
+      for (let i = threadItems.length - 1; i >= 0; i -= 1) {
+        const item = threadItems[i]
+        if (item.kind !== "turn" || item.group.role !== "assistant") continue
+        const part = subAgentCallsById(item.group.parts).get(toolCallId)
+        if (part) return part
+      }
+      return null
+    },
+    [threadItems]
+  )
   const activityShown = turnLive || liveRunList.count > 0
   // Slides in over the composer as a turn starts or work starts running past
   // one, so the transcript above eases up instead of jumping. Goes at once
@@ -2819,6 +2833,7 @@ export function MessageListView({
     <SessionViewerHost
       parentConversationId={session?.dbConversationId ?? conversationId}
       parentRuntimeKey={conversationId}
+      resolveAgentCall={resolveAgentCall}
     >
       <div
         ref={selectionBoxRef}

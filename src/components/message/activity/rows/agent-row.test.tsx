@@ -17,6 +17,7 @@ import { BACKGROUND_TASK_MARKER } from "@/lib/background-agent"
 import { mockTruncateLayout } from "@/test-layout"
 import { ContentPartsRenderer } from "../../content-parts-renderer"
 import { RunningBackgroundAgentsProvider } from "../../running-background-agents-context"
+import { SessionViewerHostContext } from "../../session-viewer-host-context"
 
 /**
  * The sub-agent row (Claude Code's Agent/Task, codex's spawned agents, Cursor's
@@ -969,6 +970,70 @@ describe("sub-agent row: the child's own session", () => {
     expect(
       screen.getByRole("button", { name: /Open conversation/ })
     ).toBeInTheDocument()
+  })
+})
+
+describe("sub-agent row: 随父会话流到达的子智能体", () => {
+  function renderWithHost(part: ToolCallPart, open: (r: unknown) => void) {
+    return render(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <StaticConnectionStoreProvider store={STORE}>
+          <StaticDelegationProvider value={DELEGATION}>
+            <SessionViewerHostContext.Provider value={{ open }}>
+              <ContentPartsRenderer parts={[part]} role="assistant" />
+            </SessionViewerHostContext.Provider>
+          </StaticDelegationProvider>
+        </StaticConnectionStoreProvider>
+      </NextIntlClientProvider>
+    )
+  }
+
+  it("没有独立子会话时按发起调用打开实时查看抽屉", () => {
+    const opened: unknown[] = []
+    const part = agent(
+      JSON.stringify({ subagent_type: "explore", description: "map repo" }),
+      "input-available",
+      { agentTranscript: [{ type: "text", text: "reading files" }] }
+    )
+    renderWithHost(part, (r) => opened.push(r))
+    fireEvent.click(screen.getByRole("button", { name: /Open conversation/ }))
+    expect(opened).toEqual([
+      { kind: "agentCall", toolCallId: "call-agent", part },
+    ])
+  })
+
+  it("有独立子会话时仍打开子会话", () => {
+    const opened: { kind: string }[] = []
+    renderWithHost(
+      agent(
+        JSON.stringify({ subagent_type: "explore", description: "map repo" }),
+        "input-available",
+        {
+          agentTranscript: [{ type: "text", text: "reading files" }],
+          meta: {
+            grokSubagentSession: {
+              childSessionId: "019fe6bf-0bcb-70c2-a02d-e5c006dfc32a",
+            },
+          },
+        }
+      ),
+      (r) => opened.push(r as { kind: string })
+    )
+    fireEvent.click(screen.getByRole("button", { name: /Open conversation/ }))
+    expect(opened.map((r) => r.kind)).toEqual(["agentSession"])
+  })
+
+  it("没有宿主时不提供实时查看入口", () => {
+    renderRow(
+      agent(
+        JSON.stringify({ subagent_type: "explore", description: "map repo" }),
+        "input-available",
+        { agentTranscript: [{ type: "text", text: "reading files" }] }
+      )
+    )
+    expect(
+      screen.queryByRole("button", { name: /Open conversation/ })
+    ).not.toBeInTheDocument()
   })
 })
 
