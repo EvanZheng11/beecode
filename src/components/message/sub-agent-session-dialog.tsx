@@ -23,10 +23,6 @@
  *    viewer mounts INSIDE this one's React tree and Base UI stacks it (parent
  *    scales back, its content fades, Escape unwinds one layer at a time).
  *    A modal dialog has no such stack: the second one simply buried the first.
- *
- * 子智能体任务到终态（完成 / 失败 / 取消）后，标题栏会出现「通知主智能体」按钮：
- * 主智能体此时往往在等下一轮 `get_delegation_status` 轮询，点一下即可让它立刻
- * 处理该子任务的结果。
  */
 
 import { type ReactNode, useRef, useState } from "react"
@@ -107,10 +103,7 @@ export function SubAgentSessionDialog({
   // it, the back gesture unloads the whole page instead of closing the panel.
   useHistoryBackDismiss(open, () => onOpenChange(false))
 
-  // 子任务是否已到终态、以及它的 broker 任务 id，都取自子会话的持久化摘要
-  //（`delegation_call_id` 即卡片模型 meta 里的 `task_id`）。这份详情由下方
-  // `LiveTranscriptView` 在打开时拉取，这里只是读同一份运行时缓存，因此传
-  // `enabled: false` 不再重复请求。
+  // 复用 LiveTranscriptView 拉取的详情。delegation_call_id 是通知接口所用的任务 ID。
   const { detail } = useConversationDetail(childConversationId, {
     enabled: false,
   })
@@ -137,38 +130,33 @@ export function SubAgentSessionDialog({
   const runtimeLabel = [model, selectedLabel(effortOption)]
     .filter(Boolean)
     .join(" · ")
-  // 按钮只看 task id，不看本地状态：详情只在打开弹框时拉一次（结束后刻意不
-  // 重拉，避免和转录文件写入抢时序），所以「开着弹框看它跑完」这个最常见场景
-  // 里，本地 status 会一直停在 in_progress。真正的状态由后端判定——任务还在
-  // 跑时 `notify_delegation_completion` 会返回「task is still running」，这里
-  // 只需把它当成提示而不是错误。
-
-  // 「已通知」只在本次弹框实例内记着，不落存储：重新打开时靠上面的终态判定
-  // 重新给按钮（模型与后端都没有「已通知」标记可读）。按 task id 记而不是布尔值——
-  // 同一个弹框实例会在查看另一张卡片时直接换掉子会话。
-  const [notifiedTaskId, setNotifiedTaskId] = useState<string | null>(null)
-  const [pendingTaskId, setPendingTaskId] = useState<string | null>(null)
-  const notified = taskId !== null && notifiedTaskId === taskId
-  const notifying = taskId !== null && pendingTaskId === taskId
+  // 后端判断任务是否已经结束。本地状态按任务 ID 保存，切换子会话时各请求独立收尾。
+  const [notificationStates, setNotificationStates] = useState<
+    Record<string, "pending" | "notified" | undefined>
+  >({})
+  const notificationState = taskId ? notificationStates[taskId] : undefined
+  const notified = notificationState === "notified"
+  const notifying = notificationState === "pending"
 
   const handleNotify = async () => {
     if (!taskId || notifying || notified) return
-    setPendingTaskId(taskId)
+    setNotificationStates((states) => ({ ...states, [taskId]: "pending" }))
+    let delivered = false
     try {
       const result = await notifyDelegationCompletion(taskId)
+      delivered = result.notified || result.message === "already notified"
       if (result.notified) {
-        setNotifiedTaskId(taskId)
         toast.success(t("notifyMainAgentDone"))
-      } else if (result.message === "already notified") {
-        // 之前已通知过：同样按「已通知」处理，不当作错误提示。
-        setNotifiedTaskId(taskId)
-      } else {
+      } else if (!delivered) {
         toast.error(result.message || t("notifyMainAgentFailed"))
       }
     } catch (err) {
       toast.error(toErrorMessage(err))
     } finally {
-      setPendingTaskId(null)
+      setNotificationStates((states) => ({
+        ...states,
+        [taskId]: delivered ? "notified" : undefined,
+      }))
     }
   }
 

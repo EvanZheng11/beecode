@@ -191,7 +191,7 @@ export const SuggestionPopup = forwardRef<
       (kind) => kind !== "remote" || remoteTabAllowed
     )
     // Filtering the remote tab out of a one-tab strip would leave nothing.
-    return allowed.length > 0 ? allowed : MENTION_TAB_KINDS
+    return allowed.length > 0 ? allowed : ["file"]
   }, [tabs, remoteTabAllowed])
   // Results are tagged with the query they answer and the tabs they were fetched
   // for. A tab whose results don't answer the live query (initial mount, or
@@ -419,6 +419,15 @@ export const SuggestionPopup = forwardRef<
     repositionRef.current = reposition
     reposition()
   }, [state, stale, flat.length, activeTab, anchorRef, boxWidth])
+
+  // 远程列表分层异步加载，展开后重新定位，保持面板贴住输入框。
+  useIsomorphicLayoutEffect(() => {
+    const panel = listRef.current
+    if (!remoteActive || !panel || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => repositionRef.current())
+    observer.observe(panel)
+    return () => observer.disconnect()
+  }, [remoteActive])
 
   // Re-anchoring triggers, kept in their own effect so they are wired once per
   // anchor instead of being torn down and rebuilt on every keystroke (the
