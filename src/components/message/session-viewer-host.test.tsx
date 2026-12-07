@@ -242,6 +242,7 @@ describe("SessionViewerHost", () => {
       type: "tool-call" as const,
       toolCallId: "call-1",
       toolName: "Task",
+      input: null,
       state: "input-available" as const,
       output: null,
     }

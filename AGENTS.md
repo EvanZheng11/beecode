@@ -23,6 +23,9 @@ This file provides guidance to Code Agent when working with code in this reposit
 | 会话 → 查看委派子任务 | 左侧边缘可拖宽，重新打开或切换子会话后回到默认宽度 | `src/components/message/sub-agent-session-dialog.test.tsx` |
 | 委派子任务 → 标题栏 | 显示本次运行的实际模型和推理强度 | `src/components/message/sub-agent-session-dialog.test.tsx` |
 | 委派子任务 → 通知主智能体 | 按当前子任务 ID 请求通知并显示结果 | `src/components/message/sub-agent-session-dialog.test.tsx` |
+| 会话 → 智能体自带子智能体卡片 → 查看 | 没有独立子会话时（Claude Code、OpenCode、Pi 等）打开抽屉，按发起调用 ID 跟随父会话实时流更新；有子会话时打开子会话 | `src/components/message/activity/rows/agent-row.test.tsx`、`src/components/message/session-viewer-host.test.tsx`、`src/components/message/agent-call-session-dialog.test.tsx` |
+| 会话 → 子会话抽屉（Codex、Antigravity、Grok） | 抽屉打开期间跟随刷新，发起调用已结束时只要转录仍在变化就继续重读，约 30 秒无变化才停止 | `src/components/message/subagent-session-dialog.test.tsx` |
+| 会话 → 浮动“子智能体”列表 | 同时列出 BeeCode 委派和智能体自带子智能体，点击打开对应查看抽屉 | `src/components/chat/sub-agent-overlay.test.tsx`、`src/lib/live-runs.test.ts` |
 | 本地桌面输入框 → `@` → 远程 | 从连接逐层进入项目、资源类型和资源，并插入所选引用 | `src/components/chat/composer/suggestion/suggestion-popup.test.tsx` |
 | Cockpit Tools 切换 Antigravity 账号 → BeeCode 的 Antigravity 聊天 | 等回合和后台工作结束，按原会话 ID 自动恢复，待发消息等恢复后再发送，失败可重试 | `src/contexts/acp-connections-context.test.tsx`。用两个真实账号切换，核对原聊天的新请求使用新账号且保留上下文 |
 
