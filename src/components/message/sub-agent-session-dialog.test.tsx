@@ -5,6 +5,26 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SubAgentSessionDialog } from "./sub-agent-session-dialog"
 import enMessages from "@/i18n/messages/en.json"
 import type { ConnectionState } from "@/contexts/acp-connections-context"
+import type { DbConversationDetail } from "@/lib/types"
+
+const mockNotifyDelegationCompletion = vi.fn()
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api")
+  return {
+    ...actual,
+    notifyDelegationCompletion: (...args: unknown[]) =>
+      mockNotifyDelegationCompletion(...args),
+  }
+})
+
+const mockToastSuccess = vi.fn()
+const mockToastError = vi.fn()
+vi.mock("sonner", () => ({
+  toast: {
+    success: (...args: unknown[]) => mockToastSuccess(...args),
+    error: (...args: unknown[]) => mockToastError(...args),
+  },
+}))
 
 // Runtime context — record dispatch calls so we can assert the bridge
 // runs at the right moments without booting the real reducer.
@@ -146,7 +166,7 @@ vi.mock("@/components/chat/ask-question-card", () => ({
 // to exercise the real fetch — just expose a controlled `loading` flag so
 // tests can step through the detail-load lifecycle.
 let mockDetailState: {
-  detail: null
+  detail: DbConversationDetail | null
   loading: boolean
   error: string | null
   acpLoadError: string | null
@@ -263,6 +283,9 @@ describe("SubAgentSessionDialog", () => {
     mockSyncCancel.mockReset()
     mockSyncTurnMetadata.mockClear()
     mockSyncTurnMetadata.mockReturnValue(mockSyncCancel)
+    mockNotifyDelegationCompletion.mockReset()
+    mockToastSuccess.mockReset()
+    mockToastError.mockReset()
     mockChildConnection = undefined
     storeCallbacks = []
     mockDetailState = {
@@ -1053,5 +1076,362 @@ describe("SubAgentSessionDialog", () => {
     })
     expect(onOpenChange).toHaveBeenCalledTimes(1)
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it("resizes the drawer from its left edge and resets on reopen or conversation switch", () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 1024,
+    })
+    const firePointer = (target: Element, type: string, clientX: number) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        button: 0,
+      })
+      Object.defineProperty(event, "pointerId", { value: 1 })
+      Object.defineProperty(event, "isPrimary", { value: true })
+      fireEvent(target, event)
+    }
+
+    const baseProps = {
+      open: true,
+      onOpenChange: () => {},
+      childConnectionId: "c1",
+      identity: {
+        agentType: "codex" as const,
+        assistantId: null,
+        assistantName: null,
+        botUid: null,
+      },
+    }
+
+    const { rerender } = renderWithIntl(
+      <SubAgentSessionDialog {...baseProps} childConversationId={99} />
+    )
+
+    const panel = document.querySelector(
+      '[data-slot="drawer-popup"]'
+    ) as HTMLElement | null
+    expect(panel).not.toBeNull()
+    panel!.getBoundingClientRect = () =>
+      ({
+        width: panel!.style.width ? Number.parseFloat(panel!.style.width) : 576,
+        left: 0,
+        right: 1024,
+        top: 0,
+        bottom: 600,
+        height: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect
+
+    const handle = document.querySelector(
+      '[data-slot="side-panel-resize-handle"]'
+    ) as HTMLElement | null
+    expect(handle).not.toBeNull()
+    handle!.setPointerCapture = vi.fn()
+    handle!.releasePointerCapture = vi.fn()
+    handle!.hasPointerCapture = vi.fn(() => false)
+
+    // 向左拖动 100px，面板宽度应从 576px 增加到 676px
+    firePointer(handle!, "pointerdown", 448)
+    firePointer(handle!, "pointermove", 348)
+    firePointer(handle!, "pointerup", 348)
+    expect(panel!.style.width).toBe("676px")
+    expect(panel!.style.maxWidth).toBe("90vw")
+
+    // 切换子会话后应复位为默认宽度
+    rerender(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <SubAgentSessionDialog {...baseProps} childConversationId={100} />
+      </NextIntlClientProvider>
+    )
+    expect(panel!.style.width).toBe("")
+
+    // 再次拖宽后关闭再重新打开，也应复位
+    firePointer(handle!, "pointerdown", 448)
+    firePointer(handle!, "pointermove", 324)
+    firePointer(handle!, "pointerup", 324)
+    expect(panel!.style.width).toBe("700px")
+
+    rerender(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <SubAgentSessionDialog
+          {...baseProps}
+          childConversationId={100}
+          open={false}
+        />
+      </NextIntlClientProvider>
+    )
+    rerender(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <SubAgentSessionDialog {...baseProps} childConversationId={100} open />
+      </NextIntlClientProvider>
+    )
+    const reopenedPanel = document.querySelector(
+      '[data-slot="drawer-popup"]'
+    ) as HTMLElement | null
+    expect(reopenedPanel?.style.width ?? "").toBe("")
+  })
+
+  it("displays the active model and reasoning effort from the live connection and preserves headerActions", () => {
+    mockChildConnection = makeConnState({
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          kind: {
+            type: "select",
+            current_value: "gpt-5",
+            options: [{ value: "gpt-5", name: "GPT-5" }],
+            groups: [],
+          },
+        },
+        {
+          id: "reasoning_effort",
+          name: "Reasoning Effort",
+          category: "thought_level",
+          kind: {
+            type: "select",
+            current_value: "high",
+            options: [{ value: "high", name: "High" }],
+            groups: [],
+          },
+        },
+      ],
+    })
+
+    renderWithIntl(
+      <SubAgentSessionDialog
+        open
+        onOpenChange={() => {}}
+        childConversationId={99}
+        childConnectionId="c1"
+        identity={{
+          agentType: "codex",
+          assistantId: 3,
+          assistantName: "Reviewer",
+          botUid: null,
+        }}
+        headerActions={
+          <button type="button" data-testid="close-delegation-action">
+            Close task
+          </button>
+        }
+      />
+    )
+
+    expect(screen.getByText("GPT-5 · High")).toBeInTheDocument()
+    expect(screen.getByTestId("close-delegation-action")).toBeInTheDocument()
+  })
+
+  it("falls back to persisted turn/summary model when no live connection exists and omits label when empty", () => {
+    mockDetailState = {
+      ...mockDetailState,
+      detail: {
+        summary: {
+          id: 99,
+          folder_id: 1,
+          title: null,
+          agent_type: "codex",
+          status: "completed",
+          model: "claude-sonnet-4",
+          git_branch: null,
+          created_at: "",
+          updated_at: "",
+          message_count: 1,
+          delegation_call_id: null,
+        },
+        turns: [],
+      } as unknown as DbConversationDetail,
+    }
+
+    const { rerender } = renderWithIntl(
+      <SubAgentSessionDialog
+        open
+        onOpenChange={() => {}}
+        childConversationId={99}
+        childConnectionId={null}
+        identity={{
+          agentType: "codex",
+          assistantId: null,
+          assistantName: "Reviewer",
+          botUid: null,
+        }}
+      />
+    )
+    expect(screen.getByText("claude-sonnet-4")).toBeInTheDocument()
+
+    mockDetailState = { ...mockDetailState, detail: null }
+    rerender(
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <SubAgentSessionDialog
+          open
+          onOpenChange={() => {}}
+          childConversationId={99}
+          childConnectionId={null}
+          identity={{
+            agentType: "codex",
+            assistantId: null,
+            assistantName: "Reviewer",
+            botUid: null,
+          }}
+        />
+      </NextIntlClientProvider>
+    )
+    expect(screen.queryByText("claude-sonnet-4")).not.toBeInTheDocument()
+  })
+
+  it("triggers notifyDelegationCompletion with task_id, shows feedback, and prevents duplicate clicks", async () => {
+    mockDetailState = {
+      ...mockDetailState,
+      detail: {
+        summary: {
+          id: 99,
+          folder_id: 1,
+          title: null,
+          agent_type: "codex",
+          status: "completed",
+          model: null,
+          git_branch: null,
+          created_at: "",
+          updated_at: "",
+          message_count: 1,
+          delegation_call_id: "task-42",
+        },
+        turns: [],
+      } as unknown as DbConversationDetail,
+    }
+    mockNotifyDelegationCompletion.mockResolvedValue({
+      notified: true,
+      message: "ok",
+    })
+
+    renderWithIntl(
+      <SubAgentSessionDialog
+        open
+        onOpenChange={() => {}}
+        childConversationId={99}
+        childConnectionId="c1"
+        identity={{
+          agentType: "codex",
+          assistantId: null,
+          assistantName: null,
+          botUid: null,
+        }}
+      />
+    )
+
+    const notifyBtn = screen.getByRole("button", {
+      name: enMessages.Folder.chat.delegation.notifyMainAgent,
+    })
+    await act(async () => {
+      fireEvent.click(notifyBtn)
+    })
+
+    expect(mockNotifyDelegationCompletion).toHaveBeenCalledTimes(1)
+    expect(mockNotifyDelegationCompletion).toHaveBeenCalledWith("task-42")
+    expect(mockToastSuccess).toHaveBeenCalledWith(
+      enMessages.Folder.chat.delegation.notifyMainAgentDone
+    )
+    const notifiedBtn = screen.getByRole("button", {
+      name: enMessages.Folder.chat.delegation.notifyMainAgentNotified,
+    })
+    expect(notifiedBtn).toBeDisabled()
+
+    await act(async () => {
+      fireEvent.click(notifiedBtn)
+    })
+    expect(mockNotifyDelegationCompletion).toHaveBeenCalledTimes(1)
+  })
+
+  it("treats already-notified response as notified and reports other failures via toast", async () => {
+    mockDetailState = {
+      ...mockDetailState,
+      detail: {
+        summary: {
+          id: 99,
+          folder_id: 1,
+          title: null,
+          agent_type: "codex",
+          status: "completed",
+          model: null,
+          git_branch: null,
+          created_at: "",
+          updated_at: "",
+          message_count: 1,
+          delegation_call_id: "task-99",
+        },
+        turns: [],
+      } as unknown as DbConversationDetail,
+    }
+    mockNotifyDelegationCompletion.mockResolvedValueOnce({
+      notified: false,
+      message: "task is still running",
+    })
+
+    renderWithIntl(
+      <SubAgentSessionDialog
+        open
+        onOpenChange={() => {}}
+        childConversationId={99}
+        childConnectionId="c1"
+        identity={{
+          agentType: "codex",
+          assistantId: null,
+          assistantName: null,
+          botUid: null,
+        }}
+      />
+    )
+
+    const notifyBtn = screen.getByRole("button", {
+      name: enMessages.Folder.chat.delegation.notifyMainAgent,
+    })
+    await act(async () => {
+      fireEvent.click(notifyBtn)
+    })
+    expect(mockToastError).toHaveBeenCalledWith("task is still running")
+    expect(notifyBtn).not.toBeDisabled()
+
+    mockNotifyDelegationCompletion.mockResolvedValueOnce({
+      notified: false,
+      message: "already notified",
+    })
+    await act(async () => {
+      fireEvent.click(notifyBtn)
+    })
+    expect(mockToastError).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByRole("button", {
+        name: enMessages.Folder.chat.delegation.notifyMainAgentNotified,
+      })
+    ).toBeDisabled()
+  })
+
+  it("does not render notify button when delegation_call_id is absent", () => {
+    renderWithIntl(
+      <SubAgentSessionDialog
+        open
+        onOpenChange={() => {}}
+        childConversationId={99}
+        childConnectionId="c1"
+        identity={{
+          agentType: "codex",
+          assistantId: null,
+          assistantName: null,
+          botUid: null,
+        }}
+      />
+    )
+    expect(
+      screen.queryByRole("button", {
+        name: enMessages.Folder.chat.delegation.notifyMainAgent,
+      })
+    ).not.toBeInTheDocument()
   })
 })
