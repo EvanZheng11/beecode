@@ -119,6 +119,7 @@ import type {
 } from "@/lib/types"
 import {
   collectLiveRuns,
+  collectNativeSubAgentCalls,
   runningSubAgentCalls,
   subAgentCallsById,
 } from "@/lib/live-runs"
@@ -676,6 +677,23 @@ export function groupDelegationSources(
     delegationSourcesByGroup.set(group, sources)
   }
   return sources
+}
+
+const nativeSubAgentsByGroup = new WeakMap<
+  ResolvedMessageGroup,
+  readonly AdaptedToolCallPart[]
+>()
+
+export function groupNativeSubAgentCalls(
+  group: ResolvedMessageGroup
+): readonly AdaptedToolCallPart[] {
+  let calls = nativeSubAgentsByGroup.get(group)
+  if (!calls) {
+    const extracted = collectNativeSubAgentCalls(group.parts)
+    calls = extracted.length > 0 ? extracted : EMPTY_AGENT_CALLS
+    nativeSubAgentsByGroup.set(group, calls)
+  }
+  return calls
 }
 
 // Per group as well, for the status index below: the rows a historical
@@ -2367,6 +2385,18 @@ export function MessageListView({
         : EMPTY_DELEGATIONS,
     [lastAssistantGroup]
   )
+  const lastAssistantNativeSubAgents = useMemo(() => {
+    if (!lastAssistantGroup) return EMPTY_AGENT_CALLS
+    const calls = groupNativeSubAgentCalls(lastAssistantGroup)
+    if (calls.length === 0 || lastAssistantDelegations.length === 0) {
+      return calls
+    }
+    const delegatedIds = new Set(
+      lastAssistantDelegations.map((d) => d.parentToolUseId)
+    )
+    const filtered = calls.filter((c) => !delegatedIds.has(c.toolCallId))
+    return filtered.length > 0 ? filtered : EMPTY_AGENT_CALLS
+  }, [lastAssistantGroup, lastAssistantDelegations])
   const subAgentOverlayKey = lastAssistantGroup
     ? `subagents-${lastAssistantGroup.id}`
     : `subagents-history-${conversationId}`
@@ -2902,6 +2932,7 @@ export function MessageListView({
             <SubAgentOverlay
               key={subAgentOverlayKey}
               delegations={lastAssistantDelegations}
+              nativeSubAgents={lastAssistantNativeSubAgents}
               overlayKey={subAgentOverlayKey}
             />
           </div>

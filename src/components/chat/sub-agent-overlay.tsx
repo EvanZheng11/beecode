@@ -20,7 +20,7 @@
  * `SubAgentSessionDialog` ("查看会话").
  */
 
-import { memo, useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { useTranslations } from "next-intl"
 import { BotIcon, ChevronDownIcon } from "lucide-react"
 
@@ -34,14 +34,29 @@ import {
 import { StatusBadge } from "@/components/message/delegation-status-badge"
 import { SubAgentSessionDialog } from "@/components/message/sub-agent-session-dialog"
 import { useSessionViewerHost } from "@/components/message/session-viewer-host"
+import { useAgentCallModel } from "@/components/message/use-agent-call-model"
 import {
   useDelegationCardModel,
   type DelegationCardSource,
 } from "@/hooks/use-delegation-card-model"
+import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
+import { toolStepKind } from "@/lib/activity/describe-tool-call"
+import { previewLine } from "@/lib/activity/format"
+import {
+  classifyCollabStatus,
+  isCodexThreadId,
+  isErrorCollabStatusKind,
+  parseCollabToolInput,
+  shortAgentId,
+} from "@/lib/collab-tool"
+
+const EMPTY_NATIVE_SUB_AGENTS: readonly AdaptedToolCallPart[] = []
 
 interface SubAgentOverlayProps {
   /** The `delegate_to_agent` tool calls in the last assistant reply. */
   delegations: DelegationCardSource[]
+  /** 最后一条助手回复中智能体自带子智能体的发起调用。 */
+  nativeSubAgents?: readonly AdaptedToolCallPart[]
   /** Stable key for the current "last assistant reply": collapse/expand state
    *  is remembered per key (and the parent also remounts via `key` on change,
    *  resetting state across conversations/messages). */
@@ -52,6 +67,7 @@ interface SubAgentOverlayProps {
 
 export const SubAgentOverlay = memo(function SubAgentOverlay({
   delegations,
+  nativeSubAgents = EMPTY_NATIVE_SUB_AGENTS,
   overlayKey,
   defaultExpanded = false,
 }: SubAgentOverlayProps) {
@@ -61,7 +77,23 @@ export const SubAgentOverlay = memo(function SubAgentOverlay({
     {}
   )
 
-  const count = delegations.length
+  const dedupedNative = useMemo(() => {
+    if (nativeSubAgents.length === 0) return EMPTY_NATIVE_SUB_AGENTS
+    const delegatedIds = new Set(delegations.map((d) => d.parentToolUseId))
+    const seen = new Set<string>()
+    const out: AdaptedToolCallPart[] = []
+    for (const part of nativeSubAgents) {
+      if (!part.toolCallId) continue
+      if (delegatedIds.has(part.toolCallId) || seen.has(part.toolCallId)) {
+        continue
+      }
+      seen.add(part.toolCallId)
+      out.push(part)
+    }
+    return out
+  }, [delegations, nativeSubAgents])
+
+  const count = delegations.length + dedupedNative.length
   if (count === 0) {
     return null
   }
@@ -109,6 +141,9 @@ export const SubAgentOverlay = memo(function SubAgentOverlay({
         <div className="max-h-96 overflow-y-auto p-2 space-y-1.5">
           {delegations.map((source) => (
             <SubAgentRow key={source.parentToolUseId} source={source} />
+          ))}
+          {dedupedNative.map((part) => (
+            <NativeSubAgentRow key={part.toolCallId} part={part} />
           ))}
         </div>
       </div>
@@ -212,4 +247,175 @@ export const SubAgentRow = memo(function SubAgentRow({
       )}
     </>
   )
+})
+
+interface NativeSubAgentRowShellProps {
+  name: string
+  badge?: string | null
+  badgeTitle?: string | null
+  description?: string | null
+  status: "running" | "ok" | "err"
+  onClick?: (() => void) | null
+}
+
+function NativeSubAgentRowShell({
+  name,
+  badge,
+  badgeTitle,
+  description,
+  status,
+  onClick,
+}: NativeSubAgentRowShellProps) {
+  const t = useTranslations("Folder.chat.delegation")
+  const rowBody = (
+    <div className="min-w-0 flex-1 space-y-1">
+      <div className="flex items-center gap-1.5">
+        <BotIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 truncate text-xs font-semibold text-foreground">
+          {name}
+        </span>
+        {badge && (
+          <span
+            className="shrink-0 font-mono text-2xs text-muted-foreground"
+            title={badgeTitle ?? undefined}
+          >
+            {badge}
+          </span>
+        )}
+        <StatusBadge status={status} />
+      </div>
+      {description && (
+        <div className="truncate text-2xs text-muted-foreground">
+          {description}
+        </div>
+      )}
+    </div>
+  )
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        data-testid="native-sub-agent-row"
+        onClick={onClick}
+        className="flex w-full items-center gap-2 rounded-lg border bg-transparent px-2 py-1.5 text-left transition-colors hover:bg-muted/60"
+        title={t("openDetail")}
+      >
+        {rowBody}
+      </button>
+    )
+  }
+
+  return (
+    <div
+      data-testid="native-sub-agent-row"
+      className="flex w-full items-center gap-2 rounded-lg border bg-transparent px-2 py-1.5"
+    >
+      {rowBody}
+    </div>
+  )
+}
+
+function AgentNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
+  const m = useAgentCallModel(part)
+  const live = m.isRunning || m.isLiveBackgroundLaunch || m.outcomeBackground
+  const failed = m.isError || m.backgroundFailed || m.outcomeError != null
+  const status = live ? "running" : failed ? "err" : "ok"
+
+  const name = m.subagentType ?? m.title
+  const summary = m.description && m.description !== name ? m.description : null
+  const badge = m.agentId ? `#${shortAgentId(m.agentId)}` : null
+
+  const handleClick = m.openChildSession
+    ? m.openChildSession
+    : m.viewerHost
+      ? () =>
+          m.viewerHost!.open({
+            kind: "agentCall",
+            toolCallId: part.toolCallId,
+            part,
+          })
+      : null
+
+  return (
+    <NativeSubAgentRowShell
+      name={name}
+      badge={badge}
+      badgeTitle={m.agentId}
+      description={summary}
+      status={status}
+      onClick={handleClick}
+    />
+  )
+}
+
+function CollabNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
+  const tCollab = useTranslations("Folder.chat.collabAgent")
+  const viewerHost = useSessionViewerHost()
+  const info = useMemo(() => parseCollabToolInput(part.input), [part.input])
+  const agents = useMemo(() => info?.agents ?? [], [info])
+
+  const childId =
+    agents.length === 1 && isCodexThreadId(agents[0]!.threadId)
+      ? agents[0]!.threadId
+      : null
+  const isRunning =
+    part.state === "input-streaming" || part.state === "input-available"
+  const errorText = part.errorText?.trim() || null
+  const isError =
+    part.state === "output-error" ||
+    !!errorText ||
+    agents.some((a) =>
+      isErrorCollabStatusKind(classifyCollabStatus(a.status))
+    ) ||
+    isErrorCollabStatusKind(classifyCollabStatus(info?.status ?? null))
+  const status = isRunning ? "running" : isError ? "err" : "ok"
+
+  const badge = childId ? `#${shortAgentId(childId)}` : null
+  const promptLine = info?.prompt?.trim().replace(/\s+/g, " ") || null
+  const firstMessage = agents.find((a) => a.message?.trim())?.message
+  const summary = promptLine ?? previewLine(firstMessage, 240)
+
+  const handleClick =
+    childId && viewerHost
+      ? () =>
+          viewerHost.open({
+            kind: "agentSession",
+            sessionId: childId,
+            agentType: "codex",
+            subagentType: null,
+            description: null,
+            live: isRunning,
+          })
+      : viewerHost
+        ? () =>
+            viewerHost.open({
+              kind: "agentCall",
+              toolCallId: part.toolCallId,
+              part,
+            })
+        : null
+
+  return (
+    <NativeSubAgentRowShell
+      name={tCollab("opSpawn")}
+      badge={badge}
+      badgeTitle={childId}
+      description={summary}
+      status={status}
+      onClick={handleClick}
+    />
+  )
+}
+
+/** 浮层中的智能体自带子智能体行：展示名称、简述与状态，点击打开会话或过程抽屉。 */
+export const NativeSubAgentRow = memo(function NativeSubAgentRow({
+  part,
+}: {
+  part: AdaptedToolCallPart
+}) {
+  if (toolStepKind(part) === "collab-agent") {
+    return <CollabNativeSubAgentRow part={part} />
+  }
+  return <AgentNativeSubAgentRow part={part} />
 })

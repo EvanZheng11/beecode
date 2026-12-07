@@ -4,6 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { SubAgentOverlay } from "./sub-agent-overlay"
 import enMessages from "@/i18n/messages/en.json"
+import {
+  SessionViewerHostContext,
+  type SessionViewerRequest,
+} from "@/components/message/session-viewer-host-context"
+import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
+import { COLLAB_AGENT_TOOL_NAME, COLLAB_OP_KEY } from "@/lib/collab-tool"
 import type { DelegationBinding } from "@/contexts/delegation-context"
 import type { DelegationCardSource } from "@/hooks/use-delegation-card-model"
 
@@ -254,5 +260,188 @@ describe("SubAgentOverlay", () => {
     )
     expect(screen.getByTestId("sub-agent-row")).toBeInTheDocument()
     expect(screen.queryByText(/^#/)).not.toBeInTheDocument()
+  })
+
+  it("includes native sub-agent calls in the count, dedupes against delegations, and renders name/description/status", () => {
+    const delegations = [
+      source("pt-1", { agent_type: "codex", task: "Delegated task" }),
+    ]
+    const nativeSubAgents: AdaptedToolCallPart[] = [
+      // 同一 toolCallId 已经在 delegations 里，不重复计算
+      {
+        type: "tool-call",
+        toolCallId: "pt-1",
+        toolName: "Agent",
+        input: JSON.stringify({
+          subagent_type: "Explore",
+          description: "Duplicate should be skipped",
+        }),
+        state: "input-available",
+      },
+      {
+        type: "tool-call",
+        toolCallId: "nat-1",
+        toolName: "Task",
+        input: JSON.stringify({
+          subagent_type: "Explore",
+          description: "Inspect the codebase",
+        }),
+        state: "input-available",
+      },
+      {
+        type: "tool-call",
+        toolCallId: "nat-2",
+        toolName: "Agent",
+        input: JSON.stringify({
+          subagent_type: "Reviewer",
+          description: "Check edge cases",
+        }),
+        state: "output-error",
+        errorText: "boom",
+      },
+    ]
+
+    renderWithIntl(
+      <SubAgentOverlay
+        delegations={delegations}
+        nativeSubAgents={nativeSubAgents}
+        overlayKey="k-mixed"
+      />
+    )
+    // 1 delegation + 2 unique native = 3
+    expect(screen.getByText("Sub-agents 3")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("Sub-agents 3").closest("button")!)
+
+    expect(screen.getAllByTestId("sub-agent-row")).toHaveLength(1)
+    expect(screen.getAllByTestId("native-sub-agent-row")).toHaveLength(2)
+    expect(screen.getByText("Explore")).toBeInTheDocument()
+    expect(screen.getByText("Inspect the codebase")).toBeInTheDocument()
+    expect(screen.getByText("Reviewer")).toBeInTheDocument()
+    expect(screen.getByText("Check edge cases")).toBeInTheDocument()
+  })
+
+  it("opens agentCall in viewerHost when clicking a native sub-agent without a child session", () => {
+    const opened: SessionViewerRequest[] = []
+    const part: AdaptedToolCallPart = {
+      type: "tool-call",
+      toolCallId: "nat-call-1",
+      toolName: "Task",
+      input: JSON.stringify({
+        subagent_type: "Explore",
+        description: "Find callers",
+      }),
+      state: "input-available",
+    }
+
+    renderWithIntl(
+      <SessionViewerHostContext.Provider
+        value={{ open: (req) => opened.push(req) }}
+      >
+        <SubAgentOverlay
+          delegations={[]}
+          nativeSubAgents={[part]}
+          overlayKey="k-nat-call"
+          defaultExpanded
+        />
+      </SessionViewerHostContext.Provider>
+    )
+
+    fireEvent.click(screen.getByTestId("native-sub-agent-row"))
+    expect(opened).toEqual([
+      { kind: "agentCall", toolCallId: "nat-call-1", part },
+    ])
+  })
+
+  it("opens agentSession in viewerHost when clicking a native sub-agent with childSessionId or a codex collab spawn", () => {
+    const opened: SessionViewerRequest[] = []
+    const threadUuid = "019f07aa-f57b-7000-8000-1234567890ab"
+    const antigravityPart: AdaptedToolCallPart = {
+      type: "tool-call",
+      toolCallId: "nat-agy-1",
+      toolName: "Agent",
+      input: JSON.stringify({
+        subagent_type: "research",
+        description: "Search docs",
+      }),
+      state: "output-available",
+      meta: { antigravitySubagent: { childSessionId: "agy-child-1" } },
+    }
+    const collabPart: AdaptedToolCallPart = {
+      type: "tool-call",
+      toolCallId: "nat-collab-1",
+      toolName: COLLAB_AGENT_TOOL_NAME,
+      input: JSON.stringify({
+        [COLLAB_OP_KEY]: "spawnAgent",
+        prompt: "Build the module",
+        senderThreadId: "sender-1",
+        receiverThreadIds: [threadUuid],
+        agentsStates: {
+          [threadUuid]: { status: "running", message: null },
+        },
+      }),
+      state: "input-available",
+    }
+
+    renderWithIntl(
+      <SessionViewerHostContext.Provider
+        value={{ open: (req) => opened.push(req) }}
+      >
+        <SubAgentOverlay
+          delegations={[]}
+          nativeSubAgents={[antigravityPart, collabPart]}
+          overlayKey="k-nat-session"
+          defaultExpanded
+        />
+      </SessionViewerHostContext.Provider>
+    )
+
+    const rows = screen.getAllByTestId("native-sub-agent-row")
+    expect(rows).toHaveLength(2)
+    fireEvent.click(rows[0]!)
+    fireEvent.click(rows[1]!)
+
+    expect(opened).toEqual([
+      {
+        kind: "agentSession",
+        sessionId: "agy-child-1",
+        agentType: "antigravity",
+        subagentType: "research",
+        description: "Search docs",
+        live: false,
+      },
+      {
+        kind: "agentSession",
+        sessionId: threadUuid,
+        agentType: "codex",
+        subagentType: null,
+        description: null,
+        live: true,
+      },
+    ])
+  })
+
+  it("renders a non-clickable row when neither child session nor viewerHost is available", () => {
+    const part: AdaptedToolCallPart = {
+      type: "tool-call",
+      toolCallId: "nat-no-host",
+      toolName: "Agent",
+      input: JSON.stringify({
+        subagent_type: "Explore",
+        description: "No host here",
+      }),
+      state: "output-available",
+    }
+
+    renderWithIntl(
+      <SubAgentOverlay
+        delegations={[]}
+        nativeSubAgents={[part]}
+        overlayKey="k-no-host"
+        defaultExpanded
+      />
+    )
+
+    const row = screen.getByTestId("native-sub-agent-row")
+    expect(row.tagName).toBe("DIV")
   })
 })
