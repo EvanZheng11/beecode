@@ -59,13 +59,43 @@ import {
 } from "@/lib/delegation-status-index"
 import { usePageHandoffName } from "@/lib/browser/use-page-handoff-name"
 import { toolStatusUnsettled } from "@/lib/tool-call-lifecycle"
-import type { AgentType, MessageTurn } from "@/lib/types"
+import type { AgentType, ContentBlock, MessageTurn } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-/** Re-parse cadence while the parent card says the child is still working. The
- *  child appends to its transcript continuously; this is cheap (one file parse)
- *  and stops the moment the card settles or the dialog closes. */
-const LIVE_REFRESH_MS = 2000
+/** 抽屉打开期间的轮询间隔（毫秒）。子智能体持续写入磁盘转录时，按此节奏增量重读。 */
+export const LIVE_REFRESH_MS = 2000
+
+/** `live=false` 时连续无转录变化超过该时长（毫秒）则停止跟随轮询。 */
+export const FOLLOW_IDLE_TIMEOUT_MS = 30_000
+
+function blockSignature(block: ContentBlock | undefined): string {
+  if (!block) return ""
+  switch (block.type) {
+    case "text":
+    case "thinking":
+      return `${block.type}:${block.text.length}`
+    case "tool_use":
+      return `${block.type}:${block.tool_use_id ?? ""}:${block.status ?? ""}:${block.input_preview?.length ?? 0}`
+    case "tool_result":
+      return `${block.type}:${block.tool_use_id ?? ""}:${block.is_error ? 1 : 0}:${block.output_preview?.length ?? 0}:${block.agent_transcript?.length ?? 0}`
+    case "image_generation":
+      return `${block.type}:${block.status ?? ""}:${block.image ? 1 : 0}:${block.output_text?.length ?? 0}`
+    case "turn_error":
+      return `${block.type}:${block.message.length}`
+    case "plan":
+      return `${block.type}:${block.entries.length}`
+    case "image":
+      return `${block.type}:${block.data.length}`
+  }
+}
+
+/** 计算转录的轻量签名，仅关注回合数与末尾块状态/长度，避免深比较整份转录。 */
+function transcriptSignature(turns: MessageTurn[]): string {
+  if (turns.length === 0) return "0"
+  const lastTurn = turns[turns.length - 1]!
+  const lastBlock = lastTurn.blocks[lastTurn.blocks.length - 1]
+  return `${turns.length}|${lastTurn.id}|${lastTurn.blocks.length}|${lastTurn.completed_at ?? ""}|${blockSignature(lastBlock)}`
+}
 
 /**
  * Calls the transcript itself says are still working, per turn index.
@@ -161,7 +191,12 @@ export function SubagentSessionDialog({
   // Only the FIRST load blanks the body: a refresh that lands mid-read must not
   // flash the transcript away and bounce the scroll position.
   const [loading, setLoading] = useState(false)
+  const [following, setFollowing] = useState(false)
   const mountedRef = useRef(true)
+  const openRef = useRef(open)
+  const liveRef = useRef(live)
+  const lastSignatureRef = useRef<string | null>(null)
+  const lastChangeAtRef = useRef(0)
   // A child session large enough to parse slower than the refresh cadence would
   // otherwise stack reads: ticks would queue behind each other and an older
   // parse landing after a newer one would rewind the transcript on screen. So a
@@ -186,7 +221,24 @@ export function SubagentSessionDialog({
       if (initial) setLoading(true)
       try {
         const detail = await getConversation(agentType, sessionId)
-        if (!mountedRef.current || seq !== seqRef.current) return
+        if (!mountedRef.current || !openRef.current || seq !== seqRef.current)
+          return
+        const sig = transcriptSignature(detail.turns)
+        const changed =
+          lastSignatureRef.current === null || sig !== lastSignatureRef.current
+        if (changed) {
+          lastSignatureRef.current = sig
+          lastChangeAtRef.current = Date.now()
+        }
+        const idleTimedOut =
+          !initial &&
+          !liveRef.current &&
+          !changed &&
+          Date.now() - lastChangeAtRef.current >= FOLLOW_IDLE_TIMEOUT_MS
+        if (idleTimedOut) {
+          setFollowing(false)
+        }
+        const stillFollowing = liveRef.current || !idleTimedOut
         setRawTranscript({ sessionId, turns: detail.turns })
         setMessages(
           adaptMessageTurns(
@@ -197,16 +249,24 @@ export function SubagentSessionDialog({
               pageHandoffName,
             },
             undefined,
-            live ? inProgressToolCallsByTurn(detail.turns) : undefined
+            stillFollowing ? inProgressToolCallsByTurn(detail.turns) : undefined
           )
         )
         setError(null)
       } catch (err) {
-        if (!mountedRef.current || seq !== seqRef.current) return
+        if (!mountedRef.current || !openRef.current || seq !== seqRef.current)
+          return
         // A refresh failing after a good read (the child rewrote the file
         // mid-parse) keeps the last transcript rather than replacing it with an
         // error — the next tick will very likely succeed.
-        if (initial) setError(err instanceof Error ? err.message : String(err))
+        if (initial) {
+          setError(err instanceof Error ? err.message : String(err))
+        } else if (
+          !liveRef.current &&
+          Date.now() - lastChangeAtRef.current >= FOLLOW_IDLE_TIMEOUT_MS
+        ) {
+          setFollowing(false)
+        }
       } finally {
         // Only the newest read owns the gate: an older one finishing later must
         // not reopen it while its successor is still outstanding.
@@ -214,20 +274,35 @@ export function SubagentSessionDialog({
         if (mountedRef.current && initial) setLoading(false)
       }
     },
-    [agentType, sessionId, sharedT, pageHandoffName, live]
+    [agentType, sessionId, sharedT, pageHandoffName]
   )
 
   useEffect(() => {
-    if (!open) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on open; the loader flips `loading` before awaiting
+    openRef.current = open
+    if (!open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 关闭时立即停止跟随状态
+      setFollowing(false)
+      return
+    }
+    lastSignatureRef.current = null
+    lastChangeAtRef.current = Date.now()
+    setFollowing(true)
     void load(true)
   }, [open, load])
 
   useEffect(() => {
+    liveRef.current = live
     if (!open || !live) return
+    lastChangeAtRef.current = Date.now()
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- live 由 false 变为 true 时恢复跟随
+    setFollowing(true)
+  }, [open, live])
+
+  useEffect(() => {
+    if (!open || (!live && !following)) return
     const timer = window.setInterval(() => void load(false), LIVE_REFRESH_MS)
     return () => window.clearInterval(timer)
-  }, [open, live, load])
+  }, [open, live, following, load])
 
   // The child's status rows answer to its own transcript's index, not to the
   // thread this drawer is opened from (`@/lib/delegation-status-index`). The
@@ -276,7 +351,7 @@ export function SubagentSessionDialog({
               </span>
             ) : null}
           </div>
-          {live ? (
+          {live || following ? (
             <Loader2
               aria-hidden
               className="ml-auto size-3.5 shrink-0 animate-spin text-muted-foreground"
