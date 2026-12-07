@@ -10,6 +10,21 @@ This file provides guidance to Code Agent when working with code in this reposit
 
 提交前逐项核对 BeeCode 的桌面应用图标（包括 Dock 和启动器）、系统托盘与 macOS 菜单栏图标、网页图标及其生成和加载路径。托盘和菜单栏始终使用 BeeCode 蜜蜂图标，助手状态通过未读数和菜单项显示。运行 `python3 scripts/check-brand-icons.py` 校验图标资产。
 
+### BeeCode 自有功能合并门禁
+
+用户提出的 BeeCode 自有功能首次交付时，在下表登记功能入口、预期行为和对应的回归测试或手动验收步骤。改名或迁移时更新这一行。已交付但尚未登记的功能仍须核查。
+
+1. 合并前固定 BeeCode HEAD、上游目标和共同祖先。阅读 `git log <上游目标>..<BeeCode HEAD>` 和 `git diff <共同祖先> <BeeCode HEAD>`，列出本次需要保留的自有功能、原始提交和调用入口。用双方相对共同祖先的差异找出触及同一文件或调用链的改动。
+2. 在独立 worktree 合并。提交前分别与合并前的 BeeCode 和上游版本对照。未提交的合并结果用 `git diff --cached <合并前提交>` 核查，已提交的结果用 `git diff <合并前提交> <合并结果>` 核查。即使 Git 自动合并成功，也要检查入口、事件绑定、配置和测试是否随上游版本被覆盖。发现行为丢失或改变时，按本节上方的冲突规则处理。
+3. 在最终合并结果上运行下表的检查和本次受影响功能的定向回归测试，在合并或发布记录中逐项写明功能、基线、命令或操作和结果。测试应从用户入口触发行为。组件文件、接口或历史提交仍在，不能作为功能通过的证据。任何一项未核查、验收失败或冲突未裁决，均阻断合入目标分支和打发布标签。
+
+| 功能入口 | 必须保留的行为 | 定向测试 |
+| --- | --- | --- |
+| 会话 → 查看委派子任务 | 左侧边缘可拖宽，重新打开或切换子会话后回到默认宽度 | `src/components/message/sub-agent-session-dialog.test.tsx` |
+| 委派子任务 → 标题栏 | 显示本次运行的实际模型和推理强度 | `src/components/message/sub-agent-session-dialog.test.tsx` |
+| 委派子任务 → 通知主智能体 | 按当前子任务 ID 请求通知并显示结果 | `src/components/message/sub-agent-session-dialog.test.tsx` |
+| 本地桌面输入框 → `@` → 远程 | 从连接逐层进入项目、资源类型和资源，并插入所选引用 | `src/components/chat/composer/suggestion/suggestion-popup.test.tsx` |
+
 ## 项目概述
 
 Codeg（Code Generation）是一个多智能体编码工作台，它将多个智能体（Claude Code、Codex CLI、OpenCode、Gemini CLI、OpenClaw、Cline 等）统一到一个工作区中，支持会话聚合和多智能体协作，支持桌面安装，服务器/Docker 部署。
