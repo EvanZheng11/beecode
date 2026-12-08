@@ -6,6 +6,7 @@ vi.mock("@/lib/transport", () => ({
 }))
 
 import {
+  customImportArchive,
   customImportDirectory,
   customImportFromAgent,
   customImportRemote,
@@ -15,6 +16,12 @@ describe("技能导入覆盖授权", () => {
   beforeEach(() => mocks.call.mockReset().mockResolvedValue([]))
 
   it("未确认时不授权任何覆盖", async () => {
+    await customImportArchive("/skills/demo.skill")
+    expect(mocks.call).toHaveBeenLastCalledWith(
+      "custom_import_archive",
+      { sourcePath: "/skills/demo.skill", overwriteIds: [] },
+      { timeoutMs: 300_000 }
+    )
     await customImportDirectory("/skills")
     expect(mocks.call).toHaveBeenLastCalledWith(
       "custom_import_directory",
@@ -36,6 +43,12 @@ describe("技能导入覆盖授权", () => {
   })
 
   it("三个入口均只透传明确确认的技能ID", async () => {
+    await customImportArchive("/skills/demo.zip", ["notes"])
+    expect(mocks.call).toHaveBeenLastCalledWith(
+      "custom_import_archive",
+      { sourcePath: "/skills/demo.zip", overwriteIds: ["notes"] },
+      { timeoutMs: 300_000 }
+    )
     await customImportDirectory("/skills", ["notes"])
     expect(mocks.call).toHaveBeenLastCalledWith(
       "custom_import_directory",

@@ -7101,6 +7101,7 @@
     },
     "batchImport": {
       "directory": "批量导入目录",
+      "archive": "导入技能包",
       "remote": "从远程地址导入",
       "description": "支持 GitHub 仓库或子目录、ZIP、tar.gz 和 raw SKILL.md 地址。",
       "urlLabel": "远程技能地址",

@@ -7101,6 +7101,7 @@
     },
     "batchImport": {
       "directory": "Importer un dossier",
+      "archive": "Importer un paquet de compétences",
       "remote": "Importer depuis une URL distante",
       "description": "Prend en charge les dépôts ou sous-dossiers GitHub, ZIP, tar.gz et les URL SKILL.md brutes.",
       "urlLabel": "URL de la compétence distante",

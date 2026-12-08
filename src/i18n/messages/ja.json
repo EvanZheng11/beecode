@@ -7101,6 +7101,7 @@
     },
     "batchImport": {
       "directory": "ディレクトリを一括取り込み",
+      "archive": "スキルパッケージを取り込む",
       "remote": "リモート URL から取り込む",
       "description": "GitHub リポジトリまたはサブディレクトリ、ZIP、tar.gz、raw SKILL.md の URL に対応します。",
       "urlLabel": "リモートスキル URL",

@@ -7101,6 +7101,7 @@
     },
     "batchImport": {
       "directory": "디렉터리 일괄 가져오기",
+      "archive": "스킬 패키지 가져오기",
       "remote": "원격 주소에서 가져오기",
       "description": "GitHub 저장소 또는 하위 디렉터리, ZIP, tar.gz, raw SKILL.md 주소를 지원합니다.",
       "urlLabel": "원격 스킬 주소",

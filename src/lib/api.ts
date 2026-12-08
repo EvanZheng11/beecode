@@ -1918,6 +1918,52 @@ export async function customImportDirectory(
   )
 }
 
+/** Import one local .zip or .skill archive into the custom skill store. */
+export async function customImportArchive(
+  source: string | File,
+  overwriteIds?: string[]
+): Promise<CustomImportResult[]> {
+  if (typeof source === "string" || (isDesktop() && !isRemoteDesktopMode())) {
+    return getTransport().call(
+      "custom_import_archive",
+      {
+        sourcePath: typeof source === "string" ? source : source.name,
+        overwriteIds: overwriteIds ?? [],
+      },
+      { timeoutMs: 300_000 }
+    )
+  }
+
+  const form = new FormData()
+  form.append("file", source, source.name)
+  if (overwriteIds && overwriteIds.length > 0) {
+    form.append("overwriteIds", JSON.stringify(overwriteIds))
+  }
+  const res = await fetch(`${getServerBaseUrl()}/api/custom_import_archive`, {
+    method: "POST",
+    headers: codegAuthHeaders(getCodegToken()),
+    body: form,
+  })
+  if (res.status === 401) {
+    if (isRemoteDesktopMode()) {
+      notifyRemoteDesktopUnauthorized()
+    } else {
+      notifyWebUnauthorized(
+        unauthorizedSource(res.headers.get("www-authenticate"))
+      )
+    }
+    throw new Error("Unauthorized")
+  }
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({
+      code: "network_error",
+      message: `HTTP ${res.status}`,
+    }))
+    throw error
+  }
+  return res.json()
+}
+
 /** 远程下载、解包后复用目录扫描导入。 */
 export async function customImportRemote(
   url: string,

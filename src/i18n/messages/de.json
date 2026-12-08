@@ -7101,6 +7101,7 @@
     },
     "batchImport": {
       "directory": "Verzeichnis importieren",
+      "archive": "Skill-Paket importieren",
       "remote": "Von einer Remote-Adresse importieren",
       "description": "Unterstützt GitHub-Repositories oder Unterordner, ZIP, tar.gz und Raw-SKILL.md-Adressen.",
       "urlLabel": "Remote-Skill-Adresse",

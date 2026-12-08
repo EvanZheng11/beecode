@@ -7101,6 +7101,7 @@
     },
     "batchImport": {
       "directory": "استيراد مجلد",
+      "archive": "استيراد حزمة مهارات",
       "remote": "الاستيراد من عنوان بعيد",
       "description": "يدعم مستودعات GitHub أو المجلدات الفرعية وZIP وtar.gz وعناوين SKILL.md الخام.",
       "urlLabel": "عنوان المهارة البعيد",

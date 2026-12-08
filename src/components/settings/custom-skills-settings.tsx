@@ -1,9 +1,10 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Bot,
   Eye,
+  FileArchive,
   FolderInput,
   Loader2,
   Pencil,
@@ -57,6 +58,7 @@ import {
   customCreateSkill,
   customDeleteSkills,
   customDuplicateSkill,
+  customImportArchive,
   customImportFromAgent,
   customImportDirectory,
   customImportRemote,
@@ -168,6 +170,7 @@ export function CustomSkillsBody({
   const [importResults, setImportResults] = useState<
     CustomImportResult[] | null
   >(null)
+  const archiveInputRef = useRef<HTMLInputElement | null>(null)
   const [pendingOverwrite, setPendingOverwrite] =
     useState<PendingSkillOverwrite | null>(null)
   const [overwriting, setOverwriting] = useState(false)
@@ -410,6 +413,26 @@ export function CustomSkillsBody({
     [invalidateAll, presentImportResults, refresh, t]
   )
 
+  const handleArchiveImport = useCallback(
+    async (source: string | File, overwriteIds?: string[]) => {
+      setImporting(true)
+      setImportResults(null)
+      try {
+        const results = await customImportArchive(source, overwriteIds)
+        presentImportResults(results, (ids) => customImportArchive(source, ids))
+        invalidateAll()
+        await refresh()
+      } catch (err) {
+        toast.error(t("toasts.importFailed"), {
+          description: toErrorMessage(err),
+        })
+      } finally {
+        setImporting(false)
+      }
+    },
+    [invalidateAll, presentImportResults, refresh, t]
+  )
+
   // Local desktop → native OS folder picker. Web / remote workspace → the
   // server-aware directory browser (it walks the SERVER's filesystem, which is
   // where the central store lives, not the browser's).
@@ -432,6 +455,29 @@ export function CustomSkillsBody({
     }
     setImportOpen(true)
   }, [handleImport, t])
+
+  const handleArchiveImportClick = useCallback(async () => {
+    if (isLocalDesktop()) {
+      try {
+        const { open } = await import("@tauri-apps/plugin-dialog")
+        const picked = await open({
+          directory: false,
+          multiple: false,
+          title: t("batchImport.archive"),
+          filters: [
+            { name: t("batchImport.archive"), extensions: ["zip", "skill"] },
+          ],
+        })
+        if (typeof picked === "string") await handleArchiveImport(picked)
+      } catch (err) {
+        toast.error(t("toasts.importFailed"), {
+          description: toErrorMessage(err),
+        })
+      }
+      return
+    }
+    archiveInputRef.current?.click()
+  }, [handleArchiveImport, t])
 
   // ─── Import from agent (multi-select) ───────────────────────────────
 
@@ -635,6 +681,44 @@ export function CustomSkillsBody({
         )}
         {t("batchImport.directory")}
       </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => {
+          handleArchiveImportClick().catch((err) => {
+            console.error(
+              "[CustomSkillsSettings] archive import click failed:",
+              err
+            )
+          })
+        }}
+        disabled={importing}
+      >
+        {importing ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <FileArchive className="h-3.5 w-3.5" />
+        )}
+        {t("batchImport.archive")}
+      </Button>
+      <input
+        ref={archiveInputRef}
+        type="file"
+        accept=".zip,.skill,application/zip"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ""
+          if (file) {
+            handleArchiveImport(file).catch((err) => {
+              console.error(
+                "[CustomSkillsSettings] archive import failed:",
+                err
+              )
+            })
+          }
+        }}
+      />
       <Button
         size="sm"
         variant="outline"

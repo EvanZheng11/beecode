@@ -9,6 +9,7 @@ import type { AcpAgentInfo, AgentSkillItem } from "@/lib/types"
 
 const generativeUiSkillInfo = vi.fn<() => Promise<GenerativeUiSkillInfo>>()
 const customImportDirectory = vi.fn()
+const customImportArchive = vi.fn()
 const customImportRemote = vi.fn()
 const customImportFromAgent = vi.fn()
 const customList = vi.fn()
@@ -37,6 +38,7 @@ vi.mock("@/lib/api", () => ({
   customImportFromAgent: (...args: unknown[]) => customImportFromAgent(...args),
   customImportSkill: vi.fn(),
   customImportDirectory: (...args: unknown[]) => customImportDirectory(...args),
+  customImportArchive: (...args: unknown[]) => customImportArchive(...args),
   customImportRemote: (...args: unknown[]) => customImportRemote(...args),
   customSaveSkill: vi.fn(),
   acpListAgents: async () =>
@@ -110,6 +112,7 @@ async function openImportFromAgent() {
 beforeEach(() => {
   generativeUiSkillInfo.mockReset()
   customImportDirectory.mockReset()
+  customImportArchive.mockReset()
   customImportRemote.mockReset()
   customImportFromAgent.mockReset()
   customList.mockReset().mockResolvedValue([])

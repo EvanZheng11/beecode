@@ -7101,6 +7101,7 @@
     },
     "batchImport": {
       "directory": "Importar un directorio",
+      "archive": "Importar un paquete de habilidades",
       "remote": "Importar desde una URL",
       "description": "Compatible con repositorios o subcarpetas de GitHub, ZIP, tar.gz y URL de SKILL.md sin procesar.",
       "urlLabel": "URL de la skill remota",
