@@ -28,6 +28,7 @@ This file provides guidance to Code Agent when working with code in this reposit
 | 会话 → 浮动“子智能体”列表 | 同时列出 BeeCode 委派和智能体自带子智能体，点击打开对应查看抽屉 | `src/components/chat/sub-agent-overlay.test.tsx`、`src/lib/live-runs.test.ts` |
 | 本地桌面输入框 → `@` → 远程 | 从连接逐层进入项目、资源类型和资源，并插入所选引用 | `src/components/chat/composer/suggestion/suggestion-popup.test.tsx` |
 | Cockpit Tools 切换 Antigravity 账号 → BeeCode 的 Antigravity 聊天 | 等回合和后台工作结束，按原会话 ID 自动恢复，待发消息等恢复后再发送，失败可重试 | `src/contexts/acp-connections-context.test.tsx`。用两个真实账号切换，核对原聊天的新请求使用新账号且保留上下文 |
+| 设置 → 智能体 → Antigravity → 当前账号 | 登录后显示当前 Google 账号及可用的额度信息，切号后刷新，退出后清空。额度未知与已用尽分别显示 | `src/components/settings/antigravity-config-panel.test.tsx`。保持设置页打开，在 Cockpit Tools 切换账号后检查邮箱、额度和重置时间 |
 
 ## 项目概述
 

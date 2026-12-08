@@ -143,7 +143,14 @@ async fn query(
 
     // 独立的临时档案让 CLI 使用显示账号时读取的同一份凭据。即使切号来回发生，
     // CLI 也不会读取其他凭据或将刷新后的凭据写回正在使用的档案。
-    let profile = tempfile::tempdir().ok()?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("beecode-agy-usage-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let profile = builder.tempdir().ok()?;
     let cli_dir = profile.path().join("antigravity-cli");
     std::fs::create_dir(&cli_dir).ok()?;
     let mut token = tempfile::NamedTempFile::new_in(&cli_dir).ok()?;
