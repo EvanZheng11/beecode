@@ -160,29 +160,33 @@ export function AsyncTaskRow({
       {name}
     </ShimmerText>
   )
+  const icon = paused ? (
+    <PauseCircle
+      aria-hidden="true"
+      className="size-3.5 shrink-0 text-muted-foreground"
+    />
+  ) : (
+    <Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+  )
 
   return (
     <div className={RUN_ROW_BOX}>
-      {paused ? (
-        <PauseCircle
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground"
-        />
-      ) : (
-        <Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-      )}
       {onOpenDetails ? (
         <Button
           type="button"
           variant="ghost"
           size="xs"
-          className="min-w-0 justify-start px-1"
+          className="min-w-0 flex-1 justify-start gap-2 rounded-md px-1 text-start"
           onClick={onOpenDetails}
         >
+          {icon}
           {label}
         </Button>
       ) : (
-        label
+        <>
+          {icon}
+          {label}
+        </>
       )}
       {meta.length > 0 && (
         <span className="min-w-0 flex-1 basis-0 truncate text-muted-foreground/70 tabular-nums">

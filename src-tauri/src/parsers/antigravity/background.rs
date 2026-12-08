@@ -653,6 +653,47 @@ mod tests {
     }
 
     #[test]
+    fn detached_command_without_a_call_id_has_output_addressable_by_task_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let writer = db(&tmp.path().join("session.db"));
+        let mut reader = Reader::new(tmp.path().into(), None, "session".into());
+        put(&writer, 0, task("verify", 2));
+        let Some(AcpEvent::BackgroundActivity {
+            outstanding_tasks, ..
+        }) = reader.refresh(true).unwrap()
+        else {
+            panic!("missing running command");
+        };
+        assert_eq!(outstanding_tasks[0].task_id, "session/verify");
+        assert!(outstanding_tasks[0].tool_use_id.is_none());
+
+        let mut done = task("verify", STEP_STATUS_DONE);
+        done.generic_tool = Some(GenericTool {
+            result: Some(GenericResult {
+                render: Some(GenericRender {
+                    subject: None,
+                    details: Some(GenericRenderDetails {
+                        command: Some(CommandResult {
+                            exit_code: Some(2),
+                            output: "verification failed".into(),
+                        }),
+                    }),
+                }),
+                ..Default::default()
+            }),
+        });
+        put(&writer, 0, done);
+        let detail = AntigravityParser::with_base_dir(tmp.path().into())
+            .get_conversation("session")
+            .unwrap();
+        assert!(detail.turns.iter().flat_map(|turn| &turn.blocks).any(
+            |block| matches!(block, ContentBlock::ToolResult {
+                tool_use_id: Some(id), output_preview: Some(output), exit_code: Some(2), ..
+            } if id == "agy-task:session/verify" && output == "verification failed")
+        ));
+    }
+
+    #[test]
     fn live_wal_task_survives_turn_and_native_result_processing_then_matches_history() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("session.db");

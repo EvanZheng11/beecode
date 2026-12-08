@@ -415,6 +415,11 @@ export function SubagentSessionDialog({
             </p>
           ) : backgroundToolCallId ? (
             <>
+              {live && (
+                <p className="mb-2 text-xs text-muted-foreground">
+                  {tActivity("row.taskRunning")}
+                </p>
+              )}
               {exitCode != null && (
                 <p className="mb-2 font-mono text-xs text-muted-foreground">
                   {tActivity("metric.exit", { code: exitCode })}

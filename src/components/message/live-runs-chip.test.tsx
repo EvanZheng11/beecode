@@ -6,10 +6,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   openFilePreview: vi.fn(),
+  getConversation: vi.fn(),
 }))
 
 vi.mock("@/contexts/workspace-context", () => ({
   useWorkspaceActions: () => ({ openFilePreview: mocks.openFilePreview }),
+}))
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  getConversation: mocks.getConversation,
 }))
 
 import enMessages from "@/i18n/messages/en.json"
@@ -22,6 +28,7 @@ import { EMPTY_ATTENTION_INDEX } from "@/lib/conversation-attention"
 import { collectLiveRuns } from "@/lib/live-runs"
 import type { AsyncTaskRecord } from "@/lib/types"
 import { LiveRunsChip, type LiveRunsList } from "./live-runs-chip"
+import { SessionViewerHost } from "./session-viewer-host"
 import { SessionViewerHostContext } from "./session-viewer-host-context"
 
 const m = enMessages.Folder.chat
@@ -87,6 +94,7 @@ function renderChip(ui: ReactElement, connectionStore = store()) {
 
 beforeEach(() => {
   mocks.openFilePreview.mockReset()
+  mocks.getConversation.mockReset()
 })
 
 describe("LiveRunsChip", () => {
@@ -178,6 +186,66 @@ describe("LiveRunsChip", () => {
       title: "Run PythonRunnerProtocolTest in isolation",
     })
     expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it("opens the real drawer for an Antigravity task without a tool call ID", async () => {
+    const result = (toolUseId: string, output: string) => ({
+      type: "tool_result",
+      tool_use_id: toolUseId,
+      output_preview: output,
+      is_error: false,
+    })
+    mocks.getConversation.mockResolvedValue({
+      turns: [
+        {
+          id: "turn",
+          role: "assistant",
+          blocks: [
+            result("agy-task:parent/task-67", "TypeScript check started"),
+            result("agy-task:parent/task-68", "Unrelated output"),
+          ],
+        },
+      ],
+    })
+    const commandRuns = collectLiveRuns<
+      NonNullable<LiveRunsList["delegations"][number]["binding"]>
+    >({
+      asyncTasks: [],
+      foregroundAgents: [],
+      nativeShellTasks: true,
+      backgroundTasks: [
+        {
+          task_id: "parent/task-67",
+          kind: "shell",
+          tool_use_id: null,
+          description: "Verify FE tests, build, and tsc",
+          started_at_ms: 1,
+        },
+      ],
+      findLaunchCard: () => null,
+      delegatedChildren: [],
+      delegationBindings: [],
+    })
+    renderChip(
+      <SessionViewerHost
+        activeBackgroundCommands={commandRuns.backgroundCommands}
+      >
+        <LiveRunsChip runs={commandRuns} interactive />
+      </SessionViewerHost>
+    )
+    await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Verify FE tests, build, and tsc" })
+    )
+    const drawer = await screen.findByRole("dialog", {
+      name: m.asyncTasks.title,
+    })
+    expect(
+      await within(drawer).findByText("TypeScript check started")
+    ).toBeVisible()
+    expect(within(drawer).getByText(m.activity.row.taskRunning)).toBeVisible()
+    expect(screen.queryByText("Unrelated output")).toBeNull()
+    expect(mocks.getConversation).toHaveBeenCalledWith("antigravity", "parent")
   })
 
   it("stops a task, and keeps the stop on its way through closing the list", async () => {

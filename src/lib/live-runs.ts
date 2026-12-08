@@ -144,12 +144,12 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
         })
       }
       // Antigravity 的任务 ID 是「父会话 ID / 任务 ID」。
-      if (input.nativeShellTasks && task.tool_use_id) {
+      if (input.nativeShellTasks) {
         const separator = task.task_id.indexOf("/")
         if (separator > 0) {
           backgroundCommands.set(task.task_id, {
             sessionId: task.task_id.slice(0, separator),
-            toolCallId: task.tool_use_id,
+            toolCallId: task.tool_use_id || `agy-task:${task.task_id}`,
           })
         }
       }

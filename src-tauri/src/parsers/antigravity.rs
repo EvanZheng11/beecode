@@ -2592,6 +2592,14 @@ fn project_steps_in(steps: &[Step], parent: Option<&str>) -> SessionParse {
             continue;
         };
 
+        // 未附带原始调用 ID 的后台命令仍可按其完整任务 ID 查看。
+        // 与前端 live-runs.ts 的备用标识保持一致。
+        let task_call_id = step
+            .task
+            .as_ref()
+            .filter(|task| task.moved_to_background_at.is_some() && !task.id.is_empty())
+            .map(|task| format!("agy-task:{}", task.id));
+
         if let Some(call) = call {
             if announced.insert(call.id.clone()) {
                 pending.blocks.push(tool_use_block(call));
@@ -2632,7 +2640,10 @@ fn project_steps_in(steps: &[Step], parent: Option<&str>) -> SessionParse {
             None => outcome.output,
         };
         pending.blocks.push(ContentBlock::ToolResult {
-            tool_use_id: call.map(|c| c.id.clone()).filter(|id| !id.is_empty()),
+            tool_use_id: call
+                .map(|c| c.id.clone())
+                .filter(|id| !id.is_empty())
+                .or(task_call_id),
             output_preview: output,
             is_error: outcome.is_error,
             agent_stats: None,
