@@ -76,6 +76,7 @@ import {
 import { invalidateAgentSkillsCache } from "@/hooks/use-agent-skills"
 import { useLatestCall } from "@/hooks/use-latest-call"
 import { isLocalDesktop } from "@/lib/platform"
+import { isDesktop } from "@/lib/transport"
 import { piUsesCustomAgentDir } from "@/lib/pi-config"
 import {
   defaultCustomSkillTemplate,
@@ -414,11 +415,11 @@ export function CustomSkillsBody({
   )
 
   const handleArchiveImport = useCallback(
-    async (source: string | File, overwriteIds?: string[]) => {
+    async (source: string | File) => {
       setImporting(true)
       setImportResults(null)
       try {
-        const results = await customImportArchive(source, overwriteIds)
+        const results = await customImportArchive(source)
         presentImportResults(results, (ids) => customImportArchive(source, ids))
         invalidateAll()
         await refresh()
@@ -457,7 +458,7 @@ export function CustomSkillsBody({
   }, [handleImport, t])
 
   const handleArchiveImportClick = useCallback(async () => {
-    if (isLocalDesktop()) {
+    if (isDesktop()) {
       try {
         const { open } = await import("@tauri-apps/plugin-dialog")
         const picked = await open({
@@ -704,7 +705,8 @@ export function CustomSkillsBody({
       <input
         ref={archiveInputRef}
         type="file"
-        accept=".zip,.skill,application/zip"
+        accept=".zip,.skill"
+        aria-label={t("batchImport.archive")}
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0]

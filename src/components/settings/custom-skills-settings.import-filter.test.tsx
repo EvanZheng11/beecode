@@ -155,6 +155,27 @@ async function renderImportSettings() {
 }
 
 describe("目录和远程批量导入", () => {
+  it.each(["demo.zip", "demo.skill"])("上传 %s 并确认覆盖", async (name) => {
+    customImportArchive
+      .mockResolvedValueOnce([
+        { id: "notes", name: "笔记", ok: false, skipped: true, error: null },
+      ])
+      .mockResolvedValueOnce([
+        { id: "notes", name: "笔记", ok: true, skipped: false, error: null },
+      ])
+    await renderImportSettings()
+    const input = screen.getByLabelText("导入技能包", { selector: "input" })
+    const pick = vi.spyOn(input, "click")
+    await userEvent.click(screen.getByRole("button", { name: "导入技能包" }))
+    expect(pick).toHaveBeenCalledOnce()
+    const archive = new File(["example"], name)
+    await userEvent.upload(input, archive)
+    expect(customImportArchive).toHaveBeenCalledWith(archive)
+    await userEvent.click(await screen.findByRole("button", { name: "覆盖" }))
+    expect(customImportArchive).toHaveBeenLastCalledWith(archive, ["notes"])
+    expect(await screen.findByText("笔记 · 已导入")).toBeInTheDocument()
+  })
+
   it("重复技能先询问，选择不覆盖后展示原有结果", async () => {
     customImportDirectory.mockResolvedValue([
       { id: "one", name: "技能甲", ok: true, skipped: false, error: null },

@@ -49,6 +49,7 @@ use tokio_tungstenite::tungstenite::{
     http::{HeaderMap, HeaderValue, Uri},
     Error as WsError, Message,
 };
+use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 use tower_service::Service;
 
@@ -696,6 +697,93 @@ pub async fn remote_upload_attachment(
 
     response.json::<Value>().await.map_err(|e| {
         AppCommandError::network("Failed to parse remote upload response")
+            .with_detail(e.to_string())
+    })
+}
+
+/// 将桌面选中的技能归档流式上传到当前连接的服务器。
+#[tauri::command]
+pub async fn remote_upload_custom_skill_archive(
+    db: State<'_, AppDatabase>,
+    proxy: State<'_, Arc<RemoteProxyState>>,
+    connection_id: i32,
+    source_path: String,
+    overwrite_ids: Option<Vec<String>>,
+) -> Result<Value, AppCommandError> {
+    use crate::commands::custom_skills::{is_skill_archive, CUSTOM_SKILL_ARCHIVE_LIMIT};
+    use tokio::io::AsyncReadExt;
+
+    let path = Path::new(&source_path);
+    if !path.is_absolute() || !is_skill_archive(path) {
+        return Err(AppCommandError::invalid_input(
+            "请选择本地 .zip 或 .skill 技能归档",
+        ));
+    }
+    let metadata = tokio::fs::symlink_metadata(path)
+        .await
+        .map_err(AppCommandError::io)?;
+    if !metadata.is_file() || metadata.len() > CUSTOM_SKILL_ARCHIVE_LIMIT {
+        return Err(AppCommandError::invalid_input(
+            "技能归档必须是不超过 128 MiB 的普通文件",
+        ));
+    }
+    let conn = remote_workspace_connection_service::get(&db.conn, connection_id)
+        .await
+        .map_err(AppCommandError::db)?
+        .ok_or_else(|| {
+            AppCommandError::not_found(format!("Remote connection {connection_id} not found"))
+        })?;
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(AppCommandError::io)?;
+    let size = metadata.len();
+    let body = reqwest::Body::wrap_stream(ReaderStream::new(file.take(size)));
+    // 两种后缀都使用 ZIP 格式，服务器只需要格式提示。
+    let part =
+        reqwest::multipart::Part::stream_with_length(body, size).file_name("skill-archive.zip");
+    let overwrite_ids = overwrite_ids.unwrap_or_default();
+    let form = reqwest::multipart::Form::new()
+        .part("file", part)
+        .text(
+            "overwriteIds",
+            serde_json::to_string(&overwrite_ids).map_err(|e| {
+                AppCommandError::io_error("Failed to encode overwrite IDs")
+                    .with_detail(e.to_string())
+            })?,
+        );
+    let url = format!(
+        "{}/api/custom_import_archive",
+        conn.base_url.trim_end_matches('/'),
+    );
+    let response = proxy
+        .workspace_http
+        .post(&url)
+        .timeout(Duration::from_secs(300))
+        .bearer_auth(conn.token.trim())
+        .headers(conn.headers.to_header_map())
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| {
+            AppCommandError::network("Remote skill archive upload failed")
+                .with_detail(request_error_detail(&e))
+        })?;
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(AppCommandError::authentication_failed(
+            "Remote Workspace token is invalid",
+        ));
+    }
+    if !status.is_success() {
+        let raw_body = response.text().await.unwrap_or_default();
+        if let Ok(structured) = serde_json::from_str::<AppCommandError>(&raw_body) {
+            return Err(structured);
+        }
+        return Err(AppCommandError::network(format!("Remote returned HTTP {status}"))
+            .with_detail(raw_body));
+    }
+    response.json::<Value>().await.map_err(|e| {
+        AppCommandError::network("Failed to parse remote skill archive response")
             .with_detail(e.to_string())
     })
 }
