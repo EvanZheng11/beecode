@@ -282,10 +282,7 @@ fn scan_packages(
                 }
                 Ok((kind, entry)) if kind.is_file() && matches!(source, ScanSource::Directory) => {
                     let path = entry.path();
-                    if path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("skill"))
-                    {
+                    if is_skill_archive(&path) {
                         children.push((path, false));
                     }
                 }
@@ -299,14 +296,19 @@ fn scan_packages(
     Ok(results)
 }
 
-fn import_skill_archive(
+pub(crate) fn is_skill_archive(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("skill") || ext.eq_ignore_ascii_case("zip"))
+}
+
+pub(super) fn import_skill_archive(
     archive: &Path,
     store: &Path,
     overwrite_ids: &[String],
 ) -> Result<Vec<CustomImportResult>, CustomSkillsError> {
     let metadata = fs::symlink_metadata(archive)?;
-    if !metadata.is_file() || metadata.len() > EXPANDED_LIMIT {
-        return Err(invalid(".skill 必须是不超过 128 MiB 的普通文件"));
+    if !metadata.is_file() || metadata.len() > CUSTOM_SKILL_ARCHIVE_LIMIT {
+        return Err(invalid("技能归档必须是不超过 128 MiB 的普通文件"));
     }
     let temp = tempfile::Builder::new()
         .prefix("codeg-skill-import-")
@@ -314,15 +316,15 @@ fn import_skill_archive(
     let root = temp.path().join(
         archive
             .file_name()
-            .ok_or_else(|| invalid(".skill 文件名无效"))?,
+            .ok_or_else(|| invalid("技能归档文件名无效"))?,
     );
     fs::create_dir(&root)?;
     unpack(archive, &RemoteKind::Zip, &root)?;
     validate_copy_budget(&root)?;
-    // 解包后只扫描技能目录，不继续解压包内的 .skill 文件。
+    // 解包后只扫描技能目录，不继续解压嵌套归档。
     let results = scan_packages(&root, store, overwrite_ids, ScanSource::Unpacked)?;
     if results.is_empty() {
-        return Err(invalid(".skill 压缩包未包含 SKILL.md"));
+        return Err(invalid("技能归档未包含 SKILL.md"));
     }
     Ok(results)
 }
@@ -960,7 +962,7 @@ mod tests {
         )
         .unwrap();
         fs::create_dir(root.join("nested")).unwrap();
-        let archive = root.join("nested/download.SKILL");
+        let archive = root.join("nested/download.ZIP");
         let mut writer = zip::ZipWriter::new(fs::File::create(archive).unwrap());
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
@@ -999,7 +1001,7 @@ mod tests {
         let store = temp.path().join("store");
         package(&store.join("deep-skill"), "deep-skill");
         fs::create_dir(&root).unwrap();
-        fs::write(root.join("corrupt.skill"), b"not a zip").unwrap();
+        fs::write(root.join("corrupt.zip"), b"not a zip").unwrap();
         fs::write(
             root.join("missing-skill.skill"),
             zip_bytes("README.md", b"not a skill", false),
@@ -1019,7 +1021,7 @@ mod tests {
         let first = scan_import(&root, &store).unwrap();
         assert_eq!(first.len(), 4, "{first:?}");
         for name in [
-            "corrupt.skill",
+            "corrupt.zip",
             "missing-skill.skill",
             "invalid-markdown.skill",
         ] {

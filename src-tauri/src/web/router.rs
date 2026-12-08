@@ -1940,6 +1940,12 @@ pub fn build_router_with_srn(
             post(handlers::custom_skills::custom_import_directory),
         )
         .route(
+            "/custom_import_archive",
+            post(handlers::custom_skills::custom_import_archive).layer(DefaultBodyLimit::max(
+                handlers::custom_skills::CUSTOM_IMPORT_ARCHIVE_BODY_LIMIT,
+            )),
+        )
+        .route(
             "/custom_import_remote",
             post(handlers::custom_skills::custom_import_remote),
         )

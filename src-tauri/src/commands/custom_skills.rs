@@ -42,8 +42,12 @@ use crate::skills::packs::place_skill;
 use crate::skills::{legacy, SkillsCtx};
 use crate::web::event_bridge::EventEmitter;
 
+pub(crate) const CUSTOM_SKILL_ARCHIVE_LIMIT: u64 = 128 * 1024 * 1024;
+
 #[path = "custom_skills_import.rs"]
 mod skills_import;
+
+pub(crate) use skills_import::is_skill_archive;
 
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn custom_import_directory(
@@ -51,6 +55,35 @@ pub async fn custom_import_directory(
     overwrite_ids: Option<Vec<String>>,
 ) -> Result<Vec<CustomImportResult>, CustomSkillsError> {
     skills_import::import_directory(source_path, overwrite_ids).await
+}
+
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
+pub async fn custom_import_archive(
+    source_path: String,
+    overwrite_ids: Option<Vec<String>>,
+) -> Result<Vec<CustomImportResult>, CustomSkillsError> {
+    let path = PathBuf::from(source_path.trim());
+    if !is_skill_archive(&path) {
+        return Err(CustomSkillsError::InvalidSource(
+            "仅支持 .zip 或 .skill 技能归档".into(),
+        ));
+    }
+    import_archive_in(SkillsCtx::user(), path, overwrite_ids).await
+}
+
+pub(crate) async fn import_archive_in(
+    ctx: SkillsCtx,
+    archive: impl AsRef<Path> + Send + 'static,
+    overwrite_ids: Option<Vec<String>>,
+) -> Result<Vec<CustomImportResult>, CustomSkillsError> {
+    under_lock(ctx, move |ctx| {
+        skills_import::import_skill_archive(
+            archive.as_ref(),
+            &ctx.store,
+            &overwrite_ids.unwrap_or_default(),
+        )
+    })
+    .await
 }
 
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
