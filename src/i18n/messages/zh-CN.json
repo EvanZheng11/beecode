@@ -1183,6 +1183,16 @@
       "settingsFileHint": "auth.type 会保存到该文件；你自己写在里面的其他键会原样保留。",
       "syncSkipped": "你的选择已经存下来了，但 BeeCode 没能写进 ACP 服务端的 settings.json，所以 Antigravity 仍然按那个文件里写的方式认证。请自己在里面设置 auth.type，或者把它挪走再保存一次。",
       "save": "保存",
+      "account": {
+        "title": "当前账号",
+        "loading": "正在读取账号…",
+        "signedIn": "已登录",
+        "signedOut": "尚未登录",
+        "unavailable": "暂时无法读取账号信息",
+        "quota": "剩余额度",
+        "quotaUnknown": "暂时无法获取额度",
+        "reset": "重置时间：{time}"
+      },
       "headless": {
         "title": "在没有浏览器的机器上登录",
         "description": "Antigravity 的 Google 登录由智能体自己发起，浏览器必须开在运行智能体的那台机器上。部署在无桌面服务器上的 BeeCode 没有浏览器，首次新建会话会等待 5 分钟后失败。改从这里登录：把链接拿到任意设备上打开，再把跳转后的地址粘回来。",

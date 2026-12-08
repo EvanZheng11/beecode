@@ -26,6 +26,7 @@ import {
   AgentPanelGroup,
   AgentPanelSaveBar,
 } from "@/components/settings/agent-panel-layout"
+import { AntigravityAccountDetails } from "@/components/settings/antigravity-account-details"
 import { BrowserLink } from "@/components/ui/browser-link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -374,6 +375,7 @@ function HeadlessSignIn({
   method,
   disabled,
   needsSave,
+  onSignedIn,
 }: {
   method: AntigravityAuthMethod
   disabled: boolean
@@ -381,6 +383,7 @@ function HeadlessSignIn({
    *  backend signs in with the persisted environment, so consenting now would
    *  only fail at license resolution afterwards. */
   needsSave: boolean
+  onSignedIn: () => void
 }) {
   const t = useTranslations("AcpAgentSettings")
   const [pending, setPending] = useState<PendingLogin | null>(null)
@@ -490,6 +493,7 @@ function HeadlessSignIn({
       if (!stillOurs(startedFor)) return
       setOutcome(result)
       if (result.signedIn) {
+        onSignedIn()
         toast.success(t("antigravity.headless.signedIn"))
       }
       if (!result.retryable) {
@@ -516,7 +520,7 @@ function HeadlessSignIn({
     } finally {
       if (mountedRef.current) setBusy(false)
     }
-  }, [method, pending, redirect, stillOurs, t])
+  }, [method, onSignedIn, pending, redirect, stillOurs, t])
 
   const cancel = useCallback(async () => {
     if (!pending) return
@@ -698,7 +702,13 @@ function HeadlessSignIn({
  * Only for the two OAuth methods. The API-key methods read their credential from
  * the environment on every request, so there is nothing stored to discard.
  */
-function SignOut({ disabled }: { disabled: boolean }) {
+function SignOut({
+  disabled,
+  onSignedOut,
+}: {
+  disabled: boolean
+  onSignedOut: () => void
+}) {
   const t = useTranslations("AcpAgentSettings")
   const [busy, setBusy] = useState(false)
   const mountedRef = useRef(true)
@@ -714,6 +724,7 @@ function SignOut({ disabled }: { disabled: boolean }) {
     try {
       await acpAntigravitySignOut()
       if (!mountedRef.current) return
+      onSignedOut()
       toast.success(t("antigravity.signOut.done"))
     } catch (e) {
       // NOT `String(e)`: the web transport throws the backend's `{code,
@@ -723,7 +734,7 @@ function SignOut({ disabled }: { disabled: boolean }) {
     } finally {
       if (mountedRef.current) setBusy(false)
     }
-  }, [t])
+  }, [onSignedOut, t])
 
   return (
     <div className="flex items-start justify-between gap-2 border-t pt-3">
@@ -860,6 +871,10 @@ export function AntigravityConfigPanel({
   )
   const [showKey, setShowKey] = useState(false)
   const [savingForm, setSavingForm] = useState(false)
+  const [accountRevision, setAccountRevision] = useState(0)
+  const reloadAccount = useCallback(() => {
+    setAccountRevision((revision) => revision + 1)
+  }, [])
 
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -1332,6 +1347,20 @@ export function AntigravityConfigPanel({
               </p>
             ) : null}
 
+            {usesBrowserSignIn(method) &&
+            method === persisted.method &&
+            persisted.providerId == null ? (
+              <AntigravityAccountDetails
+                key={JSON.stringify([
+                  accountRevision,
+                  method,
+                  agent.env.GEMINI_HOME,
+                  agent.env.HOME,
+                  agent.env.USERPROFILE,
+                ])}
+              />
+            ) : null}
+
             {/* Only for personal Google sign-in: `agy acp --login`, which this
             drives, signs a personal account in and nothing else, so for Gemini
             Enterprise it would report a success that leaves the Enterprise
@@ -1345,6 +1374,7 @@ export function AntigravityConfigPanel({
                 disabled={busy || persistedIncomplete !== null}
                 method={method}
                 needsSave={persistedIncomplete !== null && incomplete === null}
+                onSignedIn={reloadAccount}
               />
             ) : null}
 
@@ -1352,7 +1382,9 @@ export function AntigravityConfigPanel({
             discarding a credential needs no project, no location and no key,
             and a user whose stored row is half-filled is exactly the one who
             may need to get out of the account it belongs to. */}
-            {usesBrowserSignIn(method) ? <SignOut disabled={busy} /> : null}
+            {usesBrowserSignIn(method) ? (
+              <SignOut disabled={busy} onSignedOut={reloadAccount} />
+            ) : null}
           </>
         )}
 

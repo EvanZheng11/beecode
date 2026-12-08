@@ -1183,6 +1183,16 @@
       "settingsFileHint": "Saved to auth.type in this file. Any other keys you put there are preserved.",
       "syncSkipped": "Your choice was saved, but BeeCode could not write it to the ACP server's settings.json, so Antigravity will keep authenticating the way that file says. Set auth.type in it yourself, or move it aside and save again.",
       "save": "Save",
+      "account": {
+        "title": "Compte actuel",
+        "loading": "Chargement du compte…",
+        "signedIn": "Connecté",
+        "signedOut": "Aucun compte connecté",
+        "unavailable": "Informations du compte indisponibles",
+        "quota": "Quota restant",
+        "quotaUnknown": "Quota indisponible",
+        "reset": "Réinitialisation le {time}"
+      },
       "headless": {
         "title": "Se connecter sans navigateur sur cette machine",
         "description": "Antigravity lance lui-même la connexion Google, sur la machine où tourne l'agent. Sans navigateur là-bas (BeeCode sur un serveur sans bureau), la première session attend cinq minutes puis échoue. Connectez-vous plutôt ici : ouvrez le lien sur n'importe quel appareil, puis recollez l'adresse d'arrivée.",

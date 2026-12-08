@@ -1183,6 +1183,16 @@
       "settingsFileHint": "Saved to auth.type in this file. Any other keys you put there are preserved.",
       "syncSkipped": "Your choice was saved, but BeeCode could not write it to the ACP server's settings.json, so Antigravity will keep authenticating the way that file says. Set auth.type in it yourself, or move it aside and save again.",
       "save": "Save",
+      "account": {
+        "title": "현재 계정",
+        "loading": "계정 정보를 불러오는 중…",
+        "signedIn": "로그인됨",
+        "signedOut": "로그인된 계정 없음",
+        "unavailable": "계정 정보를 불러올 수 없습니다",
+        "quota": "남은 사용 한도",
+        "quotaUnknown": "사용 한도를 확인할 수 없습니다",
+        "reset": "초기화 시간: {time}"
+      },
       "headless": {
         "title": "브라우저가 없는 컴퓨터에서 로그인",
         "description": "Antigravity의 Google 로그인은 에이전트가 직접 실행하므로 브라우저는 에이전트가 실행되는 컴퓨터에서 열려야 합니다. 데스크톱이 없는 서버에 배포한 BeeCode에는 브라우저가 없어 첫 세션이 5분을 기다린 뒤 실패합니다. 대신 여기서 로그인하세요. 링크를 아무 기기에서나 열고, 이동한 주소를 다시 붙여넣습니다.",

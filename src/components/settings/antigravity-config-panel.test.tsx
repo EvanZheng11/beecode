@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 
 vi.mock("@/lib/api", () => ({
+  acpAntigravityAccountInfo: vi.fn(),
   acpAntigravityLoginStart: vi.fn(),
   acpAntigravityLoginFinish: vi.fn(),
   acpAntigravityLoginCancel: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock("sonner", () => ({
 import { toast } from "sonner"
 
 import {
+  acpAntigravityAccountInfo,
   acpAntigravityLoginCancel,
   acpAntigravityLoginFinish,
   acpAntigravityLoginStart,
@@ -378,6 +380,46 @@ describe("AntigravityConfigPanel", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(acpAntigravityAccountInfo).mockReset()
+    vi.mocked(acpAntigravityAccountInfo).mockResolvedValue({
+      status: "signedOut",
+    })
+  })
+
+  it("updates the open account panel after an external switch", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(acpAntigravityAccountInfo)
+        .mockResolvedValueOnce({
+          status: "signedIn",
+          name: "First account",
+          email: "first@example.test",
+          plan: "Google AI Pro",
+          quotas: [{ label: "Gemini Pro", remainingFraction: 0 }],
+        })
+        .mockResolvedValueOnce({
+          status: "signedIn",
+          name: "Second account",
+          email: "second@example.test",
+          quotas: null,
+        })
+      renderPanel({ env: { AGY_AUTH_METHOD: "oauth-personal" } })
+      await act(async () => {})
+      expect(screen.getByText("First account")).toBeInTheDocument()
+      expect(screen.getByText("first@example.test")).toBeInTheDocument()
+      expect(screen.getByText("Google AI Pro")).toBeInTheDocument()
+      expect(
+        screen.getByRole("progressbar", { name: "Gemini Pro" })
+      ).toHaveAttribute("aria-valuetext", "0%")
+
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      expect(screen.getByText("Second account")).toBeInTheDocument()
+      expect(screen.getByText(m.account.quotaUnknown)).toBeInTheDocument()
+      expect(screen.queryByText("first@example.test")).not.toBeInTheDocument()
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   /** Storing the row is the whole save: `agy acp` reads no codeg-managed
@@ -963,12 +1005,15 @@ describe("AntigravityConfigPanel", () => {
     })
 
     it("hands the pasted address back with the handle it was issued for", async () => {
-      vi.mocked(acpAntigravityLoginFinish).mockResolvedValue({
-        signedIn: true,
-        message: null,
-        retryable: false,
+      vi.mocked(acpAntigravityLoginFinish).mockImplementation(async () => {
+        vi.mocked(acpAntigravityAccountInfo).mockResolvedValue({
+          status: "signedIn",
+          name: "New Google account",
+        })
+        return { signedIn: true, message: null, retryable: false }
       })
       renderPanel({ env: { AGY_AUTH_METHOD: "oauth-personal" } })
+      expect(await screen.findByText(m.account.signedOut)).toBeInTheDocument()
       fireEvent.click(screen.getByRole("button", { name: h.start }))
 
       const input = await screen.findByPlaceholderText(
@@ -985,6 +1030,7 @@ describe("AntigravityConfigPanel", () => {
         )
       )
       expect(await screen.findByText(h.signedIn)).toBeInTheDocument()
+      expect(await screen.findByText("New Google account")).toBeInTheDocument()
       expect(toast.success).toHaveBeenCalled()
     })
 
@@ -1279,13 +1325,25 @@ describe("AntigravityConfigPanel", () => {
         screen.getByRole("option", { name: m.methods["gemini-api-key"] })
       )
       expect(screen.queryByRole("button", { name: s.action })).toBeNull()
+      expect(screen.queryByRole("region", { name: m.account.title })).toBeNull()
     })
 
     it("clears the credential and says another account can be picked", async () => {
+      vi.mocked(acpAntigravityAccountInfo).mockResolvedValueOnce({
+        status: "signedIn",
+        name: "Previous Google account",
+      })
       renderPanel({ env: { AGY_AUTH_METHOD: "oauth-personal" } })
+      expect(
+        await screen.findByText("Previous Google account")
+      ).toBeInTheDocument()
       fireEvent.click(screen.getByRole("button", { name: s.action }))
 
       await waitFor(() => expect(acpAntigravitySignOut).toHaveBeenCalled())
+      expect(await screen.findByText(m.account.signedOut)).toBeInTheDocument()
+      expect(
+        screen.queryByText("Previous Google account")
+      ).not.toBeInTheDocument()
       expect(toast.success).toHaveBeenCalledWith(s.done)
     })
 

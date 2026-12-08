@@ -1183,6 +1183,16 @@
       "settingsFileHint": "Saved to auth.type in this file. Any other keys you put there are preserved.",
       "syncSkipped": "Your choice was saved, but BeeCode could not write it to the ACP server's settings.json, so Antigravity will keep authenticating the way that file says. Set auth.type in it yourself, or move it aside and save again.",
       "save": "Save",
+      "account": {
+        "title": "الحساب الحالي",
+        "loading": "جارٍ تحميل الحساب…",
+        "signedIn": "تم تسجيل الدخول",
+        "signedOut": "لم يتم تسجيل الدخول إلى أي حساب",
+        "unavailable": "معلومات الحساب غير متاحة",
+        "quota": "الحصة المتبقية",
+        "quotaUnknown": "الحصة غير متاحة",
+        "reset": "موعد إعادة التعيين: {time}"
+      },
       "headless": {
         "title": "تسجيل الدخول دون متصفح على هذا الجهاز",
         "description": "ينفّذ Antigravity تسجيل دخول Google بنفسه على الجهاز الذي يعمل عليه الوكيل. وإذا لم يوجد متصفح هناك — أي BeeCode على خادم بلا سطح مكتب — فستنتظر أول جلسة خمس دقائق ثم تفشل. سجّل الدخول من هنا بدلاً من ذلك: افتح الرابط على أي جهاز، ثم الصق العنوان الذي وصلت إليه.",
