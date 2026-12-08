@@ -16,7 +16,7 @@ use crate::models::AgentType;
 
 use super::antigravity_quota::{self, AntigravityQuota};
 
-const TOKEN_FILE: &str = "antigravity-oauth-token";
+pub(super) const TOKEN_FILE: &str = "antigravity-oauth-token";
 const DEBOUNCE: Duration = Duration::from_millis(500);
 const RECHECK: Duration = Duration::from_secs(5);
 pub(crate) type AccountDigest = [u8; 32];
@@ -152,19 +152,35 @@ pub(crate) async fn account_details(
     env: &BTreeMap<String, String>,
     cwd: &Path,
 ) -> AntigravityAccountInfo {
-    let Some(path) = account_path(env, cwd) else {
-        return AntigravityAccountInfo::unavailable();
+    let mut snapshot = match read_snapshot(env, cwd).await {
+        Ok(snapshot) => snapshot,
+        Err(status) => return status,
     };
-    let digest = read_account(&path);
-    let mut info = account_info(env, cwd);
-    if let Some(digest) = digest.filter(|_| matches!(info.status, AccountStatus::SignedIn)) {
-        info.quotas = antigravity_quota::for_account(env, cwd, &path, digest).await;
-        // Cockpit Tools 可能在 CLI 查询期间替换登录文件。
-        if read_account(&path) != Some(digest) {
-            return account_info(env, cwd);
-        }
+    snapshot.info.quotas =
+        antigravity_quota::for_account(env, &snapshot.identity, &snapshot.bytes).await;
+    // 查询使用固定凭据。返回前补读一次，避免把正在读取的旧账号继续展示出来。
+    match read_snapshot(env, cwd).await {
+        Ok(current) if current.identity == snapshot.identity => snapshot.info,
+        Ok(current) => current.info,
+        Err(status) => status,
     }
-    info
+}
+
+struct AccountSnapshot {
+    identity: AccountDigest,
+    bytes: Vec<u8>,
+    info: AntigravityAccountInfo,
+}
+
+async fn read_snapshot(
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> Result<AccountSnapshot, AntigravityAccountInfo> {
+    let env = env.clone();
+    let cwd = cwd.to_owned();
+    tokio::task::spawn_blocking(move || load_account(&env, &cwd))
+        .await
+        .unwrap_or_else(|_| Err(AntigravityAccountInfo::unavailable()))
 }
 
 #[derive(Deserialize)]
@@ -181,10 +197,20 @@ struct LocalCredential {
     refresh_token: Option<String>,
 }
 
-pub(crate) fn account_info(env: &BTreeMap<String, String>, cwd: &Path) -> AntigravityAccountInfo {
+#[cfg(test)]
+fn account_info(env: &BTreeMap<String, String>, cwd: &Path) -> AntigravityAccountInfo {
+    load_account(env, cwd)
+        .map(|snapshot| snapshot.info)
+        .unwrap_or_else(|status| status)
+}
+
+fn load_account(
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> Result<AccountSnapshot, AntigravityAccountInfo> {
     let env_value = |key: &str| env.get(key).cloned().or_else(|| std::env::var(key).ok());
     let Some(path) = account_path(env, cwd) else {
-        return AntigravityAccountInfo::unavailable();
+        return Err(AntigravityAccountInfo::unavailable());
     };
     let method = if let Some(method) = env
         .get("AGY_AUTH_METHOD")
@@ -197,7 +223,7 @@ pub(crate) fn account_info(env: &BTreeMap<String, String>, cwd: &Path) -> Antigr
         let cached_method = match std::fs::read(cached_path) {
             Ok(bytes) => {
                 let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-                    return AntigravityAccountInfo::unavailable();
+                    return Err(AntigravityAccountInfo::unavailable());
                 };
                 value
                     .get("methodId")
@@ -205,38 +231,75 @@ pub(crate) fn account_info(env: &BTreeMap<String, String>, cwd: &Path) -> Antigr
                     .map(str::to_owned)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return AntigravityAccountInfo::unavailable(),
+            Err(_) => return Err(AntigravityAccountInfo::unavailable()),
         };
         if cached_method.is_none()
             && ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT"]
                 .into_iter()
                 .any(|key| env_value(key).is_some_and(|value| !value.trim().is_empty()))
         {
-            return AntigravityAccountInfo::unavailable();
+            return Err(AntigravityAccountInfo::unavailable());
         }
         cached_method
     };
     let method = method.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if !matches!(method, None | Some("oauth-personal" | "oauth-business")) {
-        return AntigravityAccountInfo::unavailable();
+        return Err(AntigravityAccountInfo::unavailable());
     }
 
     let file_store_only =
         env_value("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").is_some_and(|value| value == "1");
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && file_store_only => {
-            return AntigravityAccountInfo::status(AccountStatus::SignedOut);
-        }
-        Err(_) => return AntigravityAccountInfo::unavailable(),
+    let keyring = if file_store_only { Ok(None) } else { read_keyring() };
+    let bytes = match keyring {
+        Ok(Some(bytes)) => bytes,
+        fallback => match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && fallback.is_ok() => {
+                return Err(AntigravityAccountInfo::status(AccountStatus::SignedOut));
+            }
+            Err(_) => return Err(AntigravityAccountInfo::unavailable()),
+        },
     };
-    let Ok(login) = serde_json::from_slice::<LocalAccountInfo>(&bytes) else {
-        return AntigravityAccountInfo::unavailable();
-    };
+    let info = display_identity(&bytes, method).ok_or_else(AntigravityAccountInfo::unavailable)?;
+    Ok(AccountSnapshot {
+        identity: Sha256::digest(&bytes).into(),
+        bytes,
+        info,
+    })
+}
+
+// agy 使用 go-keyring 的 gemini / antigravity 档案，Windows 的目标名带冒号。
+#[cfg(feature = "tauri-runtime")]
+fn read_keyring() -> Result<Option<Vec<u8>>, ()> {
+    #[cfg(windows)]
+    let entry = keyring::Entry::new_with_target("gemini:antigravity", "gemini", "antigravity");
+    #[cfg(not(windows))]
+    let entry = keyring::Entry::new("gemini", "antigravity");
+
+    match entry.and_then(|entry| entry.get_secret()) {
+        Ok(bytes) => match bytes.strip_prefix(b"go-keyring-base64:") {
+            Some(encoded) => {
+                use base64::engine::general_purpose::STANDARD;
+                STANDARD.decode(encoded).map(Some).map_err(|_| ())
+            }
+            None => Ok(Some(bytes)),
+        },
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+#[cfg(not(feature = "tauri-runtime"))]
+fn read_keyring() -> Result<Option<Vec<u8>>, ()> {
+    Err(())
+}
+
+fn display_identity(bytes: &[u8], method: Option<&str>) -> Option<AntigravityAccountInfo> {
+    let login: LocalAccountInfo = serde_json::from_slice(bytes).ok()?;
     if !login.token.is_some_and(|token| {
         nonempty(token.access_token).is_some() || nonempty(token.refresh_token).is_some()
     }) {
-        return AntigravityAccountInfo::unavailable();
+        return None;
     }
     let profile_auth = login.auth_method.as_deref();
     // 企业登录必须能与文件中的认证类型对应，避免显示遗留的个人账号。
@@ -244,7 +307,7 @@ pub(crate) fn account_info(env: &BTreeMap<String, String>, cwd: &Path) -> Antigr
         || (method == Some("oauth-personal") && profile_auth == Some("enterprise"))
         || profile_auth.is_some_and(|method| !matches!(method, "consumer" | "enterprise"))
     {
-        return AntigravityAccountInfo::unavailable();
+        return None;
     }
 
     let (name, claim_email) = login
@@ -255,16 +318,16 @@ pub(crate) fn account_info(env: &BTreeMap<String, String>, cwd: &Path) -> Antigr
         .unwrap_or_default();
     if let (Some(email), Some(claim_email)) = (&login.id_token_email, &claim_email) {
         if !email.trim().is_empty() && !email.trim().eq_ignore_ascii_case(claim_email.trim()) {
-            return AntigravityAccountInfo::unavailable();
+            return None;
         }
     }
     let email = nonempty(login.id_token_email).or(claim_email);
-    AntigravityAccountInfo {
+    Some(AntigravityAccountInfo {
         status: AccountStatus::SignedIn,
         name,
         email,
         quotas: None,
-    }
+    })
 }
 
 /// 桌面与独立 Web 服务各启动一次。只在启动时解析设置中的 Gemini 根目录。
@@ -363,12 +426,12 @@ mod tests {
         let mut env = BTreeMap::from([
             ("GEMINI_HOME".into(), "profile".into()),
             ("AGY_AUTH_METHOD".into(), "oauth-personal".into()),
-            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "".into()),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into()),
         ]);
         let path = account_path(&env, dir.path()).unwrap();
         let info = |env| serde_json::to_value(account_info(env, dir.path())).unwrap();
         let unavailable = serde_json::json!({"status": "unavailable"});
-        assert_eq!(info(&env), unavailable);
+        assert_eq!(info(&env), serde_json::json!({"status": "signedOut"}));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, b"{").unwrap();
         assert_eq!(info(&env), unavailable);
