@@ -14486,16 +14486,16 @@ pub async fn acp_pi_project_trust_state(
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn acp_antigravity_account_info(
     db: tauri::State<'_, AppDatabase>,
-) -> crate::acp::antigravity_account::AntigravityAccountInfo {
-    acp_antigravity_account_info_core(&db, false).await
+) -> Result<crate::acp::antigravity_account::AntigravityAccountInfo, AcpError> {
+    Ok(acp_antigravity_account_info_core(&db, false).await)
 }
 
 #[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub async fn acp_antigravity_refresh_quota(
     db: tauri::State<'_, AppDatabase>,
-) -> crate::acp::antigravity_account::AntigravityAccountInfo {
-    acp_antigravity_account_info_core(&db, true).await
+) -> Result<crate::acp::antigravity_account::AntigravityAccountInfo, AcpError> {
+    Ok(acp_antigravity_account_info_core(&db, true).await)
 }
 
 /// Start a browser-free Antigravity sign-in for a machine with no desktop.
