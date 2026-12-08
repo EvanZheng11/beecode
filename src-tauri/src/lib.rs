@@ -2440,6 +2440,7 @@ mod tauri_app {
                 acp_commands::acp_list_pi_model_capabilities,
                 acp_commands::acp_validate_pi_command,
                 acp_commands::acp_antigravity_account_info,
+                acp_commands::acp_antigravity_refresh_quota,
                 acp_commands::acp_antigravity_login_start,
                 acp_commands::acp_antigravity_login_finish,
                 acp_commands::acp_antigravity_login_cancel,

@@ -1,11 +1,13 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useLocale, useTranslations } from "next-intl"
 
+import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import {
   acpAntigravityAccountInfo,
+  acpAntigravityRefreshQuota,
   type AntigravityAccountInfo,
 } from "@/lib/api"
 
@@ -15,19 +17,30 @@ export function AntigravityAccountDetails() {
   const t = useTranslations("AcpAgentSettings.antigravity.account")
   const locale = useLocale()
   const [account, setAccount] = useState<AntigravityAccountInfo | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshingRef = useRef(false)
+  const requestVersion = useRef(0)
 
   useEffect(() => {
     let active = true
     let pending = false
 
     const refresh = async () => {
-      if (pending || document.visibilityState === "hidden") return
+      if (
+        pending ||
+        refreshingRef.current ||
+        document.visibilityState === "hidden"
+      )
+        return
       pending = true
+      const version = requestVersion.current
       try {
         const next = await acpAntigravityAccountInfo()
-        if (active) setAccount(next)
+        if (active && version === requestVersion.current) setAccount(next)
       } catch {
-        if (active) setAccount({ status: "unavailable" })
+        if (active && version === requestVersion.current) {
+          setAccount({ status: "unavailable" })
+        }
       } finally {
         pending = false
       }
@@ -40,11 +53,29 @@ export function AntigravityAccountDetails() {
     document.addEventListener("visibilitychange", refresh)
     return () => {
       active = false
+      requestVersion.current += 1
       window.clearInterval(timer)
       window.removeEventListener("focus", refresh)
       document.removeEventListener("visibilitychange", refresh)
     }
   }, [])
+
+  const refreshQuota = async () => {
+    const version = ++requestVersion.current
+    refreshingRef.current = true
+    setRefreshing(true)
+    try {
+      const next = await acpAntigravityRefreshQuota()
+      if (version === requestVersion.current) setAccount(next)
+    } catch {
+      if (version === requestVersion.current) {
+        setAccount((previous) => previous && { ...previous, quotas: null })
+      }
+    } finally {
+      refreshingRef.current = false
+      if (version === requestVersion.current) setRefreshing(false)
+    }
+  }
 
   const percent = new Intl.NumberFormat(locale, {
     style: "percent",
@@ -73,7 +104,18 @@ export function AntigravityAccountDetails() {
               <p className="text-muted-foreground">{account.plan}</p>
             ) : null}
           </div>
-          <p className="text-xs font-medium">{t("quota")}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium">{t("quota")}</p>
+            <Button
+              disabled={refreshing}
+              onClick={() => void refreshQuota()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {t(refreshing ? "refreshing" : "refresh")}
+            </Button>
+          </div>
           {quotas.length ? (
             <ul className="space-y-2">
               {quotas.map((quota, index) => {

@@ -1187,7 +1187,16 @@ pub async fn acp_antigravity_account_info(
 ) -> impl axum::response::IntoResponse {
     (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
-        Json(acp_commands::acp_antigravity_account_info_core(&state.db).await),
+        Json(acp_commands::acp_antigravity_account_info_core(&state.db, false).await),
+    )
+}
+
+pub async fn acp_antigravity_refresh_quota(
+    Extension(state): Extension<Arc<AppState>>,
+) -> impl axum::response::IntoResponse {
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(acp_commands::acp_antigravity_account_info_core(&state.db, true).await),
     )
 }
 
@@ -1819,11 +1828,34 @@ mod tests {
         let server = axum_test::TestServer::new(app).unwrap();
         let route = "/api/acp/antigravity/account-info";
         server.get(route).await.assert_status_unauthorized();
+        server
+            .post("/api/acp_antigravity_refresh_quota")
+            .await
+            .assert_status_unauthorized();
         let get = || server.get(route).add_header("authorization", "Bearer fixture-token");
         let result = get().await;
         result.assert_status_ok();
         result.assert_header("cache-control", "no-store");
         result.assert_json(&serde_json::json!({"status":"signedOut"}));
+
+        let profile = tmp.path().join("antigravity-cli");
+        std::fs::create_dir(&profile).unwrap();
+        let slot = profile.join("antigravity-oauth-token");
+        for email in ["first@example.test", "second@example.test"] {
+            let file = tempfile::NamedTempFile::new_in(&profile).unwrap();
+            std::fs::write(
+                file.path(),
+                serde_json::json!({
+                    "auth_method": "consumer",
+                    "id_token_email": email,
+                    "token": {"refresh_token": "synthetic"},
+                })
+                .to_string(),
+            )
+            .unwrap();
+            file.persist(&slot).unwrap();
+            get().await.assert_json(&serde_json::json!({"status":"signedIn", "email": email}));
+        }
     }
 
     /// The editor reopens what it just saved from this response, so the web

@@ -6877,6 +6877,7 @@ async fn antigravity_runtime_env(
 
 pub(crate) async fn acp_antigravity_account_info_core(
     db: &AppDatabase,
+    refresh_quota: bool,
 ) -> crate::acp::antigravity_account::AntigravityAccountInfo {
     use crate::acp::antigravity_account::{account_details, AntigravityAccountInfo};
 
@@ -6887,7 +6888,7 @@ pub(crate) async fn acp_antigravity_account_info_core(
     let Ok(cwd) = std::env::current_dir() else {
         return AntigravityAccountInfo::unavailable();
     };
-    account_details(&env, &cwd).await
+    account_details(&env, &cwd, refresh_quota).await
 }
 
 /// Start a browser-free Antigravity sign-in and hand back the link to open.
@@ -14486,7 +14487,15 @@ pub async fn acp_pi_project_trust_state(
 pub async fn acp_antigravity_account_info(
     db: tauri::State<'_, AppDatabase>,
 ) -> crate::acp::antigravity_account::AntigravityAccountInfo {
-    acp_antigravity_account_info_core(&db).await
+    acp_antigravity_account_info_core(&db, false).await
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn acp_antigravity_refresh_quota(
+    db: tauri::State<'_, AppDatabase>,
+) -> crate::acp::antigravity_account::AntigravityAccountInfo {
+    acp_antigravity_account_info_core(&db, true).await
 }
 
 /// Start a browser-free Antigravity sign-in for a machine with no desktop.

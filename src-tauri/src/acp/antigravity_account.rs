@@ -16,7 +16,7 @@ use crate::models::AgentType;
 
 use super::antigravity_quota::{self, AntigravityQuota};
 
-pub(super) const TOKEN_FILE: &str = "antigravity-oauth-token";
+const TOKEN_FILE: &str = "antigravity-oauth-token";
 const DEBOUNCE: Duration = Duration::from_millis(500);
 const RECHECK: Duration = Duration::from_secs(5);
 pub(crate) type AccountDigest = [u8; 32];
@@ -151,24 +151,37 @@ impl AntigravityAccountInfo {
 pub(crate) async fn account_details(
     env: &BTreeMap<String, String>,
     cwd: &Path,
+    refresh_quota: bool,
 ) -> AntigravityAccountInfo {
     let mut snapshot = match read_snapshot(env, cwd).await {
         Ok(snapshot) => snapshot,
         Err(status) => return status,
     };
-    snapshot.info.quotas =
-        antigravity_quota::for_account(env, &snapshot.identity, &snapshot.bytes).await;
-    // 查询使用固定凭据。返回前补读一次，避免把正在读取的旧账号继续展示出来。
-    match read_snapshot(env, cwd).await {
-        Ok(current) if current.identity == snapshot.identity => snapshot.info,
-        Ok(current) => current.info,
-        Err(status) => status,
+    if refresh_quota {
+        let Some(gemini_home) = snapshot.path.parent().and_then(Path::parent) else {
+            return snapshot.info;
+        };
+        let quotas = antigravity_quota::query(env, gemini_home).await;
+        // 切号后只接受当前账号的数据。也比较档案的修改时间，避免文件来回替换后误用额度。
+        match read_snapshot(env, cwd).await {
+            Ok(current)
+                if current.identity == snapshot.identity
+                    && current.modified == snapshot.modified =>
+            {
+                antigravity_quota::store(snapshot.path.clone(), snapshot.identity, quotas).await;
+            }
+            Ok(current) => return current.info,
+            Err(status) => return status,
+        }
     }
+    snapshot.info.quotas = antigravity_quota::cached(&snapshot.path, snapshot.identity).await;
+    snapshot.info
 }
 
 struct AccountSnapshot {
     identity: AccountDigest,
-    bytes: Vec<u8>,
+    path: PathBuf,
+    modified: Option<std::time::SystemTime>,
     info: AntigravityAccountInfo,
 }
 
@@ -252,7 +265,7 @@ fn load_account(
     let keyring = if file_store_only { Ok(None) } else { read_keyring() };
     let bytes = match keyring {
         Ok(Some(bytes)) => bytes,
-        fallback => match std::fs::read(path) {
+        fallback => match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && fallback.is_ok() => {
                 return Err(AntigravityAccountInfo::status(AccountStatus::SignedOut));
@@ -263,7 +276,8 @@ fn load_account(
     let info = display_identity(&bytes, method).ok_or_else(AntigravityAccountInfo::unavailable)?;
     Ok(AccountSnapshot {
         identity: Sha256::digest(&bytes).into(),
-        bytes,
+        modified: std::fs::metadata(&path).and_then(|file| file.modified()).ok(),
+        path,
         info,
     })
 }
@@ -429,7 +443,9 @@ mod tests {
             ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into()),
         ]);
         let path = account_path(&env, dir.path()).unwrap();
-        let info = |env| serde_json::to_value(account_info(env, dir.path())).unwrap();
+        let info = |env: &BTreeMap<String, String>| {
+            serde_json::to_value(account_info(env, dir.path())).unwrap()
+        };
         let unavailable = serde_json::json!({"status": "unavailable"});
         assert_eq!(info(&env), serde_json::json!({"status": "signedOut"}));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

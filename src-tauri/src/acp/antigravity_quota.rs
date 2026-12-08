@@ -1,24 +1,20 @@
 //! 通过 Antigravity CLI 的只读命令获取模型额度。
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use super::antigravity_account::{AccountDigest, TOKEN_FILE};
-use crate::models::AgentType;
+use super::antigravity_account::AccountDigest;
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
-const QUOTA_TTL: Duration = Duration::from_secs(60);
-const RETRY_TTL: Duration = Duration::from_secs(15);
 
 struct CachedUsage {
+    profile: PathBuf,
     account: AccountDigest,
-    expires_at: Instant,
     quotas: Option<Vec<AntigravityQuota>>,
 }
 
@@ -90,75 +86,43 @@ fn parse_usage(bytes: &[u8]) -> Option<Vec<AntigravityQuota>> {
     (!quotas.is_empty()).then_some(quotas)
 }
 
-pub(super) async fn for_account(
-    runtime_env: &BTreeMap<String, String>,
-    account: &AccountDigest,
-    credentials: &[u8],
+pub(super) async fn cached(
+    profile: &Path,
+    account: AccountDigest,
 ) -> Option<Vec<AntigravityQuota>> {
-    let mut cache = USAGE.lock().await;
-    if let Some(saved) = cache.as_ref().filter(|saved| {
-        saved.account == *account && saved.expires_at > Instant::now()
-    }) {
-        return saved.quotas.clone();
-    }
-
-    let quotas = query(runtime_env, credentials).await;
-    *cache = Some(CachedUsage {
-        account: *account,
-        expires_at: Instant::now() + if quotas.is_some() { QUOTA_TTL } else { RETRY_TTL },
-        quotas: quotas.clone(),
-    });
-    quotas
+    USAGE
+        .lock()
+        .await
+        .as_ref()
+        .filter(|saved| saved.profile == profile && saved.account == account)
+        .and_then(|saved| saved.quotas.clone())
 }
 
-async fn query(
+pub(super) async fn store(
+    profile: PathBuf,
+    account: AccountDigest,
+    quotas: Option<Vec<AntigravityQuota>>,
+) {
+    *USAGE.lock().await = Some(CachedUsage {
+        profile,
+        account,
+        quotas,
+    });
+}
+
+pub(super) async fn query(
     runtime_env: &BTreeMap<String, String>,
-    credentials: &[u8],
+    gemini_home: &Path,
 ) -> Option<Vec<AntigravityQuota>> {
-    let binary = crate::commands::acp::resolve_launchable_binary_for(AgentType::Antigravity, "agy")
-        .ok()??;
+    static QUERY: Mutex<()> = Mutex::const_new(());
+    let _gate = QUERY.try_lock().ok()?;
+    let binary = super::antigravity_login::resolve_cli().ok()?;
     let mut command = crate::process::tokio_command(&binary);
+    // 独立子命令由 agy 自己打开凭据。老版本缺少该命令时保留账号信息。
+    let workdir = tempfile::tempdir().ok()?;
     command
-        .arg("--version")
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let version = tokio::time::timeout(Duration::from_secs(2), command.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !version.status.success() {
-        return None;
-    }
-    let version = Version::parse(std::str::from_utf8(&version.stdout).ok()?.trim()).ok()?;
-
-    let mut command = crate::process::tokio_command(&binary);
-    if version >= Version::new(1, 5, 22) {
-        command.args(["usage", "--json"]);
-    } else if version >= Version::new(1, 1, 11) {
-        // 从 1.1.11 起，CLI 在打印模式中把 /usage 作为内置命令处理。
-        command.args(["-p", "/usage", "--output-format", "json"]);
-    } else {
-        return None;
-    }
-
-    // 独立的临时档案让 CLI 使用显示账号时读取的同一份凭据。即使切号来回发生，
-    // CLI 也不会读取其他凭据或将刷新后的凭据写回正在使用的档案。
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("beecode-agy-usage-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let profile = builder.tempdir().ok()?;
-    let cli_dir = profile.path().join("antigravity-cli");
-    std::fs::create_dir(&cli_dir).ok()?;
-    let mut token = tempfile::NamedTempFile::new_in(&cli_dir).ok()?;
-    token.write_all(credentials).ok()?;
-    token.persist(cli_dir.join(TOKEN_FILE)).ok()?;
-
-    command
-        .current_dir(profile.path())
+        .args(["usage", "--json"])
+        .current_dir(workdir.path())
         .stderr(Stdio::null())
         .kill_on_drop(true);
     for (key, value) in super::connection::antigravity_launch_env(runtime_env) {
@@ -168,9 +132,7 @@ async fn query(
             command.env(key, value);
         }
     }
-    command
-        .env("GEMINI_HOME", profile.path())
-        .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
+    command.env("GEMINI_HOME", gemini_home);
     crate::appimage_env::restore_tokio(&mut command);
     let output = tokio::time::timeout(QUERY_TIMEOUT, command.output())
         .await

@@ -1190,6 +1190,8 @@
         "signedOut": "No hay ninguna cuenta con sesión iniciada",
         "unavailable": "Datos de la cuenta no disponibles",
         "quota": "Cuota restante",
+        "refresh": "Actualizar cuota",
+        "refreshing": "Actualizando cuota…",
         "quotaUnknown": "Cuota no disponible",
         "reset": "Se restablece el {time}"
       },

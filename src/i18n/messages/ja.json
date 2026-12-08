@@ -1190,6 +1190,8 @@
         "signedOut": "ログインしていません",
         "unavailable": "アカウント情報を取得できません",
         "quota": "残りの利用枠",
+        "refresh": "利用枠を更新",
+        "refreshing": "利用枠を取得しています…",
         "quotaUnknown": "利用枠を取得できません",
         "reset": "リセット日時：{time}"
       },

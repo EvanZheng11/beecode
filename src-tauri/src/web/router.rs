@@ -1668,6 +1668,10 @@ pub fn build_router_with_srn(
             get(handlers::acp::acp_antigravity_account_info),
         )
         .route(
+            "/acp_antigravity_refresh_quota",
+            post(handlers::acp::acp_antigravity_refresh_quota),
+        )
+        .route(
             "/acp_antigravity_login_start",
             post(handlers::acp::acp_antigravity_login_start),
         )

@@ -1190,6 +1190,8 @@
         "signedOut": "No account signed in",
         "unavailable": "Account details unavailable",
         "quota": "Remaining quota",
+        "refresh": "Refresh quota",
+        "refreshing": "Refreshing quota…",
         "quotaUnknown": "Quota unavailable",
         "reset": "Resets {time}"
       },

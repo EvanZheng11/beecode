@@ -1190,6 +1190,8 @@
         "signedOut": "Kein Konto angemeldet",
         "unavailable": "Kontodaten nicht verfügbar",
         "quota": "Verbleibendes Kontingent",
+        "refresh": "Kontingent aktualisieren",
+        "refreshing": "Kontingent wird aktualisiert…",
         "quotaUnknown": "Kontingent nicht verfügbar",
         "reset": "Wird am {time} zurückgesetzt"
       },

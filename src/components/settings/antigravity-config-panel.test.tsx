@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 
 vi.mock("@/lib/api", () => ({
   acpAntigravityAccountInfo: vi.fn(),
+  acpAntigravityRefreshQuota: vi.fn(),
   acpAntigravityLoginStart: vi.fn(),
   acpAntigravityLoginFinish: vi.fn(),
   acpAntigravityLoginCancel: vi.fn(),
@@ -21,6 +22,7 @@ import {
   acpAntigravityLoginCancel,
   acpAntigravityLoginFinish,
   acpAntigravityLoginStart,
+  acpAntigravityRefreshQuota,
   acpAntigravitySignOut,
 } from "@/lib/api"
 import {
@@ -415,11 +417,30 @@ describe("AntigravityConfigPanel", () => {
       await act(() => vi.advanceTimersByTimeAsync(5000))
       expect(screen.getByText("Second account")).toBeInTheDocument()
       expect(screen.getByText(m.account.quotaUnknown)).toBeInTheDocument()
+      expect(acpAntigravityRefreshQuota).not.toHaveBeenCalled()
       expect(screen.queryByText("first@example.test")).not.toBeInTheDocument()
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("requests fresh quota only after the refresh button is clicked", async () => {
+    vi.mocked(acpAntigravityAccountInfo).mockResolvedValue({
+      status: "signedIn",
+      name: "Current account name",
+    })
+    vi.mocked(acpAntigravityRefreshQuota).mockResolvedValue({
+      status: "signedIn",
+      name: "Current account name",
+      quotas: [{ label: "Gemini Weekly", remainingFraction: 0.5 }],
+    })
+    renderPanel()
+    fireEvent.click(
+      await screen.findByRole("button", { name: m.account.refresh })
+    )
+    expect(await screen.findByText("50%")).toBeInTheDocument()
+    expect(acpAntigravityRefreshQuota).toHaveBeenCalledTimes(1)
   })
 
   /** Storing the row is the whole save: `agy acp` reads no codeg-managed

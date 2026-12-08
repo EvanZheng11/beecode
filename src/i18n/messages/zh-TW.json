@@ -1190,6 +1190,8 @@
         "signedOut": "尚未登入",
         "unavailable": "暫時無法讀取帳號資訊",
         "quota": "剩餘額度",
+        "refresh": "重新整理額度",
+        "refreshing": "正在查詢額度…",
         "quotaUnknown": "暫時無法取得額度",
         "reset": "重設時間：{time}"
       },
