@@ -1923,15 +1923,23 @@ export async function customImportArchive(
   source: string | File,
   overwriteIds?: string[]
 ): Promise<CustomImportResult[]> {
-  if (typeof source === "string" || (isDesktop() && !isRemoteDesktopMode())) {
-    return getTransport().call(
-      "custom_import_archive",
-      {
-        sourcePath: typeof source === "string" ? source : source.name,
-        overwriteIds: overwriteIds ?? [],
-      },
-      { timeoutMs: 300_000 }
-    )
+  if (typeof source === "string") {
+    const connectionId = getActiveRemoteConnectionId()
+    const args = { sourcePath: source, overwriteIds: overwriteIds ?? [] }
+    if (connectionId !== null) {
+      try {
+        return await getShellTransport().call<CustomImportResult[]>(
+          "remote_upload_custom_skill_archive",
+          { ...args, connectionId }
+        )
+      } catch (err) {
+        if (isRemoteAuthenticationFailed(err)) notifyRemoteDesktopUnauthorized()
+        throw err
+      }
+    }
+    return getTransport().call("custom_import_archive", args, {
+      timeoutMs: 300_000,
+    })
   }
 
   const form = new FormData()
@@ -1939,19 +1947,15 @@ export async function customImportArchive(
   if (overwriteIds && overwriteIds.length > 0) {
     form.append("overwriteIds", JSON.stringify(overwriteIds))
   }
-  const res = await fetch(`${getServerBaseUrl()}/api/custom_import_archive`, {
+  const res = await fetch("/api/custom_import_archive", {
     method: "POST",
     headers: codegAuthHeaders(getCodegToken()),
     body: form,
   })
   if (res.status === 401) {
-    if (isRemoteDesktopMode()) {
-      notifyRemoteDesktopUnauthorized()
-    } else {
-      notifyWebUnauthorized(
-        unauthorizedSource(res.headers.get("www-authenticate"))
-      )
-    }
+    notifyWebUnauthorized(
+      unauthorizedSource(res.headers.get("www-authenticate"))
+    )
     throw new Error("Unauthorized")
   }
   if (!res.ok) {
