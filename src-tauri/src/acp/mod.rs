@@ -5,6 +5,7 @@ pub mod agent_session;
 pub mod antigravity_account;
 pub(crate) mod antigravity_gateway;
 pub mod antigravity_login;
+mod antigravity_quota;
 pub mod background_watch;
 pub mod binary_cache;
 pub mod browser_tools;

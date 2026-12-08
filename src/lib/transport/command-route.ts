@@ -1,5 +1,9 @@
-// 只有监控采用 REST 路由，其他既有命令仍走原有 POST 协议。
-const MONITOR_ROUTES: Record<string, { path: string; method: string }> = {
+// 除了这里列出的 REST 路由，命令仍走原有 POST 协议。
+const REST_ROUTES: Record<string, { path: string; method: string }> = {
+  acp_antigravity_account_info: {
+    path: "acp/antigravity/account-info",
+    method: "GET",
+  },
   get_resource_monitor_settings: {
     path: "resource-monitor/settings",
     method: "GET",
@@ -24,5 +28,5 @@ const MONITOR_ROUTES: Record<string, { path: string; method: string }> = {
 }
 
 export function commandRoute(command: string) {
-  return MONITOR_ROUTES[command] ?? { path: command, method: "POST" }
+  return REST_ROUTES[command] ?? { path: command, method: "POST" }
 }

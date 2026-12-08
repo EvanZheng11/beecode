@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use notify::{RecursiveMode, Watcher};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::connection::{
@@ -13,6 +13,8 @@ use super::connection::{
 use super::manager::ConnectionManager;
 use crate::db::AppDatabase;
 use crate::models::AgentType;
+
+use super::antigravity_quota::{self, AntigravityQuota};
 
 const TOKEN_FILE: &str = "antigravity-oauth-token";
 const DEBOUNCE: Duration = Duration::from_millis(500);
@@ -75,20 +77,16 @@ struct OAuthToken {
 struct Identity {
     sub: Option<String>,
     email: Option<String>,
+    name: Option<String>,
+}
+
+fn nonempty(value: Option<String>) -> Option<String> {
+    value.filter(|text| !text.trim().is_empty())
 }
 
 pub(crate) fn read_account(path: &Path) -> Option<AccountDigest> {
     let login: Login = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let identity = login.id_token.and_then(|jwt| {
-        let mut parts = jwt.split('.');
-        let payload = parts.nth(1)?;
-        parts.next()?;
-        if parts.next().is_some() {
-            return None;
-        }
-        serde_json::from_slice::<Identity>(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
-    });
-    let nonempty = |value: Option<String>| value.filter(|text| !text.trim().is_empty());
+    let identity = login.id_token.as_deref().and_then(parse_identity);
     let (kind, value) = identity
         .and_then(|claims| {
             nonempty(claims.sub)
@@ -103,6 +101,170 @@ pub(crate) fn read_account(path: &Path) -> Option<AccountDigest> {
     hasher.update([0]);
     hasher.update(value.as_bytes());
     Some(hasher.finalize().into())
+}
+
+fn parse_identity(jwt: &str) -> Option<Identity> {
+    let mut parts = jwt.split('.');
+    let payload = parts.nth(1)?;
+    parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum AccountStatus {
+    SignedIn,
+    SignedOut,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityAccountInfo {
+    status: AccountStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quotas: Option<Vec<AntigravityQuota>>,
+}
+
+impl AntigravityAccountInfo {
+    pub(crate) fn unavailable() -> Self {
+        Self::status(AccountStatus::Unavailable)
+    }
+
+    fn status(status: AccountStatus) -> Self {
+        Self {
+            status,
+            name: None,
+            email: None,
+            quotas: None,
+        }
+    }
+}
+
+pub(crate) async fn account_details(
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+) -> AntigravityAccountInfo {
+    let Some(path) = account_path(env, cwd) else {
+        return AntigravityAccountInfo::unavailable();
+    };
+    let digest = read_account(&path);
+    let mut info = account_info(env, cwd);
+    if let Some(digest) = digest.filter(|_| matches!(info.status, AccountStatus::SignedIn)) {
+        info.quotas = antigravity_quota::for_account(env, cwd, &path, digest).await;
+        // Cockpit Tools 可能在 CLI 查询期间替换登录文件。
+        if read_account(&path) != Some(digest) {
+            return account_info(env, cwd);
+        }
+    }
+    info
+}
+
+#[derive(Deserialize)]
+struct LocalAccountInfo {
+    token: Option<LocalCredential>,
+    auth_method: Option<String>,
+    id_token: Option<String>,
+    id_token_email: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LocalCredential {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+}
+
+pub(crate) fn account_info(env: &BTreeMap<String, String>, cwd: &Path) -> AntigravityAccountInfo {
+    let env_value = |key: &str| env.get(key).cloned().or_else(|| std::env::var(key).ok());
+    let Some(path) = account_path(env, cwd) else {
+        return AntigravityAccountInfo::unavailable();
+    };
+    let method = if let Some(method) = env
+        .get("AGY_AUTH_METHOD")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        Some(method.to_owned())
+    } else {
+        let cached_path = path.with_file_name("cache").join("acp-auth-state.json");
+        let cached_method = match std::fs::read(cached_path) {
+            Ok(bytes) => {
+                let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                    return AntigravityAccountInfo::unavailable();
+                };
+                value
+                    .get("methodId")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return AntigravityAccountInfo::unavailable(),
+        };
+        if cached_method.is_none()
+            && ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT"]
+                .into_iter()
+                .any(|key| env_value(key).is_some_and(|value| !value.trim().is_empty()))
+        {
+            return AntigravityAccountInfo::unavailable();
+        }
+        cached_method
+    };
+    let method = method.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if !matches!(method, None | Some("oauth-personal" | "oauth-business")) {
+        return AntigravityAccountInfo::unavailable();
+    }
+
+    let file_store_only =
+        env_value("AGY_CLI_FORCE_FILE_TOKEN_STORAGE").is_some_and(|value| value == "1");
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && file_store_only => {
+            return AntigravityAccountInfo::status(AccountStatus::SignedOut);
+        }
+        Err(_) => return AntigravityAccountInfo::unavailable(),
+    };
+    let Ok(login) = serde_json::from_slice::<LocalAccountInfo>(&bytes) else {
+        return AntigravityAccountInfo::unavailable();
+    };
+    if !login.token.is_some_and(|token| {
+        nonempty(token.access_token).is_some() || nonempty(token.refresh_token).is_some()
+    }) {
+        return AntigravityAccountInfo::unavailable();
+    }
+    let profile_auth = login.auth_method.as_deref();
+    // 企业登录必须能与文件中的认证类型对应，避免显示遗留的个人账号。
+    if (method == Some("oauth-business") && profile_auth != Some("enterprise"))
+        || (method == Some("oauth-personal") && profile_auth == Some("enterprise"))
+        || profile_auth.is_some_and(|method| !matches!(method, "consumer" | "enterprise"))
+    {
+        return AntigravityAccountInfo::unavailable();
+    }
+
+    let (name, claim_email) = login
+        .id_token
+        .as_deref()
+        .and_then(parse_identity)
+        .map(|claims| (nonempty(claims.name), nonempty(claims.email)))
+        .unwrap_or_default();
+    if let (Some(email), Some(claim_email)) = (&login.id_token_email, &claim_email) {
+        if !email.trim().is_empty() && !email.trim().eq_ignore_ascii_case(claim_email.trim()) {
+            return AntigravityAccountInfo::unavailable();
+        }
+    }
+    let email = nonempty(login.id_token_email).or(claim_email);
+    AntigravityAccountInfo {
+        status: AccountStatus::SignedIn,
+        name,
+        email,
+        quotas: None,
+    }
 }
 
 /// 桌面与独立 Web 服务各启动一次。只在启动时解析设置中的 Gemini 根目录。
@@ -194,6 +356,64 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_account_info_filters_non_oauth_and_malformed_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = BTreeMap::from([
+            ("GEMINI_HOME".into(), "profile".into()),
+            ("AGY_AUTH_METHOD".into(), "oauth-personal".into()),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "".into()),
+        ]);
+        let path = account_path(&env, dir.path()).unwrap();
+        let info = |env| serde_json::to_value(account_info(env, dir.path())).unwrap();
+        let unavailable = serde_json::json!({"status": "unavailable"});
+        assert_eq!(info(&env), unavailable);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        assert_eq!(info(&env), unavailable);
+        std::fs::write(&path, br#"{"id_token_email":"stale@example.test"}"#).unwrap();
+        assert_eq!(info(&env), unavailable);
+
+        let claims = serde_json::json!({
+            "sub": "fixture",
+            "name": "Fixture Name",
+            "email": "fixture@example.test",
+        });
+        let jwt = format!("header.{}.signature", URL_SAFE_NO_PAD.encode(claims.to_string()));
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "auth_method": "consumer",
+                "id_token": jwt,
+                "token": {"refresh_token": "fixture"},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            info(&env),
+            serde_json::json!({
+                "status": "signedIn",
+                "name": "Fixture Name",
+                "email": "fixture@example.test",
+            })
+        );
+        for method in ["gemini-api-key", "agent-platform", "oauth-business"] {
+            env.insert("AGY_AUTH_METHOD".into(), method.into());
+            assert_eq!(info(&env), unavailable);
+        }
+        env.insert("AGY_AUTH_METHOD".into(), "oauth-personal".into());
+        env.insert("AGY_LLM_GATEWAY_URL".into(), "https://gateway.example.test".into());
+        assert_eq!(info(&env), unavailable);
+        env.remove("AGY_LLM_GATEWAY_URL");
+        env.remove("AGY_AUTH_METHOD");
+        let cache = path.with_file_name("cache");
+        std::fs::create_dir(&cache).unwrap();
+        std::fs::write(cache.join("acp-auth-state.json"), br#"{"methodId":"gemini-api-key"}"#)
+            .unwrap();
+        assert_eq!(info(&env), unavailable);
+    }
 
     fn credentials(sub: &str, access: &str, refresh: &str) -> Vec<u8> {
         let claims = serde_json::json!({ "sub": sub, "email": "same@example.test" });

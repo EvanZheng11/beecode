@@ -351,6 +351,29 @@ describe("WebTransport connection state machine", () => {
 })
 
 describe("WebTransport.call", () => {
+  it("reads Antigravity account details through the authenticated GET route", async () => {
+    const transport = new WebTransport("http://localhost")
+    fetchMock.mockResolvedValue({
+      status: 200,
+      ok: true,
+      text: async () => '{"status":"signedOut"}',
+    })
+
+    await expect(
+      transport.call("acp_antigravity_account_info")
+    ).resolves.toEqual({
+      status: "signedOut",
+    })
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost/api/acp/antigravity/account-info",
+      expect.objectContaining({
+        method: "GET",
+        body: undefined,
+        headers: expect.objectContaining({ Authorization: "Bearer tok" }),
+      })
+    )
+  })
+
   it("sends X-Requested-With alongside the bearer token", async () => {
     const t = new WebTransport("http://localhost")
     fetchMock.mockResolvedValue({

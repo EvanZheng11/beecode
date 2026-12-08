@@ -1243,6 +1243,7 @@ export type AntigravityAccountInfo = {
   quotas?: Array<{
     label: string
     remainingFraction?: number | null
+    remainingAmount?: number | null
     resetAt?: string | null
   }> | null
 }

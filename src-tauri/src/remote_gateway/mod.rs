@@ -245,6 +245,7 @@ pub async fn call_any(
 
 fn route(command: &str) -> (Method, &str) {
     match command {
+        "acp_antigravity_account_info" => (Method::GET, "acp/antigravity/account-info"),
         "get_resource_monitor_settings" => (Method::GET, "resource-monitor/settings"),
         "set_resource_monitor_enabled" => (Method::PUT, "resource-monitor/settings"),
         "get_resource_monitor_snapshot" => (Method::GET, "resource-monitor/snapshot"),

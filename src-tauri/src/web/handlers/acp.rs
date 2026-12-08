@@ -1182,6 +1182,15 @@ pub async fn acp_validate_pi_command(
     )))
 }
 
+pub async fn acp_antigravity_account_info(
+    Extension(state): Extension<Arc<AppState>>,
+) -> impl axum::response::IntoResponse {
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(acp_commands::acp_antigravity_account_info_core(&state.db).await),
+    )
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpAntigravityLoginStartParams {
@@ -1769,6 +1778,53 @@ mod tests {
     use super::*;
 
     use crate::acp::agent_mentions::append_agent_routes;
+
+    #[tokio::test]
+    async fn antigravity_account_info_web_uses_the_settings_profile_and_requires_auth() {
+        use crate::db::service::agent_setting_service::{self, AgentDefaultInput};
+        use crate::web::shutdown::ShutdownSignal;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        agent_setting_service::ensure_defaults(
+            &db.conn,
+            &[AgentDefaultInput {
+                agent_type: AgentType::Antigravity,
+                registry_id: "antigravity".into(),
+                default_sort_order: 0,
+            }],
+        )
+        .await
+        .unwrap();
+        let env = serde_json::json!({
+            "GEMINI_HOME": tmp.path(),
+            "AGY_AUTH_METHOD": "oauth-personal",
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+        });
+        agent_setting_service::update_preferences(
+            &db.conn,
+            AgentType::Antigravity,
+            true,
+            Some(env.to_string()),
+        )
+        .await
+        .unwrap();
+
+        let app = crate::web::router::build_router(
+            Arc::new(AppState::new_for_test(db, tmp.path().join("data"))),
+            "fixture-token".into(),
+            tmp.path().to_owned(),
+            Arc::new(ShutdownSignal::new()),
+        );
+        let server = axum_test::TestServer::new(app).unwrap();
+        let route = "/api/acp/antigravity/account-info";
+        server.get(route).await.assert_status_unauthorized();
+        let get = || server.get(route).add_header("authorization", "Bearer fixture-token");
+        let result = get().await;
+        result.assert_status_ok();
+        result.assert_header("cache-control", "no-store");
+        result.assert_json(&serde_json::json!({"status":"signedOut"}));
+    }
 
     /// The editor reopens what it just saved from this response, so the web
     /// endpoint must return the saved item as the desktop command does.

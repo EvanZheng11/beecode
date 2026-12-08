@@ -6856,16 +6856,38 @@ pub(crate) fn pi_project_trust_launch_block(
 /// it would hand the caller an empty environment, which would point the
 /// browser-free sign-in at the default `~/.gemini` rather than the relocated
 /// `GEMINI_HOME` a session uses.
-async fn antigravity_runtime_env(db: &AppDatabase) -> Result<BTreeMap<String, String>, AcpError> {
+async fn antigravity_runtime_env(
+    db: &AppDatabase,
+    include_provider: bool,
+) -> Result<BTreeMap<String, String>, AcpError> {
     let setting = agent_setting_service::get_by_agent_type(&db.conn, AgentType::Antigravity)
         .await
         .map_err(|e| AcpError::protocol(e.to_string()))?;
     let local_config_json = load_agent_local_config_json(AgentType::Antigravity);
-    Ok(build_runtime_env_from_setting(
+    let mut env = build_runtime_env_from_setting(
         AgentType::Antigravity,
         setting.as_ref(),
         local_config_json.as_deref(),
-    ))
+    );
+    if include_provider {
+        apply_model_provider_env(AgentType::Antigravity, setting.as_ref(), &mut env, &db.conn).await;
+    }
+    Ok(env)
+}
+
+pub(crate) async fn acp_antigravity_account_info_core(
+    db: &AppDatabase,
+) -> crate::acp::antigravity_account::AntigravityAccountInfo {
+    use crate::acp::antigravity_account::{account_details, AntigravityAccountInfo};
+
+    let Ok(env) = antigravity_runtime_env(db, true).await else {
+        tracing::warn!("[ACP][Antigravity] 无法读取账号的启动设置");
+        return AntigravityAccountInfo::unavailable();
+    };
+    let Ok(cwd) = std::env::current_dir() else {
+        return AntigravityAccountInfo::unavailable();
+    };
+    account_details(&env, &cwd).await
 }
 
 /// Start a browser-free Antigravity sign-in and hand back the link to open.
@@ -6878,7 +6900,7 @@ pub(crate) async fn acp_antigravity_login_start_core(
     db: &AppDatabase,
     method_id: String,
 ) -> Result<crate::acp::antigravity_login::AntigravityLoginStart, AcpError> {
-    let runtime_env = antigravity_runtime_env(db).await?;
+    let runtime_env = antigravity_runtime_env(db, false).await?;
     crate::acp::antigravity_login::start(&runtime_env, method_id.trim()).await
 }
 
@@ -6911,7 +6933,7 @@ pub(crate) async fn acp_antigravity_sign_out_core(
     db: &AppDatabase,
     connection_manager: &crate::acp::manager::ConnectionManager,
 ) -> Result<(), AcpError> {
-    let runtime_env = antigravity_runtime_env(db).await?;
+    let runtime_env = antigravity_runtime_env(db, false).await?;
 
     // Before the enumeration, and held across the `logout`: a connection
     // spawned into that window would authenticate with the credential about to
@@ -14457,6 +14479,14 @@ pub async fn acp_pi_project_trust_state(
     workspace: String,
 ) -> Result<PiProjectTrustState, AcpError> {
     acp_pi_project_trust_state_core(&db, workspace).await
+}
+
+#[cfg(feature = "tauri-runtime")]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
+pub async fn acp_antigravity_account_info(
+    db: tauri::State<'_, AppDatabase>,
+) -> crate::acp::antigravity_account::AntigravityAccountInfo {
+    acp_antigravity_account_info_core(&db).await
 }
 
 /// Start a browser-free Antigravity sign-in for a machine with no desktop.

@@ -50,6 +50,7 @@ export function AntigravityAccountDetails() {
     style: "percent",
     maximumFractionDigits: 1,
   })
+  const count = new Intl.NumberFormat(locale)
   const dateTime = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -75,22 +76,28 @@ export function AntigravityAccountDetails() {
           <p className="text-xs font-medium">{t("quota")}</p>
           {quotas.length ? (
             <ul className="space-y-2">
-              {quotas.map(({ label, remainingFraction, resetAt }, index) => {
+              {quotas.map((quota, index) => {
+                const { label, remainingFraction, remainingAmount, resetAt } =
+                  quota
                 const resetTime = resetAt ? Date.parse(resetAt) : NaN
+                let remaining = t("quotaUnknown")
+                if (remainingFraction != null) {
+                  remaining = percent.format(remainingFraction)
+                } else if (remainingAmount != null) {
+                  remaining = count.format(remainingAmount)
+                }
                 return (
                   <li key={`${label}-${index}`} className="space-y-1 text-xs">
                     <div className="flex flex-wrap justify-between gap-x-2">
                       <span>{label}</span>
                       <span className="text-muted-foreground tabular-nums">
-                        {remainingFraction != null
-                          ? percent.format(remainingFraction)
-                          : t("quotaUnknown")}
+                        {remaining}
                       </span>
                     </div>
                     {remainingFraction != null ? (
                       <Progress
                         aria-label={label}
-                        aria-valuetext={percent.format(remainingFraction)}
+                        aria-valuetext={remaining}
                         value={remainingFraction * 100}
                       />
                     ) : null}

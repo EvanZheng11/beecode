@@ -1664,6 +1664,10 @@ pub fn build_router_with_srn(
             post(handlers::acp::acp_validate_pi_command),
         )
         .route(
+            "/acp/antigravity/account-info",
+            get(handlers::acp::acp_antigravity_account_info),
+        )
+        .route(
             "/acp_antigravity_login_start",
             post(handlers::acp::acp_antigravity_login_start),
         )
