@@ -167,19 +167,36 @@ export function LiveRunsGroups({
   const tTasks = useTranslations("Folder.chat.asyncTasks")
   const tSub = useTranslations("Folder.chat.subAgentOverlay")
   const t = useTranslations("Folder.chat.liveRuns")
+  const viewer = useSessionViewerHost()
   return (
     <>
       {runs.tasks.length > 0 && (
         <RunGroup title={tTasks("title")} count={runs.tasks.length}>
-          {runs.tasks.map((task) => (
-            <AsyncTaskRow
-              key={task.task_id}
-              task={task}
-              onStop={onStop}
-              stopping={stopping.has(task.task_id)}
-              agentName={agentName}
-            />
-          ))}
+          {runs.tasks.map((task) => {
+            const command = runs.backgroundCommands?.get(task.task_id)
+            return (
+              <AsyncTaskRow
+                key={task.task_id}
+                task={task}
+                onStop={onStop}
+                stopping={stopping.has(task.task_id)}
+                agentName={agentName}
+                onOpenDetails={
+                  viewer && command
+                    ? () => {
+                        viewer.open({
+                          kind: "backgroundCommand",
+                          taskId: task.task_id,
+                          title: task.name,
+                          ...command,
+                        })
+                        onNavigate()
+                      }
+                    : undefined
+                }
+              />
+            )
+          })}
         </RunGroup>
       )}
       {runs.subagents.length > 0 && (

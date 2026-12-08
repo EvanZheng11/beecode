@@ -76,6 +76,10 @@ export interface LiveRuns<
   B extends LiveRunDelegationBinding = LiveRunDelegationBinding,
 > {
   tasks: AsyncTaskRecord[]
+  backgroundCommands?: ReadonlyMap<
+    string,
+    { sessionId: string; toolCallId: string }
+  >
   subagents: LiveSubAgentRun[]
   delegations: LiveDelegationRun<B>[]
   /** Rows in all three — what the chip says. */
@@ -102,6 +106,10 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
   input: LiveRunsInput<B>
 ): LiveRuns<B> {
   const tasks = liveAsyncTasks(input.asyncTasks as AsyncTaskRecord[])
+  const backgroundCommands = new Map<
+    string,
+    { sessionId: string; toolCallId: string }
+  >()
 
   const subagents: LiveSubAgentRun[] = []
   const seenCalls = new Set<string>()
@@ -134,6 +142,16 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
           state: "running",
           tool_call_id: task.tool_use_id,
         })
+      }
+      // Antigravity 的任务 ID 是「父会话 ID / 任务 ID」。
+      if (input.nativeShellTasks && task.tool_use_id) {
+        const separator = task.task_id.indexOf("/")
+        if (separator > 0) {
+          backgroundCommands.set(task.task_id, {
+            sessionId: task.task_id.slice(0, separator),
+            toolCallId: task.tool_use_id,
+          })
+        }
       }
       continue
     }
@@ -175,6 +193,7 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
 
   return {
     tasks,
+    ...(backgroundCommands.size ? { backgroundCommands } : {}),
     subagents,
     delegations,
     count: tasks.length + subagents.length + delegations.length,

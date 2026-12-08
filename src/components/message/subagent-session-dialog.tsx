@@ -29,6 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import { Loader2 } from "lucide-react"
+import Ansi from "ansi-to-react"
 
 import { AgentIcon } from "@/components/agent-icon"
 import { ContentPartsRenderer } from "@/components/message/content-parts-renderer"
@@ -53,6 +54,7 @@ import {
   type AdaptedMessage,
 } from "@/lib/adapters/ai-elements-adapter"
 import { getConversation } from "@/lib/api"
+import { normalizeCommandOutput } from "@/lib/activity/command"
 import {
   collectDelegationStatusTasks,
   createDelegationStatusIndexer,
@@ -95,6 +97,16 @@ function transcriptSignature(turns: MessageTurn[]): string {
   const lastTurn = turns[turns.length - 1]!
   const lastBlock = lastTurn.blocks[lastTurn.blocks.length - 1]
   return `${turns.length}|${lastTurn.id}|${lastTurn.blocks.length}|${lastTurn.completed_at ?? ""}|${blockSignature(lastBlock)}`
+}
+
+function backgroundCommandTurns(turns: MessageTurn[], toolCallId: string) {
+  return turns.flatMap((turn) => {
+    const blocks = turn.blocks.filter(
+      (block) =>
+        block.type === "tool_result" && block.tool_use_id === toolCallId
+    )
+    return blocks.length ? [{ ...turn, blocks }] : []
+  })
 }
 
 /**
@@ -146,6 +158,7 @@ interface Props {
   description?: string | null
   /** Keep re-reading the transcript while true (the child is still running). */
   live?: boolean
+  backgroundToolCallId?: string
 }
 
 export function SubagentSessionDialog({
@@ -156,8 +169,12 @@ export function SubagentSessionDialog({
   subagentType,
   description,
   live = false,
+  backgroundToolCallId,
 }: Props) {
   const t = useTranslations("Folder.chat.contentParts")
+  const tActivity = useTranslations("Folder.chat.activity")
+  const tTasks = useTranslations("Folder.chat.asyncTasks")
+  const tList = useTranslations("Folder.chat.messageList")
   const sharedT = useTranslations("Folder.chat.shared")
   // 弹框宽度只在本次打开期间临时生效：每次打开（或换一个子会话）都回到
   // `SIDE_PANEL_CONTENT_CLASS` 的响应式默认宽度，不做持久化。
@@ -171,6 +188,16 @@ export function SubagentSessionDialog({
     sessionId: string
     turns: MessageTurn[]
   } | null>(null)
+  const commandOutput = backgroundToolCallId
+    ? rawTranscript?.turns
+        .flatMap((turn) => turn.blocks)
+        .reverse()
+        .find((block) => block.type === "tool_result")
+    : undefined
+  const exitCode =
+    !live && commandOutput?.type === "tool_result"
+      ? commandOutput.exit_code
+      : null
   const searchRows = useMemo(
     () =>
       rawTranscript?.sessionId === sessionId
@@ -223,7 +250,12 @@ export function SubagentSessionDialog({
         const detail = await getConversation(agentType, sessionId)
         if (!mountedRef.current || !openRef.current || seq !== seqRef.current)
           return
-        const sig = transcriptSignature(detail.turns)
+        const turns = backgroundToolCallId
+          ? backgroundCommandTurns(detail.turns, backgroundToolCallId)
+          : detail.turns
+        const sig = backgroundToolCallId
+          ? JSON.stringify(turns.map((turn) => turn.blocks))
+          : transcriptSignature(turns)
         const changed =
           lastSignatureRef.current === null || sig !== lastSignatureRef.current
         if (changed) {
@@ -239,18 +271,20 @@ export function SubagentSessionDialog({
           setFollowing(false)
         }
         const stillFollowing = liveRef.current || !idleTimedOut
-        setRawTranscript({ sessionId, turns: detail.turns })
+        setRawTranscript({ sessionId, turns })
         setMessages(
-          adaptMessageTurns(
-            detail.turns,
-            {
-              attachedResources: sharedT("attachedResources"),
-              toolCallFailed: sharedT("toolCallFailed"),
-              pageHandoffName,
-            },
-            undefined,
-            stillFollowing ? inProgressToolCallsByTurn(detail.turns) : undefined
-          )
+          backgroundToolCallId
+            ? []
+            : adaptMessageTurns(
+                turns,
+                {
+                  attachedResources: sharedT("attachedResources"),
+                  toolCallFailed: sharedT("toolCallFailed"),
+                  pageHandoffName,
+                },
+                undefined,
+                stillFollowing ? inProgressToolCallsByTurn(turns) : undefined
+              )
         )
         setError(null)
       } catch (err) {
@@ -274,7 +308,7 @@ export function SubagentSessionDialog({
         if (mountedRef.current && initial) setLoading(false)
       }
     },
-    [agentType, sessionId, sharedT, pageHandoffName]
+    [agentType, sessionId, sharedT, pageHandoffName, backgroundToolCallId]
   )
 
   useEffect(() => {
@@ -321,6 +355,7 @@ export function SubagentSessionDialog({
   )
 
   const subtitle = [subagentType, description].filter(Boolean).join(" · ")
+  const title = backgroundToolCallId ? tTasks("title") : t("agentSessionTitle")
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} swipeDirection="right">
@@ -334,17 +369,13 @@ export function SubagentSessionDialog({
           open={open}
           resetKey={sessionId}
         />
-        <DrawerTitle className="sr-only">{t("agentSessionTitle")}</DrawerTitle>
-        <DrawerDescription className="sr-only">
-          {t("agentSessionTitle")}
-        </DrawerDescription>
+        <DrawerTitle className="sr-only">{title}</DrawerTitle>
+        <DrawerDescription className="sr-only">{title}</DrawerDescription>
 
         <header className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3 pr-12">
           <AgentIcon agentType={agentType} className="size-4 shrink-0" />
           <div className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium">
-              {t("agentSessionTitle")}
-            </span>
+            <span className="truncate text-sm font-medium">{title}</span>
             {subtitle ? (
               <span className="truncate text-xs text-muted-foreground">
                 {subtitle}
@@ -359,7 +390,7 @@ export function SubagentSessionDialog({
           ) : null}
         </header>
 
-        <TranscriptSearchBar search={search} />
+        {!backgroundToolCallId && <TranscriptSearchBar search={search} />}
         <TranscriptTextHighlights
           containerRef={searchBodyRef}
           query={search.open ? search.query : ""}
@@ -374,12 +405,37 @@ export function SubagentSessionDialog({
           {loading && messages == null ? (
             <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
               <Loader2 className="mr-2 size-3.5 animate-spin" />
-              {t("agentSessionLoading")}
+              {backgroundToolCallId
+                ? tList("loading")
+                : t("agentSessionLoading")}
             </div>
           ) : error ? (
             <p className="text-xs text-destructive" role="alert">
               {error}
             </p>
+          ) : backgroundToolCallId ? (
+            <>
+              {exitCode != null && (
+                <p className="mb-2 font-mono text-xs text-muted-foreground">
+                  {tActivity("metric.exit", { code: exitCode })}
+                </p>
+              )}
+              {commandOutput?.type === "tool_result" &&
+              commandOutput.output_preview ? (
+                <pre
+                  className="activity-ansi whitespace-pre-wrap break-words font-mono text-xs"
+                  dir="ltr"
+                >
+                  <Ansi>
+                    {normalizeCommandOutput(commandOutput.output_preview)}
+                  </Ansi>
+                </pre>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {tActivity("detail.noOutput")}
+                </p>
+              )}
+            </>
           ) : messages && messages.length > 0 ? (
             <DelegationStatusIndexProvider value={delegationStatusIndex}>
               <div className="flex flex-col gap-4">

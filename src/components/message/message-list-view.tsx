@@ -2769,7 +2769,9 @@ export function MessageListView({
 
   if (detailLoading && !hasRenderableContent) {
     return (
-      <SessionViewerHost>
+      <SessionViewerHost
+        activeBackgroundCommands={liveRunList.backgroundCommands}
+      >
         <div className="flex h-full min-h-0 flex-col">
           <div className="flex min-h-0 flex-1 items-center justify-center">
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -2797,7 +2799,9 @@ export function MessageListView({
     const showActions = Boolean(onReload || onNewSession)
     const reloading = detailLoading
     return (
-      <SessionViewerHost>
+      <SessionViewerHost
+        activeBackgroundCommands={liveRunList.backgroundCommands}
+      >
         <div className="flex h-full min-h-0 flex-col">
           <div
             role="alert"
@@ -2864,6 +2868,7 @@ export function MessageListView({
       parentConversationId={session?.dbConversationId ?? conversationId}
       parentRuntimeKey={conversationId}
       resolveAgentCall={resolveAgentCall}
+      activeBackgroundCommands={liveRunList.backgroundCommands}
     >
       <div
         ref={selectionBoxRef}

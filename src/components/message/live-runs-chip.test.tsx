@@ -19,8 +19,10 @@ import {
   type ConnectionStoreApi,
 } from "@/contexts/acp-connections-context"
 import { EMPTY_ATTENTION_INDEX } from "@/lib/conversation-attention"
+import { collectLiveRuns } from "@/lib/live-runs"
 import type { AsyncTaskRecord } from "@/lib/types"
 import { LiveRunsChip, type LiveRunsList } from "./live-runs-chip"
+import { SessionViewerHostContext } from "./session-viewer-host-context"
 
 const m = enMessages.Folder.chat
 
@@ -133,6 +135,49 @@ describe("LiveRunsChip", () => {
     await userEvent.click(screen.getByRole("button", { name: "1 running" }))
     const list = await screen.findByRole("dialog")
     expect(within(list).getAllByRole("heading")).toHaveLength(1)
+  })
+
+  it("opens the tracked Antigravity command from the running list", async () => {
+    const open = vi.fn()
+    const commandRuns = collectLiveRuns<
+      NonNullable<LiveRunsList["delegations"][number]["binding"]>
+    >({
+      asyncTasks: [task({ can_stop: false })],
+      foregroundAgents: [],
+      nativeShellTasks: true,
+      backgroundTasks: [
+        {
+          task_id: "parent/command",
+          kind: "shell",
+          tool_use_id: "call-command",
+          description: "Run PythonRunnerProtocolTest in isolation",
+          started_at_ms: 1,
+        },
+      ],
+      findLaunchCard: () => null,
+      delegatedChildren: [],
+      delegationBindings: [],
+    })
+    renderChip(
+      <SessionViewerHostContext.Provider value={{ open }}>
+        <LiveRunsChip runs={commandRuns} interactive />
+      </SessionViewerHostContext.Provider>
+    )
+    await userEvent.click(screen.getByRole("button", { name: "2 running" }))
+    expect(screen.queryByRole("button", { name: "pnpm test" })).toBeNull()
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Run PythonRunnerProtocolTest in isolation",
+      })
+    )
+    expect(open).toHaveBeenCalledWith({
+      kind: "backgroundCommand",
+      taskId: "parent/command",
+      sessionId: "parent",
+      toolCallId: "call-command",
+      title: "Run PythonRunnerProtocolTest in isolation",
+    })
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 
   it("stops a task, and keeps the stop on its way through closing the list", async () => {
