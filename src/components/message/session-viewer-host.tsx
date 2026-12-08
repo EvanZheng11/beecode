@@ -58,12 +58,14 @@ export function SessionViewerHost({
   parentConversationId,
   parentRuntimeKey,
   resolveAgentCall,
+  activeBackgroundCommands,
 }: {
   children: React.ReactNode
   parentConversationId?: number
   parentRuntimeKey?: number
   /** 按发起调用的 ID 取转录里最新的子智能体卡片，供 `agentCall` 抽屉实时更新。 */
   resolveAgentCall?: (toolCallId: string) => AdaptedToolCallPart | null
+  activeBackgroundCommands?: ReadonlyMap<string, unknown>
   /**
    * Told each time a viewer opens. For a page that keeps side panels of its
    * own beside this host's (the assistants page's session and work drawers):
@@ -132,6 +134,18 @@ export function SessionViewerHost({
           // 每次渲染都按调用 ID 取转录里最新的一份，子智能体的进度随父会话的
           // 实时流更新；取不到（宿主外打开、所在回合未加载）时用打开时的快照。
           part={resolveAgentCall?.(request.toolCallId) ?? request.part}
+        />
+      )}
+      {request?.kind === "backgroundCommand" && (
+        <SubagentSessionDialog
+          key={request.taskId}
+          open={open}
+          onOpenChange={setOpen}
+          sessionId={request.sessionId}
+          agentType="antigravity"
+          description={request.title}
+          backgroundToolCallId={request.toolCallId}
+          live={activeBackgroundCommands?.has(request.taskId)}
         />
       )}
       {request?.kind === "file" && (

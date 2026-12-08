@@ -101,6 +101,7 @@ function renderDialog(props: {
   open: boolean
   live?: boolean
   sessionId?: string
+  backgroundToolCallId?: string
 }) {
   return render(
     <NextIntlClientProvider locale="en" messages={enMessages}>
@@ -108,8 +109,9 @@ function renderDialog(props: {
         open={props.open}
         onOpenChange={() => {}}
         sessionId={props.sessionId ?? "child-1"}
-        agentType="codex"
+        agentType={props.backgroundToolCallId ? "antigravity" : "codex"}
         live={props.live}
+        backgroundToolCallId={props.backgroundToolCallId}
       />
     </NextIntlClientProvider>
   )
@@ -124,6 +126,53 @@ describe("SubagentSessionDialog", () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it("refreshes only the selected background command from the parent trajectory", async () => {
+    const detail = (output: string, exitCode?: number) =>
+      makeDetail([
+        {
+          ...makeTurn("t1", "Unrelated parent message"),
+          blocks: [
+            {
+              type: "tool_result",
+              tool_use_id: "selected",
+              output_preview: output,
+              is_error: false,
+              exit_code: exitCode,
+            },
+            {
+              type: "tool_result",
+              tool_use_id: "other",
+              output_preview: "Other command output",
+              is_error: false,
+            },
+          ],
+        },
+        makeTurn("t2", "Unrelated parent message"),
+      ])
+    mockGetConversation
+      .mockResolvedValueOnce(detail("running"))
+      .mockResolvedValue(detail("passed", 0))
+
+    renderDialog({
+      open: true,
+      live: false,
+      sessionId: "parent",
+      backgroundToolCallId: "selected",
+    })
+    await act(async () => {})
+    expect(mockGetConversation).toHaveBeenCalledWith("antigravity", "parent")
+    expect(screen.getByText("running")).toBeVisible()
+    expect(screen.queryByText("Other command output")).toBeNull()
+    expect(screen.queryByText("Unrelated parent message")).toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LIVE_REFRESH_MS)
+    })
+    expect(screen.getByText("passed")).toBeVisible()
+    expect(screen.getByText("exit 0")).toBeVisible()
+    expect(screen.queryByText("running")).toBeNull()
   })
 
   it("AC1: live=false 时跟随刷新，转录有变化则继续，连续无变化超 30 秒后停止并隐藏旋转图标", async () => {

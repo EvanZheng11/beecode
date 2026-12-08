@@ -96,6 +96,13 @@ export type SessionViewerRequest =
   | DelegationRequest
   | AgentSessionRequest
   | AgentCallRequest
+  | {
+      kind: "backgroundCommand"
+      taskId: string
+      sessionId: string
+      toolCallId: string
+      title: string
+    }
   | FileRequest
   | BrowserRequest
 

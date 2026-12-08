@@ -69,6 +69,7 @@ export function AsyncTaskRow({
   onStop,
   stopping,
   agentName,
+  onOpenDetails,
 }: {
   task: AsyncTaskRecord
   /** Undefined hides the stop (no live connection to ask). */
@@ -76,6 +77,7 @@ export function AsyncTaskRow({
   /** A stop for this task is on its way. */
   stopping: boolean
   agentName?: string
+  onOpenDetails?: () => void
 }) {
   const t = useTranslations("Folder.chat.asyncTasks")
   const locale = useLocale()
@@ -148,6 +150,16 @@ export function AsyncTaskRow({
             : null,
         ]
   ).filter(Boolean) as string[]
+  const label = (
+    <ShimmerText
+      active={!paused}
+      still={!chatAnimations}
+      className="min-w-0 truncate font-medium text-foreground"
+      title={isTurn ? (turnCause ?? name) : task.description || task.name}
+    >
+      {name}
+    </ShimmerText>
+  )
 
   return (
     <div className={RUN_ROW_BOX}>
@@ -159,14 +171,19 @@ export function AsyncTaskRow({
       ) : (
         <Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
       )}
-      <ShimmerText
-        active={!paused}
-        still={!chatAnimations}
-        className="min-w-0 truncate font-medium text-foreground"
-        title={isTurn ? (turnCause ?? name) : task.description || task.name}
-      >
-        {name}
-      </ShimmerText>
+      {onOpenDetails ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="min-w-0 justify-start px-1"
+          onClick={onOpenDetails}
+        >
+          {label}
+        </Button>
+      ) : (
+        label
+      )}
       {meta.length > 0 && (
         <span className="min-w-0 flex-1 basis-0 truncate text-muted-foreground/70 tabular-nums">
           {meta.join(" · ")}

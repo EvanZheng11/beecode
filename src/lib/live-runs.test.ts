@@ -161,6 +161,10 @@ describe("collectLiveRuns", () => {
       name: shell.description,
       can_stop: false,
     })
+    expect(runs.backgroundCommands?.get(shell.task_id)).toEqual({
+      sessionId: "s",
+      toolCallId: shell.tool_use_id,
+    })
     expect(collectLiveRuns({ ...source, asyncTasks: runs.tasks }).count).toBe(1)
   })
 
