@@ -90,7 +90,7 @@ fn command_names(commands: &'static str) -> impl Iterator<Item = &'static str> {
 groups![
     group_01, group_02, group_03, group_04, group_05, group_06, group_07, group_08, group_09,
     group_10, group_11, group_12, group_13, group_14, group_15, group_16, group_17, group_18,
-    group_19, group_20, group_21, group_22, group_23, group_24,
+    group_19, group_20, group_21, group_22, group_23, group_24, group_25, group_26,
 ];
 
 /// `crate::commands::browser`
@@ -1022,6 +1022,68 @@ mod group_24 {
         crate::commands::cli_access::cli_access_set_enabled,
         crate::commands::cli_access::cli_tool_status,
         crate::commands::cli_access::cli_tool_install,
+    }
+}
+
+/// BeeCode: resource monitor, detached tabs, remote mention, open in, worktrees
+mod group_25 {
+    command_group! {
+        crate::resource_monitor_entry::get_resource_monitor_settings,
+        crate::resource_monitor_entry::set_resource_monitor_enabled,
+        crate::resource_monitor_entry::get_resource_monitor_snapshot,
+        crate::resource_monitor_entry::resource_monitor_process_action,
+        crate::resource_monitor_entry::resource_monitor_optimize,
+        crate::commands::browser::browser_begin_transfer_startup,
+        crate::commands::browser::browser_mark_transfer_ready,
+        crate::commands::detached_tab_handoff::begin_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::claim_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::ack_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::status_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::finish_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::finalize_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::retire_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::publish_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::list_incoming_detached_tab_handoffs,
+        crate::commands::detached_tab_handoff::close_detached_tabs_window,
+        crate::commands::detached_tab_handoff::abandon_detached_tab_handoff,
+        crate::commands::detached_tab_handoff::cancel_detached_tab_handoff,
+        crate::commands::detached_tab_hit::detached_tab_hit_test,
+        crate::commands::detached_tab_hit::detached_tab_uses_native_drag,
+        crate::commands::open_in::reveal_in_file_manager,
+        crate::commands::folders::git_list_merged_worktrees,
+        crate::commands::project_trust_directories::project_trust_directories,
+        crate::commands::windows::open_detached_tabs_window,
+        crate::commands::remote_mention::remote_mention_probe,
+        crate::commands::remote_mention::remote_mention_list_folders,
+        crate::commands::remote_mention::remote_mention_list_files,
+        crate::commands::remote_mention::remote_mention_list_sessions,
+        crate::commands::remote_mention::remote_mention_list_assistants,
+        crate::commands::remote_mention::remote_mention_list_agents,
+        crate::commands::remote_proxy::remote_upload_custom_skill_archive,
+    }
+}
+
+/// BeeCode: delegation, questions, window sharing, project trust, skill import
+mod group_26 {
+    command_group! {
+        #[cfg(target_os = "macos")]
+        crate::macos::opened_paths::take_pending_finder_directories,
+        crate::commands::delegation::notify_delegation_completion,
+        crate::commands::delegation::close_local_delegation,
+        crate::commands::delegation::remote_delegation_resync,
+        crate::commands::question::update_question_enabled,
+        crate::commands::question::update_question_policy,
+        crate::commands::computer::window_sharing::computer_share_request_current,
+        crate::commands::computer::window_sharing::computer_share_request_decide,
+        crate::commands::acp::acp_extend_question,
+        crate::acp::project_trust::project_trust_pending,
+        crate::acp::project_trust::project_trust_resolve,
+        crate::acp::project_trust::project_trust_inspect,
+        crate::acp::project_trust::project_trust_grant_batch,
+        crate::acp::project_trust::project_trust_agents,
+        crate::commands::custom_skills::custom_import_directory,
+        crate::commands::custom_skills::custom_import_archive,
+        crate::commands::custom_skills::custom_import_remote,
     }
 }
 

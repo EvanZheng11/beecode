@@ -8,20 +8,20 @@ use tokio::time::Instant;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ShareRequest {
-    pub(crate) request_id: String,
-    pub(crate) requested_level: GrantLevel,
-    pub(crate) windows: Vec<ShareWindow>,
-    pub(crate) expires_at: i64,
+pub struct ShareRequest {
+    pub request_id: String,
+    pub requested_level: GrantLevel,
+    pub windows: Vec<ShareWindow>,
+    pub expires_at: i64,
 }
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ShareWindow {
-    pub(crate) target_id: String,
-    pub(crate) app_name: String,
-    pub(crate) title: String,
-    pub(crate) level: GrantLevel,
+pub struct ShareWindow {
+    pub target_id: String,
+    pub app_name: String,
+    pub title: String,
+    pub level: GrantLevel,
 }
 
 struct Pending {
@@ -31,14 +31,14 @@ struct Pending {
 }
 
 #[derive(Default)]
-pub(crate) struct WindowShareConsent(Mutex<Option<Pending>>);
+pub struct WindowShareConsent(Mutex<Option<Pending>>);
 
 impl WindowShareConsent {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Pending>> {
         self.0.lock().unwrap_or_else(|err| err.into_inner())
     }
 
-    pub(crate) fn arm(
+    pub fn arm(
         &self,
         request: ShareRequest,
         expires: Instant,
@@ -56,7 +56,7 @@ impl WindowShareConsent {
         Some(receiver)
     }
 
-    pub(crate) fn decide(&self, id: &str, selected: Vec<String>) -> bool {
+    pub fn decide(&self, id: &str, selected: Vec<String>) -> bool {
         let mut slot = self.lock();
         let Some(pending) = slot
             .as_mut()
@@ -84,7 +84,7 @@ impl WindowShareConsent {
     }
 
     #[cfg(feature = "tauri-runtime")]
-    pub(crate) fn current(&self, id: &str) -> Option<ShareRequest> {
+    pub fn current(&self, id: &str) -> Option<ShareRequest> {
         self.lock()
             .as_ref()
             .filter(|pending| {
@@ -96,13 +96,13 @@ impl WindowShareConsent {
     }
 
     // 已回答的请求也占用此槽，直到授权写入或被 Stop 取消。
-    pub(crate) fn is_current(&self, id: &str) -> bool {
+    pub fn is_current(&self, id: &str) -> bool {
         self.lock()
             .as_ref()
             .is_some_and(|pending| pending.request.request_id == id)
     }
 
-    pub(crate) fn remove(&self, id: &str) {
+    pub fn remove(&self, id: &str) {
         let mut slot = self.lock();
         if slot
             .as_ref()
@@ -112,7 +112,7 @@ impl WindowShareConsent {
         }
     }
 
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         *self.lock() = None;
     }
 }

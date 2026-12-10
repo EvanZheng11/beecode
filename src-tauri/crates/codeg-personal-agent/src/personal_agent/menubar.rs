@@ -278,7 +278,7 @@ pub fn frames_of(png: &[u8]) -> Option<Vec<Rgba>> {
 
 /// 优先用第一帧绘制助手菜单项，缺失时用通知头像。
 #[cfg(feature = "tauri-runtime")]
-fn load_row_icon(data_dir: &Path, bot: i32, size: u32) -> Option<Rgba> {
+pub fn load_row_icon(data_dir: &Path, bot: i32, size: u32) -> Option<Rgba> {
     if let Some(frame) = std::fs::read(tray_png(data_dir, bot))
         .ok()
         .and_then(|b| frames_of(&b))

@@ -735,8 +735,7 @@ impl TargetTable {
         self.share_inner(target_id, level, now, me, blocklist, None)
     }
 
-    #[cfg(any(feature = "tauri-runtime", test))]
-    pub(crate) fn share_confirmed(
+    pub fn share_confirmed(
         &self,
         shown: &TargetEntry,
         level: GrantLevel,

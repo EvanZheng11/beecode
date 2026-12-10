@@ -245,7 +245,7 @@ pub struct BrowserNavigationBlockedPayload {
 #[serde(rename_all = "camelCase")]
 pub struct BrowserShortcutPayload {
     pub tab_id: String,
-    /// One of a closed set the host recognises (`find` today).
+    /// One of the actions the host recognizes (`find`, `pick-element`).
     pub shortcut: String,
 }
 

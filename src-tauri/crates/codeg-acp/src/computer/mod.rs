@@ -76,7 +76,7 @@ pub mod driver;
 pub use codeg_protocol::computer::keys;
 pub mod protocol;
 #[cfg(any(feature = "tauri-runtime", test))]
-pub(crate) mod share_consent;
+pub mod share_consent;
 pub mod stop_shortcut;
 pub use codeg_protocol::computer::targets;
 pub use codeg_protocol::computer::types;
