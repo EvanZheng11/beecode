@@ -12755,7 +12755,7 @@ mod tests {
         tracker.mark_started("gate-task", &start).await.unwrap();
         // 让终态落库必然失败（查询仍可成功），验证失败路径恢复闸门。
         db.conn
-            .execute(Statement::from_string(
+            .execute_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 "CREATE TRIGGER fail_settle BEFORE UPDATE ON remote_delegation \
                  BEGIN SELECT RAISE(ABORT, 'boom'); END"

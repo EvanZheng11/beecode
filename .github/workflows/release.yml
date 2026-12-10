@@ -282,7 +282,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: beecode-macos-signature-test-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/codeg-signing-harness
+          path: |
+            ${{ runner.temp }}/codeg-signing-harness
+            ${{ runner.temp }}/codeg-signing-harness-helper
           if-no-files-found: error
 
       - name: 清理临时签名 keychain（测试编译）
@@ -1594,7 +1596,7 @@ jobs:
           set -euo pipefail
           test_dir="$RUNNER_TEMP/macos-release-test"
           tar -xf "$test_dir/codeg-signed-helper.tar" -C "$test_dir"
-          chmod +x "$test_dir/codeg-signing-harness"
+          chmod +x "$test_dir/codeg-signing-harness" "$test_dir/codeg-signing-harness-helper"
           bash scripts/test-macos-release-signature.sh verify \
             "$test_dir/codeg-signing-harness" "$test_dir/codeg-computer-helper.app"
 

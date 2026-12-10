@@ -6,14 +6,14 @@
 #   bash scripts/test-macos-release-signature.sh verify <harness绝对路径> <签名helper.app绝对目录>
 #
 # 说明：
-#   - build 阶段在仓库根目录执行，创建 out/ 占位目录并编译 Rust lib 测试 harness
-#     （cargo test --locked --features test-utils --lib --no-run），再将未用发布证书
-#     签名的 harness 复制到指定输出路径；允许 unsigned cache warm 复用，因此
+#   - build 阶段在仓库根目录执行，创建 out/ 占位目录并编译两个 lib 测试 harness：
+#     codeg-acp（--features test-utils，握手测试）复制到 <harness绝对输出文件>，
+#     codeg-computer-helper（内核约束测试）复制到 <harness绝对输出文件>-helper；允许 unsigned cache warm 复用，因此
 #     build 阶段不强制要求签名环境变量。
 #   - verify 阶段严格校验签名环境变量，对 <签名helper.app绝对目录> 执行
 #     codesign --verify --strict -R="$CODEG_COMPUTER_HELPER_REQUIREMENT"，并构建
 #     两份无副作用原生 fixture 与两份签名的 harness（trusted / adhoc），运行：
-#       1) computer::spawn::tests::a_certificate_launch_requirement_holds_at_exec
+#       1) spawn::tests::a_certificate_launch_requirement_holds_at_exec（<harness>-helper）
 #       2) computer::local::tests::a_signed_helper_verifies_a_signed_codeg_parent
 #     最终断言两项实测输出并写入 GITHUB_STEP_SUMMARY（若已配置）。
 
@@ -66,6 +66,49 @@ make_work_dir() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/codeg-selfsigned-tests.XXXXXX")"
 }
 
+# compile_harness <标签> <输出文件> <cargo 参数...>：编译一个 crate 的 lib 测试 harness
+# 并复制到输出文件；cargo 输出未匹配到 Executable 时 fail-closed。
+compile_harness() {
+  local label="$1" out="$2"
+  shift 2
+  local cargo_log="$work/cargo-no-run-${label}.log"
+  log "开始编译 ${label} lib 测试 harness..."
+  (
+    cd src-tauri
+    cargo test --locked "$@" --lib --no-run 2>&1 | tee "$cargo_log"
+  )
+
+  # cargo 在 Cargo.term.color=always 下会给 "Executable" 加 ANSI 颜色码；
+  # 先剥离 ANSI CSI 序列再解析路径，并做 fail-closed 校验。
+  local parsed_harness harness
+  parsed_harness="$(
+    sed $'s/\033\\[[0-9;]*m//g' "$cargo_log" \
+      | sed -n -E 's/^ *Executable .* \((.*)\)$/\1/p' \
+      | head -1
+  )"
+  if [ -z "$parsed_harness" ]; then
+    echo "::error::找不到 ${label} 测试 harness（cargo 输出未匹配到 Executable 路径）；cargo 日志尾部：" >&2
+    tail -n 20 "$cargo_log" >&2
+    exit 1
+  fi
+
+  case "$parsed_harness" in
+    /*) harness="$parsed_harness" ;;
+    *) harness="$PWD/src-tauri/$parsed_harness" ;;
+  esac
+
+  if [ ! -f "$harness" ] || [ ! -x "$harness" ]; then
+    echo "::error::解析到的 ${label} 测试 harness 不是可执行文件（${harness}）；cargo 日志尾部：" >&2
+    tail -n 20 "$cargo_log" >&2
+    exit 1
+  fi
+
+  mkdir -p "$(dirname "$out")"
+  cp "$harness" "$out"
+  chmod +x "$out"
+  log "${label} 测试 harness 已生成：${out}（来源：${harness}）"
+}
+
 cmd_build() {
   if [ "$#" -ne 1 ]; then
     usage >&2
@@ -85,45 +128,16 @@ cmd_build() {
   # lib 测试带 tauri-runtime，tauri-build 检查前端 out/ 目录，先建好。
   mkdir -p out
 
-  local cargo_log="$work/cargo-no-run.log"
-  log "开始编译 Rust lib 测试 harness..."
-  (
-    cd src-tauri
-    cargo test --locked --features test-utils --lib --no-run 2>&1 | tee "$cargo_log"
-  )
-
-  # cargo 在 Cargo.term.color=always 下会给 "Executable" 加 ANSI 颜色码；
-  # 先剥离 ANSI CSI 序列再解析路径，并做 fail-closed 校验。
-  local parsed_harness harness
-  parsed_harness="$(
-    sed $'s/\033\\[[0-9;]*m//g' "$cargo_log" \
-      | sed -n -E 's/^ *Executable .* \((.*)\)$/\1/p' \
-      | head -1
-  )"
-  if [ -z "$parsed_harness" ]; then
-    echo "::error::找不到测试 harness（cargo 输出未匹配到 Executable 路径）；cargo 日志尾部：" >&2
-    tail -n 20 "$cargo_log" >&2
-    exit 1
-  fi
-
-  case "$parsed_harness" in
-    /*) harness="$parsed_harness" ;;
-    *) harness="$PWD/src-tauri/$parsed_harness" ;;
-  esac
-
-  if [ ! -f "$harness" ] || [ ! -x "$harness" ]; then
-    echo "::error::解析到的测试 harness 不是可执行文件（${harness}）；cargo 日志尾部：" >&2
-    tail -n 20 "$cargo_log" >&2
-    exit 1
-  fi
-
-  mkdir -p "$(dirname "$harness_out")"
-  cp "$harness" "$harness_out"
-  chmod +x "$harness_out"
+  # 两个测试分别随被测代码住在不同 crate：握手测试在 codeg-acp（computer::local），
+  # 内核约束测试在 codeg-computer-helper（spawn）。各编一个 harness。
+  compile_harness "codeg-acp" "$harness_out" \
+    -p codeg-acp --features test-utils
+  compile_harness "codeg-computer-helper" "${harness_out}-helper" \
+    -p codeg-computer-helper
 
   end_ts="$(date +%s)"
   elapsed=$((end_ts - start_ts))
-  log "测试 harness 已生成：${harness_out}（来源：${harness}，耗时 ${elapsed}s）"
+  log "测试 harness 已生成：${harness_out} 与 ${harness_out}-helper（耗时 ${elapsed}s）"
 }
 
 cmd_verify() {
@@ -133,11 +147,15 @@ cmd_verify() {
   fi
   local harness="$1"
   local helper_app="$2"
+  local kernel_harness="${harness}-helper"
   require_abs_path "harness绝对路径" "$harness"
   require_abs_path "签名helper.app绝对目录" "$helper_app"
 
   if [ ! -f "$harness" ] || [ ! -x "$harness" ]; then
     die "测试 harness 不存在或不可执行：${harness}"
+  fi
+  if [ ! -f "$kernel_harness" ] || [ ! -x "$kernel_harness" ]; then
+    die "内核约束测试 harness 不存在或不可执行：${kernel_harness}"
   fi
   if [ ! -d "$helper_app" ]; then
     die "签名 helper.app 目录不存在：${helper_app}"
@@ -225,6 +243,7 @@ EOF
   codesign --force --sign - "$work/harness-adhoc"
 
   echo "测试 harness：$harness"
+  echo "内核约束测试 harness：$kernel_harness"
   codesign -dv "$work/harness-trusted" 2>&1 | grep -E '^(Identifier|CodeDirectory)' || true
 
   # 3) 内核约束：正例真的 exec；错 cdhash 与「验签后被替换」在 exec 处被拒
@@ -234,8 +253,8 @@ EOF
   CODEG_TEST_SELF_SIGNED_BIN="$work/fixture-primary" \
   CODEG_TEST_SELF_SIGNED_OTHER_BIN="$work/fixture-other" \
   CODEG_TEST_SELF_SIGNED_SHA1="$CODEG_COMPUTER_CERT_SHA1" \
-    "$harness" --ignored --nocapture --test-threads=1 \
-    computer::spawn::tests::a_certificate_launch_requirement_holds_at_exec \
+    "$kernel_harness" --ignored --nocapture --test-threads=1 --exact \
+    spawn::tests::a_certificate_launch_requirement_holds_at_exec \
     >"$kernel_log" 2>&1
   kernel_rc=$?
   set -e

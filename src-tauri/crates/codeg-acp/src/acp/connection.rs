@@ -42721,6 +42721,8 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                recorded: oneshot::channel().1,
                 expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED please continue".into(),
@@ -42779,6 +42781,8 @@ mod tests {
                 let (reply, result) = oneshot::channel();
                 run.cmd_tx
                     .send(ConnectionCommand::Steer {
+                        admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                        recorded: oneshot::channel().1,
                         expect_turns_completed: None,
                         blocks: vec![PromptInputBlock::Text { text: text.into() }],
                         reply,
@@ -42791,6 +42795,8 @@ mod tests {
             let (reply, result) = oneshot::channel();
             run.cmd_tx
                 .send(ConnectionCommand::Steer {
+                    admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                    recorded: oneshot::channel().1,
                     expect_turns_completed: None,
                     blocks: vec![PromptInputBlock::Text {
                         text: "[system] Sub-agent task t1 finished".into(),
@@ -42856,10 +42862,12 @@ mod tests {
             agent.open_session.notify_one();
             run.prompt("original").await;
             assert_eq!(agent.next_request().await, "session/prompt: original");
-            run.state.write().await.native_steering_available = true;
+            run.state.write().await.native_steering = Some(crate::acp::feedback::NativeSteering::SessionSteering);
             let (reply, result) = oneshot::channel();
             run.cmd_tx
                 .send(ConnectionCommand::Steer {
+                    admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                    recorded: oneshot::channel().1,
                     expect_turns_completed: None,
                     blocks: vec![PromptInputBlock::Text {
                         text: "INSERTED first".into(),
@@ -42877,10 +42885,12 @@ mod tests {
             let accepted = result.await.unwrap().unwrap();
             if outcome == "startedNewTurn" {
                 assert!(matches!(accepted, SteerOutcome::StartedNewTurn));
-                assert!(!run.state.read().await.native_steering_available);
+                assert!(run.state.read().await.native_steering.is_none());
                 let (reply, result) = oneshot::channel();
                 run.cmd_tx
                     .send(ConnectionCommand::Steer {
+                        admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                        recorded: oneshot::channel().1,
                         expect_turns_completed: None,
                         blocks: vec![PromptInputBlock::Text {
                             text: "INSERTED second".into(),
@@ -42928,10 +42938,12 @@ mod tests {
         agent.open_session.notify_one();
         run.prompt("original").await;
         assert_eq!(agent.next_request().await, "session/prompt: original");
-        run.state.write().await.native_steering_available = true;
+        run.state.write().await.native_steering = Some(crate::acp::feedback::NativeSteering::SessionSteering);
         let (reply, result) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                recorded: oneshot::channel().1,
                 expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "[system] Sub-agent task t1 finished with status: Completed.".into(),
@@ -43011,6 +43023,8 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                recorded: oneshot::channel().1,
                 expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED".into(),
@@ -43083,6 +43097,8 @@ mod tests {
         let (first_tx, first_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                recorded: oneshot::channel().1,
                 expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "HOLD-FIRST".into(),
@@ -43103,6 +43119,8 @@ mod tests {
         let (second_tx, second_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                recorded: oneshot::channel().1,
                 expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "SECOND".into(),
@@ -43148,6 +43166,8 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                recorded: oneshot::channel().1,
                 expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED".into(),
@@ -43195,6 +43215,8 @@ mod tests {
             let (reply, result) = oneshot::channel();
             run.cmd_tx
                 .send(ConnectionCommand::Steer {
+                    admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                    recorded: oneshot::channel().1,
                     expect_turns_completed: None,
                     blocks: vec![PromptInputBlock::Text {
                         text: "INSERTED pending".into(),
@@ -43296,6 +43318,8 @@ mod tests {
         let (reply_tx, reply_rx) = oneshot::channel();
         run.cmd_tx
             .send(ConnectionCommand::Steer {
+                admitted_turns_completed: { let n = run.state.read().await.turns_completed; n },
+                recorded: oneshot::channel().1,
                 expect_turns_completed: None,
                 blocks: vec![PromptInputBlock::Text {
                     text: "INSERTED".into(),
@@ -55630,6 +55654,8 @@ mod tests {
 
         let (reply, outcome) = oneshot::channel();
         kimi.send(ConnectionCommand::Steer {
+            admitted_turns_completed: { let n = kimi.state.read().await.turns_completed; n },
+            recorded: oneshot::channel().1,
             expect_turns_completed: None,
             blocks: vec![PromptInputBlock::Text {
                 text: "replacement".into(),
@@ -56951,7 +56977,7 @@ mod tests {
                 mgr.connections.lock().await.get(Self::CONN).unwrap().cmd_tx.clone()
             } else { cmd_tx };
             // 模拟初始化已确认可靠原生能力的 Claude 连接。
-            state.write().await.native_steering_available = true;
+            state.write().await.native_steering = Some(crate::acp::feedback::NativeSteering::SessionSteering);
             let events = state.read().await.event_stream().subscribe();
             let loop_state = Arc::clone(&state);
             let questions: Arc<dyn crate::acp::question::SessionQuestionAccess> =
@@ -60644,7 +60670,7 @@ mod tests {
         let home_str = home.path().to_string_lossy().into_owned();
         temp_env::async_with_vars([("CODEG_HOME", Some(home_str.as_str()))], async {
             let mut lp = CustomLoop::start(vec![vec![custom_text("Working.")]]).await;
-            lp.state.write().await.native_steering_available = true;
+            lp.state.write().await.native_steering = Some(crate::acp::feedback::NativeSteering::SessionSteering);
             lp.steer_outcomes
                 .lock()
                 .unwrap()
@@ -61133,7 +61159,7 @@ mod tests {
                     custom_text("Building the page."),
                 ]])
                 .await;
-                lp.state.write().await.native_steering_available = true;
+                lp.state.write().await.native_steering = Some(crate::acp::feedback::NativeSteering::SessionSteering);
                 lp.steer_outcomes.lock().unwrap().push_back(
                     serde_json::json!({"outcome": "bogus"}),
                 );

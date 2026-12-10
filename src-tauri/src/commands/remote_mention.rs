@@ -288,3 +288,7 @@ pub async fn remote_mention_list_agents(
 ) -> Result<Vec<AgentEntry>, AppCommandError> {
     remote_mention_list_agents_core(&db, connection_id).await
 }
+
+#[cfg(test)]
+#[path = "remote_mention_gateway_tests.rs"]
+mod gateway_tests;

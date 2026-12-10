@@ -3480,6 +3480,7 @@ mod tests {
                 external_handle: None,
                 assistant: None,
                 asked: None,
+                remote: None,
             })
             .await;
         let task_id = ack.task_id.clone().unwrap();
@@ -3489,6 +3490,7 @@ mod tests {
             Arc::new(StaticParentLookup(Some(1))),
             feedback,
             Arc::new(StubQuestion::default()),
+            QuestionRuntimeConfig::new(),
             Arc::new(StubSessionInfo::default()),
             Arc::new(StubTaskTools),
             Arc::new(StubAuthoring::default()),
