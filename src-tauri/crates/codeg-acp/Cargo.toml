@@ -87,5 +87,8 @@ codeg-base = { workspace = true, features = ["test-utils"] }
 codeg-protocol = { workspace = true, features = ["test-utils"] }
 codeg-db-schema = { workspace = true, features = ["test-utils"] }
 codeg-history = { workspace = true, features = ["test-utils"] }
+# The signed-handshake tests (macOS) read the executor's exit codes and
+# serving rule; only test builds link it.
+codeg-computer-helper = { workspace = true, features = ["exec"] }
 
 # build.rs: `computer::protocol::SOURCE_FINGERPRINT` (CODEG_COMPUTER_SOURCE).

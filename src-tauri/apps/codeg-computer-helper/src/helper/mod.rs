@@ -244,7 +244,7 @@ impl PeerGuard {
 ///   helper matching the release signing identity with no check in front of it,
 ///   a standing key to whatever the user granted.
 #[cfg(target_os = "macos")]
-pub(super) fn may_serve_without_requirement(
+pub fn may_serve_without_requirement(
     trust: &crate::trust::Trust<'_>,
     mine: &Result<crate::codesign::CodeInfo, String>,
 ) -> Result<(), String> {
@@ -1569,8 +1569,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_helper_without_a_requirement_serves_only_a_development_build() {
-        use crate::computer::codesign::{self_info, CodeInfo, CS_ADHOC, CS_RUNTIME};
-        use crate::computer::local::Trust;
+        use crate::codesign::{self_info, CodeInfo, CS_ADHOC, CS_RUNTIME};
+        use crate::trust::Trust;
 
         // 测试二进制是链接器 Adhoc 签名的：签名有效、flags 带 Adhoc、没有 Team ID
         // 也没有证书。

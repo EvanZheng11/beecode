@@ -1558,12 +1558,12 @@ mod tests {
                 let code = tokio::time::timeout(Duration::from_secs(15), child.wait()).await;
                 assert_eq!(
                     code,
-                    Ok(Some(super::super::helper::EXIT_PEER_REFUSED)),
+                    Ok(Some(codeg_computer_helper::helper::EXIT_PEER_REFUSED)),
                     "helper 必须以「拒绝 peer」退出"
                 );
                 println!(
                     "codeg-signed-handshake: REFUSED exit={} helper={}",
-                    super::super::helper::EXIT_PEER_REFUSED,
+                    codeg_computer_helper::helper::EXIT_PEER_REFUSED,
                     helper.display()
                 );
             }
@@ -1780,7 +1780,7 @@ mod tests {
         // helper 侧：这样一份真实的证书签名，即使编译时没有 requirement 也必须
         // 拒绝服务 —— 只看自身的 Team ID 是不够的，自签名没有 Team ID。
         let serving =
-            super::super::helper::may_serve_without_requirement(&Trust::Development, &Ok(info));
+            codeg_computer_helper::helper::may_serve_without_requirement(&Trust::Development, &Ok(info));
         assert!(serving.is_err(), "{serving:?}");
     }
 
