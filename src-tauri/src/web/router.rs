@@ -1664,14 +1664,6 @@ pub fn build_router_with_srn(
             post(handlers::acp::acp_validate_pi_command),
         )
         .route(
-            "/acp/antigravity/account-info",
-            get(handlers::acp::acp_antigravity_account_info),
-        )
-        .route(
-            "/acp_antigravity_refresh_quota",
-            post(handlers::acp::acp_antigravity_refresh_quota),
-        )
-        .route(
             "/acp_antigravity_login_start",
             post(handlers::acp::acp_antigravity_login_start),
         )
@@ -2280,6 +2272,19 @@ pub fn build_router_with_srn(
         .route(
             "/token_usage_sync",
             post(handlers::token_usage::token_usage_sync),
+        )
+        // ─── Usage limits ───
+        .route(
+            "/usage_limits_snapshot",
+            post(handlers::usage_limits::usage_limits_snapshot),
+        )
+        .route(
+            "/usage_limits_refresh",
+            post(handlers::usage_limits::usage_limits_refresh),
+        )
+        .route(
+            "/usage_limits_save_settings",
+            post(handlers::usage_limits::usage_limits_save_settings),
         )
         // ─── Work tasks ───
         .route("/work_task_list", post(handlers::work_task::work_task_list))

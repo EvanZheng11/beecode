@@ -91,7 +91,7 @@ export function isConnectionBusy(conn: ConnectionWork): boolean {
     conn.status === "prompting" ||
     conn.backgroundOutstanding > 0 ||
     conn.asyncTasks.some((task) => !isAsyncTaskTerminal(task)) ||
-    conn.remoteControl != null ||
+    (conn.remoteControl != null && !conn.remoteControl.at_startup) ||
     conn.delegatedChildren.length > 0 ||
     conn.remoteDelegations.some((task) => !isRemoteTerminal(task.status))
   )

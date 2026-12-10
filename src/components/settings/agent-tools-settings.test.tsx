@@ -82,7 +82,7 @@ const mockGetComputer = vi.mocked(getComputerToolsSettings)
 const mockSetComputer = vi.mocked(setComputerToolsEnabled)
 
 const LABELS = {
-  feedback: "Live Feedback",
+  feedback: "Live Feedback (Steering)",
   question: "Ask user question",
   sessionInfo: "Get session info",
   browserTools: "Read and drive the built-in browser",
@@ -128,7 +128,7 @@ function primeBackend(
   } = {}
 ) {
   const {
-    feedback = false,
+    feedback = true,
     question = true,
     sessionInfo = true,
     browserTools = false,
@@ -198,14 +198,14 @@ beforeEach(() => {
 
 describe("AgentToolsSettingsSection", () => {
   it("shows one switch per tool, each reflecting its own endpoint", async () => {
-    primeBackend({ feedback: true, sessionInfo: false, workTasks: true })
+    primeBackend({ feedback: false, sessionInfo: false, workTasks: true })
 
     renderWithIntl()
     await loaded()
 
     expect(screen.getByLabelText(LABELS.feedback)).toHaveAttribute(
       "data-state",
-      "checked"
+      "unchecked"
     )
     expect(screen.getByLabelText(LABELS.question)).toHaveAttribute(
       "data-state",
@@ -341,9 +341,9 @@ describe("AgentToolsSettingsSection", () => {
         work_tasks_enabled: false,
       })
     })
-    expect(mockSetFeedback).toHaveBeenCalledWith({ enabled: true })
+    expect(mockSetFeedback).toHaveBeenCalledWith({ enabled: false })
     // Open conversations show/hide the feedback bar off this cached flag.
-    expect(mockPrime).toHaveBeenCalledWith(true)
+    expect(mockPrime).toHaveBeenCalledWith(false)
   })
 
   /** The status-bar codeg-mcp popover writes these same two flags one key at a
@@ -351,10 +351,10 @@ describe("AgentToolsSettingsSection", () => {
    * open across such a write must adopt the new value for the switch the user
    * never touched — otherwise saving the other one reverts it. */
   it("adopts a remote create-from-chat write instead of reverting it on save", async () => {
-    primeBackend({ feedback: true })
+    primeBackend({ feedback: false })
     renderWithIntl()
     await waitFor(() =>
-      expect(screen.getByLabelText(LABELS.feedback)).toBeChecked()
+      expect(screen.getByLabelText(LABELS.feedback)).not.toBeChecked()
     )
 
     // Elsewhere (the popover), automations is switched on.
@@ -383,12 +383,12 @@ describe("AgentToolsSettingsSection", () => {
   /** A switch the user already moved must not be yanked out from under them by
    * a remote write; their pending edit still wins on save. */
   it("keeps a pending local edit when a remote write lands", async () => {
-    // `feedback: true` differs from the render-time default, so its switch
-    // flipping on is the signal that the initial load has settled.
-    primeBackend({ feedback: true })
+    // `feedback: false` differs from the render-time default, so its switch
+    // flipping off is the signal that the initial load has settled.
+    primeBackend({ feedback: false })
     renderWithIntl()
     await waitFor(() =>
-      expect(screen.getByLabelText(LABELS.feedback)).toBeChecked()
+      expect(screen.getByLabelText(LABELS.feedback)).not.toBeChecked()
     )
 
     fireEvent.click(screen.getByLabelText(LABELS.automations))
@@ -530,7 +530,7 @@ describe("AgentToolsSettingsSection", () => {
   })
 
   it("reports a failed group without blanking the rest, and won't write it back", async () => {
-    primeBackend({ feedback: true })
+    primeBackend({ feedback: false })
     mockGetQuestion.mockRejectedValue(new Error("boom"))
 
     renderWithIntl()
@@ -539,7 +539,7 @@ describe("AgentToolsSettingsSection", () => {
     // Loaded groups still show what is stored…
     expect(screen.getByLabelText(LABELS.feedback)).toHaveAttribute(
       "data-state",
-      "checked"
+      "unchecked"
     )
 
     fireEvent.click(screen.getByLabelText(LABELS.sessionInfo))

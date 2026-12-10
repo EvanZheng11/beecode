@@ -10,6 +10,7 @@ import {
   type ThemeColor,
 } from "./theme-presets"
 import { useCustomStyle, useWorkspaceBackground } from "@/hooks/use-appearance"
+import { observeEditorFonts } from "./monaco-font-metrics"
 import { toHexColor } from "./custom-style"
 import { themeColorHex } from "./theme-color-hex"
 
@@ -600,6 +601,7 @@ function withCanvasBackground(
 }
 
 export const defineMonacoThemes: BeforeMount = (monaco) => {
+  observeEditorFonts(monaco)
   defineDiffLanguage(monaco)
   fixPythonTripleQuotes(monaco)
   configureLanguageValidation(monaco)

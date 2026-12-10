@@ -13,79 +13,85 @@
 // allow there as an unused attribute (an error under clippy's -D warnings).
 #![cfg_attr(all(test, debug_assertions), allow(linker_messages))]
 
-pub mod acp;
-pub mod acp_transcript;
-pub mod agent_turn_files;
+pub use codeg_acp::acp;
+pub use codeg_history::acp_transcript;
+pub use codeg_acp::agent_turn_files;
 pub use acp::{
     idle_sweep_task, idle_timeout_from_env, lifecycle_subscriber_task, SWEEP_INTERVAL_SECS,
 };
 pub use acp::scratch_dir::scratch_sweep_task;
 pub use network::proxy::init_proxy_from_db;
-mod app_error;
+pub use codeg_core::app_error;
 #[cfg(all(feature = "tauri-runtime", target_os = "macos"))]
 mod app_menu;
 pub mod app_state;
-pub mod appimage_env;
+pub use codeg_base::appimage_env;
 pub mod automation;
 pub mod backgrounds;
 /// Built-in browser. Only its wire types and its grant rules compile in server
 /// mode — see `browser/mod.rs` for why those two, and only those two.
 pub mod browser;
 pub mod chat_channel;
-/// The `codeg-cli` binary's client side (feature `cli-bin`).
-#[cfg(feature = "cli-bin")]
-pub mod cli;
 pub mod cli_run;
 pub mod commands;
-pub mod commit_message;
-pub mod computer;
+pub use codeg_work::commit_message;
+pub use codeg_acp::computer;
 pub mod db;
 pub mod deep_link;
-pub mod folder_links;
-pub mod forge;
-pub mod git_credential;
-pub mod git_repo;
+pub use codeg_core::folder_links;
+pub use codeg_work::forge;
+pub use codeg_core::git_credential;
+pub use codeg_core::git_repo;
 /// The SpaceRing Harness catalog: the one client, cache and set of rules
 /// every request to it goes through (both runtimes).
-pub mod harness;
-pub mod intern;
-pub mod keyring_store;
-pub mod logging;
+pub use codeg_harness::harness;
+pub use codeg_protocol::intern;
+#[cfg(feature = "tauri-runtime")]
+mod invoke_handler;
+pub use codeg_core::keyring_store;
+pub use codeg_core::logging;
 #[cfg(all(feature = "tauri-runtime", target_os = "macos"))]
 pub mod macos;
-pub mod models;
-mod network;
-pub mod office_watch;
-pub mod parsers;
-pub mod paths;
-pub mod personal_agent;
+pub use codeg_core::models;
+pub use codeg_core::network;
+pub use codeg_core::office_watch;
+pub use codeg_acp::parsers;
+pub use codeg_base::paths;
+pub use codeg_personal_agent::personal_agent;
 pub mod pet_sessions;
 pub mod pet_state_mapper;
 pub mod pets;
 #[cfg(feature = "tauri-runtime")]
 pub mod preferences;
-pub mod process;
-pub mod process_tree;
-pub mod resource_monitor;
-pub mod remote_gateway;
+pub use codeg_base::process;
+pub use codeg_core::process_tree;
+mod resource_monitor_entry;
+pub mod resource_monitor {
+    pub use codeg_acp::resource_monitor::*;
+    pub use crate::resource_monitor_entry::*;
+}
+pub use codeg_acp::remote_gateway;
 #[cfg(all(feature = "tauri-runtime", target_os = "macos"))]
 mod relaunch;
-pub mod runtime_lock;
+pub use codeg_core::runtime_lock;
 /// The skills engine: every skill link, copy, status and store write
 /// (both runtimes).
-pub mod skills;
+pub use codeg_harness::skills;
 /// Signing in to SpaceRing (SRN): the account API client (both runtimes)
 /// and the desktop's account (desktop only).
 pub mod srn;
 pub mod supervise;
-pub mod text_generation;
-mod terminal;
-pub mod turn_timings;
+pub use codeg_acp::text_generation;
+pub use codeg_acp::terminal;
+pub use codeg_history::turn_timings;
 pub mod update;
+pub use codeg_acp::usage_limits;
 pub mod web;
-pub mod work_task;
+#[cfg(feature = "tauri-runtime")]
+mod webview_visibility;
+pub use codeg_work::work_task;
 pub mod workspace_state;
-pub mod workspace_transfer;
+pub use codeg_core::workspace_transfer;
 
 /// Sweep stale ACP binary cache trash created by the rename-aside fallback in
 /// `acp::binary_cache::clear_agent_cache`. Safe to call any time; intended to
@@ -116,32 +122,8 @@ mod tauri_app {
     use crate::acp::manager::ConnectionManager;
     use crate::chat_channel::manager::ChatChannelManager;
     use crate::commands::{
-        acp as acp_commands, app_update as app_update_commands,
-        assistants as assistant_commands, automation as automation_commands,
-        background as background_commands, backup,
-        browser as browser_commands,
-        canvas as canvas_commands,
-        chat_authoring as chat_authoring_commands, chat_channel as chat_channel_commands,
-        clipboard as clipboard_commands,
-        commit_message as commit_message_commands,
-        pr_text as pr_text_commands,
-        config_sync,
-        conversation_tags,
-        conversations,
-        custom_skills as custom_skills_commands,
-        deepseek_settings as deepseek_settings_commands, delegation as delegation_commands,
-        experts as experts_commands, feedback as feedback_commands, file_io, folder_commands,
-        folder_links, local_command, office_tools as office_tools_commands, open_in,
-        folders, logging as logging_commands, mcp as mcp_commands,
-        model_provider as model_provider_commands, notification, pet as pet_commands, project_boot,
-        question as question_commands, quick_messages as quick_messages_commands,
-        remote_proxy as remote_proxy_commands,
-        remote_workspace as remote_workspace_commands, science as science_commands,
-        session_info as session_info_commands,
-        system_settings, terminal as terminal_commands,
-        token_usage as token_usage_commands,
-        forge as forge_commands, version_control, windows, work_task as work_task_commands,
-        workspace_state as workspace_state_commands, workspace_windows,
+        browser as browser_commands, delegation as delegation_commands, notification, windows,
+        workspace_windows,
     };
     use crate::terminal::manager::TerminalManager;
     use crate::{db, git_credential, network, paths, process, web};
@@ -185,7 +167,7 @@ mod tauri_app {
             }
         }
         // Unpublished first: from here on no CLI may pick this process.
-        if let Some(access) = app.try_state::<std::sync::Arc<crate::cli_run::CliAccess>>() {
+        if let Some(access) = app.try_state::<std::sync::Arc<crate::cli_run::listener::CliAccess>>() {
             access.unpublish_now();
             tauri::async_runtime::block_on(access.stop());
         }
@@ -209,7 +191,7 @@ mod tauri_app {
     /// scheme (a debug build's id means another conversation in release).
     struct DesktopSessionOpener(tauri::AppHandle);
 
-    impl crate::cli_run::SessionOpener for DesktopSessionOpener {
+    impl crate::cli_run::service::SessionOpener for DesktopSessionOpener {
         fn open_conversation(&self, conversation_id: i32) {
             crate::deep_link::handle_raw_urls(
                 &self.0,
@@ -334,9 +316,16 @@ mod tauri_app {
             let window = window.clone();
             let handle = app.clone();
             windows::with_macos_fullscreen_drained(&app, move || {
+                let label = window.label().to_string();
                 let _ = window.hide();
+                // Hiding sends no resize, so nothing else would tell WebView2
+                // this window is off screen. `window` here is the plain
+                // `Window`; the webview's handle is the other type.
+                if let Some(webview) = tauri::Manager::get_webview_window(&handle, &label) {
+                    crate::webview_visibility::sync(&webview);
+                }
                 // Closed as far as the next launch is concerned.
-                crate::commands::workspace_windows::note_hidden(&handle, window.label());
+                crate::commands::workspace_windows::note_hidden(&handle, &label);
             });
         };
 
@@ -625,6 +614,13 @@ mod tauri_app {
         // flush on a graceful exit.
         let _log_guard = crate::logging::init::init_desktop();
 
+        // The upper layers' hooks into the lower ones: the personal agent's
+        // for the ACP layer and the board, and the tray the personal agent's
+        // menu bar draws on. Process-wide and stateless until the agent's
+        // host is built, so first, before anything could call through them.
+        crate::personal_agent::bridge::install_hooks();
+        crate::commands::windows::install_tray_sink();
+
         // macOS must not pause the process every agent session runs through
         // when memory runs out (see the function).
         #[cfg(target_os = "macos")]
@@ -662,6 +658,10 @@ mod tauri_app {
         // can run alongside an installed release build of codeg during
         // development. Debug desktop builds use an isolated SQLite file, but
         // they still share other `app.codeg` data-dir artifacts with release.
+        // (A debug build still names the crate, or Cargo reports the
+        // dependency unused.)
+        #[cfg(debug_assertions)]
+        use tauri_plugin_single_instance as _;
         #[cfg(not(debug_assertions))]
         let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // Second launches on Windows/Linux carry `codeg://…` on argv.
@@ -953,6 +953,8 @@ mod tauri_app {
                 // Restore and apply saved system proxy settings before any network operation.
                 let db = app.state::<db::AppDatabase>();
                 tauri::async_runtime::block_on(network::proxy::init_proxy_from_db(&db.conn));
+                // The usage-limit switches hold from the first session on.
+                tauri::async_runtime::block_on(crate::usage_limits::service::init(&db.conn));
 
                 // Logging phase 2/3: override the default level from the
                 // persisted `logging.level` now that the DB is open, then wire
@@ -961,11 +963,9 @@ mod tauri_app {
                 tauri::async_runtime::block_on(crate::logging::init::apply_persisted_level(
                     &db.conn,
                 ));
-                if let Some(hub) = crate::logging::hub::log_hub() {
-                    hub.set_emitter(crate::web::event_bridge::EventEmitter::from_app(
-                        app.handle(),
-                    ));
-                }
+                crate::logging::attach_event_emitter(
+                    crate::web::event_bridge::EventEmitter::from_app(app.handle()),
+                );
 
                 // Load saved appearance settings before any window is created.
                 tauri::async_runtime::block_on(windows::load_saved_zoom(&db.conn));
@@ -1450,7 +1450,7 @@ mod tauri_app {
                 // access. Managed before the web service may start below,
                 // which serves the same routes from this state.
                 {
-                    let service = crate::cli_run::CliRunService::new(
+                    let service = crate::cli_run::service::CliRunService::new(
                         &app.state::<db::AppDatabase>(),
                         &app.state::<ConnectionManager>(),
                         crate::web::event_bridge::EventEmitter::from_app(app.handle()),
@@ -1464,7 +1464,7 @@ mod tauri_app {
                         app.handle().clone(),
                     )));
                     let access =
-                        crate::cli_run::CliAccess::new(service.clone(), effective_data_dir.clone());
+                        crate::cli_run::listener::CliAccess::new(service.clone(), effective_data_dir.clone());
                     app.manage(service.clone());
                     app.manage(access.clone());
                     let db_conn = app.state::<db::AppDatabase>().conn.clone();
@@ -1495,17 +1495,6 @@ mod tauri_app {
                     Err(err) => tracing::error!("[WEB] failed to load auto-start config: {err}"),
                 }
 
-                tauri::async_runtime::spawn(crate::acp::antigravity_account::watch(
-                    app.state::<ConnectionManager>().clone_ref(),
-                    db::AppDatabase { conn: db.conn.clone() },
-                    effective_data_dir.clone(),
-                ));
-
-                // Spawn the idle sweep so connections abandoned without an
-                // explicit disconnect (e.g. window/tab closed without
-                // teardown, panic survivors) are reaped. Override the
-                // 60-second default via `CODEG_ACP_IDLE_TIMEOUT_SECS`
-                // (set to `0` to disable).
                 if let Some(idle_timeout) = crate::acp::idle_timeout_from_env() {
                     let cm = app.state::<ConnectionManager>().clone_ref();
                     tauri::async_runtime::spawn(crate::acp::idle_sweep_task(
@@ -1694,6 +1683,7 @@ mod tauri_app {
                         // list `restore` came from (it is only saved at exit).
                         if !restore.show_local() && w.is_visible().unwrap_or(false) {
                             let _ = w.hide();
+                            crate::webview_visibility::sync(&w);
                         }
                     }
                 }
@@ -2440,8 +2430,6 @@ mod tauri_app {
                 acp_commands::acp_load_pi_config,
                 acp_commands::acp_list_pi_model_capabilities,
                 acp_commands::acp_validate_pi_command,
-                acp_commands::acp_antigravity_account_info,
-                acp_commands::acp_antigravity_refresh_quota,
                 acp_commands::acp_antigravity_login_start,
                 acp_commands::acp_antigravity_login_finish,
                 acp_commands::acp_antigravity_login_cancel,

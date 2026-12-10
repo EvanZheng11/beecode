@@ -650,6 +650,7 @@ jobs:
 
       # 静态前端已下载，sidecar 也已按矩阵目标准备。各平台可直接进入打包。
       - name: Build and upload to draft release (Linux arm64)
+        id: tauri_linux_arm64
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         uses: tauri-apps/tauri-action@v0.6.1
         env:
@@ -665,6 +666,7 @@ jobs:
           CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
           AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc-ar
         with:
+          # Both empty for a rehearsal: build only, nothing is uploaded.
           releaseId: ${{ needs.create-draft-release.outputs.release_id }}
           tagName: ${{ needs.create-draft-release.outputs.tag }}
           releaseBody: ${{ needs.create-draft-release.outputs.release_body }}
@@ -682,6 +684,7 @@ jobs:
           retryAttempts: 2
 
       - name: Build and upload to draft release (Windows)
+        id: tauri_windows
         if: contains(matrix.target, 'windows')
         uses: tauri-apps/tauri-action@v0.6.1
         env:
@@ -691,6 +694,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          # Both empty for a rehearsal: build only, nothing is uploaded.
           releaseId: ${{ needs.create-draft-release.outputs.release_id }}
           tagName: ${{ needs.create-draft-release.outputs.tag }}
           releaseBody: ${{ needs.create-draft-release.outputs.release_body }}
@@ -722,6 +726,7 @@ jobs:
           }
 
       - name: Build and upload to draft release (Linux x64)
+        id: tauri_linux_x64
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         uses: tauri-apps/tauri-action@v0.6.1
         env:
@@ -731,6 +736,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          # Both empty for a rehearsal: build only, nothing is uploaded.
           releaseId: ${{ needs.create-draft-release.outputs.release_id }}
           tagName: ${{ needs.create-draft-release.outputs.tag }}
           releaseBody: ${{ needs.create-draft-release.outputs.release_body }}
@@ -762,6 +768,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          # Both empty for a rehearsal: build only, nothing is uploaded.
           releaseId: ${{ needs.create-draft-release.outputs.release_id }}
           tagName: ${{ needs.create-draft-release.outputs.tag }}
           releaseBody: ${{ needs.create-draft-release.outputs.release_body }}
@@ -1233,16 +1240,9 @@ jobs:
 
       - name: Build server + codeg-mcp companion + computer-use helper + codeg-cli
         working-directory: src-tauri
-        # 四个二进制共享一次 Rust 库和依赖编译。显式列出产物和所需 feature，
-        # 保持服务器构建不启用 Tauri，并沿用同一套交叉编译和签名环境。
-        # helper 保持随服务器分发；macOS 在编译期锚定自签名证书的双向验签
-        # 条件（computer-use 保留），其他平台仍仅在桌面会话设置
-        # CODEG_COMPUTER_USE=1 时启用。
-        run: >-
-          cargo build --locked --release --no-default-features
-          --features server-bin,mcp-bin,computer-helper,cli-bin
-          --bin codeg-server --bin codeg-mcp --bin codeg-computer-helper --bin codeg-cli
-          --target ${{ matrix.target }}
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }} --no-default-features --features server-bin --bin codeg-server
+          cargo build --locked --release --target ${{ matrix.target }} -p codeg-mcp -p codeg-cli -p codeg-computer-helper
 
       # 固定证书和标识使 macOS 权限授权跨更新保持稳定，避免 ad-hoc 签名随构建改变。
       # 沿用已配置的自签名证书；helper 标识与编译期双向验签条件保持一致。
@@ -1721,6 +1721,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
+        if: github.event_name != 'workflow_dispatch'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -1763,6 +1764,7 @@ jobs:
       # onto it; the line that would name `latest` is left empty, and
       # build-push-action skips empty lines.
       - name: Build and push Docker image
+        if: github.event_name != 'workflow_dispatch'
         uses: docker/build-push-action@v6
         with:
           context: .
