@@ -1802,6 +1802,174 @@ mod tests {
             "leaf child carries child_count 0"
         );
     }
+
+    // ── 远程委派（跨机执行）的冷加载 ──────────────────────────────────────
+
+    fn remote_row(task_id: &str, parent_tool_use_id: &str, status: &str) -> RemoteDelegationRow {
+        RemoteDelegationRow {
+            task_id: task_id.into(),
+            parent_tool_use_id: parent_tool_use_id.into(),
+            connection_id: Some(3),
+            connection_name: "构建机".into(),
+            run_id: Some("run-1".into()),
+            remote_conversation_id: Some(77),
+            remote_link: Some("codeg://session/77".into()),
+            remote_worktree: Some(r#"{"path":"/srv/repo-wt","branch":"codeg/remote-1"}"#.into()),
+            task_preview: "远程跑一遍测试".into(),
+            status: status.into(),
+            error_code: None,
+            result_text: Some("全部通过".into()),
+            duration_ms: Some(4321),
+        }
+    }
+
+    /// AC3 主路径：远程行按父工具调用 id 绑定，卡片拿到状态、结果预览、任务
+    /// 摘要和远程身份；**不写任何本机 child 字段**（远程会话 id 只在
+    /// `remote.conversation_id` 里）。
+    #[test]
+    fn inject_remote_delegation_meta_binds_by_parent_tool_use_id() {
+        let mut turns = vec![tool_use_turn(
+            Some("tu-remote"),
+            "mcp__codeg-mcp__delegate_to_agent",
+        )];
+        inject_remote_delegation_meta(&mut turns, &[remote_row("task-1", "tu-remote", "completed")]);
+
+        let inner = &first_block_meta(&turns[0]).expect("meta")["codeg.delegation"];
+        assert_eq!(inner["status"], "completed");
+        assert_eq!(inner["task_id"], "task-1");
+        assert_eq!(inner["task_preview"], "远程跑一遍测试");
+        assert_eq!(inner["text_preview"], "全部通过");
+        assert_eq!(inner["duration_ms"], 4321);
+        assert!(
+            inner.get("child_conversation_id").is_none(),
+            "不能把远程会话 id 塞进本机 child 字段"
+        );
+        assert!(inner.get("child_connection_id").is_none());
+        assert_eq!(inner["remote"]["connection_id"], 3);
+        assert_eq!(inner["remote"]["connection_name"], "构建机");
+        assert_eq!(inner["remote"]["run_id"], "run-1");
+        assert_eq!(inner["remote"]["conversation_id"], 77);
+        assert_eq!(inner["remote"]["link"], "codeg://session/77");
+        assert_eq!(inner["remote"]["worktree"]["branch"], "codeg/remote-1");
+    }
+
+    /// 宿主 persist 的调用 id 与 broker 不同名时，靠结果里的 task id 兜底。
+    #[test]
+    fn inject_remote_delegation_meta_falls_back_to_the_task_id() {
+        let mut turns = vec![
+            tool_use_turn(Some("call_73UFK2"), "delegate_to_agent"),
+            tool_result_turn("call_73UFK2", "Delegation started. task_id=task-1."),
+        ];
+        inject_remote_delegation_meta(&mut turns, &[remote_row("task-1", "exec-other-id", "running")]);
+        let inner = &first_block_meta(&turns[0]).expect("meta")["codeg.delegation"];
+        assert_eq!(inner["task_id"], "task-1");
+        assert_eq!(inner["status"], "running");
+    }
+
+    /// 连接被删除（本机外键置空）后历史仍可显示：名称快照留着，连接 id 不伪造。
+    #[test]
+    fn inject_remote_delegation_meta_keeps_history_after_connection_deleted() {
+        let mut row = remote_row("task-1", "tu-remote", "failed");
+        row.connection_id = None;
+        row.error_code = Some("remote_unreachable".into());
+        let mut turns = vec![tool_use_turn(Some("tu-remote"), "delegate_to_agent")];
+        inject_remote_delegation_meta(&mut turns, &[row]);
+
+        let inner = &first_block_meta(&turns[0]).expect("meta")["codeg.delegation"];
+        assert_eq!(inner["status"], "failed");
+        assert_eq!(inner["error_code"], "remote_unreachable");
+        assert_eq!(inner["text_preview"], "全部通过");
+        assert_eq!(inner["remote"]["connection_name"], "构建机");
+        assert!(
+            inner["remote"].get("connection_id").is_none(),
+            "连接已删除，不能凭空补一个连接 id"
+        );
+    }
+
+    /// 远程侧已经没有任何保留（run / 远程会话 / worktree / 结果都不在了）时，
+    /// 本机行里的终态与预览照常显示。
+    #[test]
+    fn inject_remote_delegation_meta_does_not_depend_on_remote_state() {
+        let mut row = remote_row("task-1", "tu-remote", "canceled");
+        row.remote_conversation_id = None;
+        row.remote_link = None;
+        row.remote_worktree = None;
+        row.run_id = None;
+        let mut turns = vec![tool_use_turn(Some("tu-remote"), "delegate_to_agent")];
+        inject_remote_delegation_meta(&mut turns, &[row]);
+
+        let inner = &first_block_meta(&turns[0]).expect("meta")["codeg.delegation"];
+        assert_eq!(inner["status"], "canceled");
+        assert_eq!(inner["text_preview"], "全部通过");
+        assert_eq!(inner["remote"]["run_id"], "");
+        assert!(inner["remote"].get("conversation_id").is_none());
+        assert!(inner["remote"].get("link").is_none());
+        assert!(inner["remote"].get("worktree").is_none());
+    }
+
+    /// 在线写入（或上一次注入）已经带远程信息的 meta 不再覆盖。
+    #[test]
+    fn inject_remote_delegation_meta_preserves_existing_remote_meta() {
+        let mut turns = vec![tool_use_turn(Some("tu-remote"), "delegate_to_agent")];
+        if let ContentBlock::ToolUse { meta, .. } = &mut turns[0].blocks[0] {
+            *meta = Some(serde_json::json!({
+                "codeg.delegation": {
+                    "status": "running",
+                    "remote": {"connection_id": 9, "connection_name": "别的机器", "run_id": "run-9"},
+                },
+            }));
+        }
+        inject_remote_delegation_meta(&mut turns, &[remote_row("task-1", "tu-remote", "completed")]);
+        let inner = &first_block_meta(&turns[0]).expect("meta")["codeg.delegation"];
+        assert_eq!(inner["status"], "running");
+        assert_eq!(inner["remote"]["connection_id"], 9);
+    }
+
+    /// 已有的本机 meta（批准记录等）不会被远程注入抹掉。
+    #[test]
+    fn inject_remote_delegation_meta_keeps_other_meta_keys() {
+        let mut turns = vec![tool_use_turn(Some("tu-remote"), "delegate_to_agent")];
+        if let ContentBlock::ToolUse { meta, .. } = &mut turns[0].blocks[0] {
+            *meta = Some(serde_json::json!({"codeg.approval": {"option_kind": "allow_once"}}));
+        }
+        inject_remote_delegation_meta(&mut turns, &[remote_row("task-1", "tu-remote", "completed")]);
+        let meta = first_block_meta(&turns[0]).expect("meta");
+        assert_eq!(meta[APPROVAL_META_KEY]["option_kind"], "allow_once");
+        assert_eq!(meta["codeg.delegation"]["task_id"], "task-1");
+    }
+
+    /// 结果预览有上限：本机行最多存 256 KiB，不能整份塞进历史工具调用。
+    #[test]
+    fn inject_remote_delegation_meta_bounds_the_result_preview() {
+        let mut row = remote_row("task-1", "tu-remote", "completed");
+        row.result_text = Some("通".repeat(REMOTE_RESULT_PREVIEW_CAP));
+        let mut turns = vec![tool_use_turn(Some("tu-remote"), "delegate_to_agent")];
+        inject_remote_delegation_meta(&mut turns, &[row]);
+        let preview = first_block_meta(&turns[0]).expect("meta")["codeg.delegation"]["text_preview"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            preview.len() <= REMOTE_RESULT_PREVIEW_CAP,
+            "预览超过上限：{} 字节",
+            preview.len()
+        );
+        assert!(preview.ends_with('…'));
+    }
+
+    #[test]
+    fn inject_remote_delegation_meta_no_op_when_rows_empty() {
+        let mut turns = vec![tool_use_turn(Some("tu-remote"), "delegate_to_agent")];
+        inject_remote_delegation_meta(&mut turns, &[]);
+        assert!(first_block_meta(&turns[0]).is_none());
+    }
+
+    #[test]
+    fn inject_remote_delegation_meta_leaves_unrelated_calls_alone() {
+        let mut turns = vec![tool_use_turn(Some("tu-bash"), "Bash")];
+        inject_remote_delegation_meta(&mut turns, &[remote_row("task-1", "tu-bash", "completed")]);
+        assert!(first_block_meta(&turns[0]).is_none());
+    }
 }
 
 const DELEGATION_META_KEY: &str = "codeg.delegation";

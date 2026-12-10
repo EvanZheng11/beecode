@@ -65,7 +65,7 @@ async fn remote_mention_migration_up_down_and_schema() {
     assert!(manager.has_table("remote_delegation").await.unwrap());
     assert!(manager.has_table("remote_mention_grant").await.unwrap());
     let columns = conn
-        .query_all(Statement::from_string(
+        .query_all_raw(Statement::from_string(
             DbBackend::Sqlite,
             "PRAGMA table_info(remote_delegation)".to_owned(),
         ))
@@ -79,7 +79,7 @@ async fn remote_mention_migration_up_down_and_schema() {
             .unwrap();
         assert_eq!(col.try_get::<i32>("", "notnull").unwrap(), 0);
     }
-    let indexes = conn.query_all(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name IN ('remote_delegation','remote_mention_grant')".to_owned())).await.unwrap();
+    let indexes = conn.query_all_raw(Statement::from_string(DbBackend::Sqlite, "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name IN ('remote_delegation','remote_mention_grant')".to_owned())).await.unwrap();
     assert_eq!(indexes.len(), 6);
     Migrator::down(&conn, Some(1)).await.unwrap();
     assert!(!manager.has_table("remote_delegation").await.unwrap());
