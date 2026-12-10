@@ -436,7 +436,6 @@ impl DriverProc {
             launch_requirement: Some(&requirement),
         })
         .map_err(|e| unavailable(format!("could not start the driver: {e}")))?;
-        crate::resource_monitor::register_spawn(child.pid(), "computer-helper", None);
         drop(io_theirs);
         drop(err_theirs);
 

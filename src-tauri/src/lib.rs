@@ -2091,7 +2091,7 @@ mod tauri_app {
                 folders::get_folder,
                 folders::list_open_folder_details,
                 folders::list_all_folder_details,
-                folders::open_folder,
+                windows::open_folder,
                 folders::open_worktree_folder,
                 folders::resolve_worktree_folder,
                 folders::open_folder_in_workspace,

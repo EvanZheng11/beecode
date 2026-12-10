@@ -3051,6 +3051,23 @@ pub fn open_local_workspace(app: AppHandle) {
     show_main_window(&app);
 }
 
+/// BeeCode：打开文件夹成功后把主窗口带到前台（Finder「在 BeeCode 中打开」等入口）。
+/// 上游的 `open_folder` 在 `codeg-core` 里，碰不到根 crate 的窗口管理，
+/// 所以在这里包一层，并以同名命令注册，前端调用不变。
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn open_folder(
+    app: AppHandle,
+    db: tauri::State<'_, AppDatabase>,
+    path: String,
+) -> Result<FolderDetail, AppCommandError> {
+    let result = crate::commands::folders::open_folder_core(&db, path).await;
+    if result.is_ok() {
+        show_main_window(&app);
+    }
+    result
+}
+
 #[cfg(feature = "tauri-runtime")]
 struct TrayLabels {
     show_workspace: &'static str,

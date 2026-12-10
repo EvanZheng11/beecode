@@ -1215,15 +1215,10 @@ pub async fn list_all_folder_details(
 #[cfg(feature = "tauri-runtime")]
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn open_folder(
-    app: tauri::AppHandle,
     db: tauri::State<'_, AppDatabase>,
     path: String,
 ) -> Result<FolderDetail, AppCommandError> {
-    let result = open_folder_core(&db, path).await;
-    if result.is_ok() {
-        crate::commands::windows::show_main_window(&app);
-    }
-    result
+    open_folder_core(&db, path).await
 }
 
 #[cfg(feature = "tauri-runtime")]
