@@ -1466,6 +1466,7 @@ dependencies = [
  "flate2",
  "futures",
  "futures-util",
+ "gtk",
  "jsonc-parser",
  "kill_tree",
  "libc",

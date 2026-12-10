@@ -9,7 +9,9 @@ publish = false
 default = []
 # The desktop runtime's code paths (Tauri commands, the tray, …); the root
 # package's `tauri-runtime` turns this on.
-tauri-runtime = ["dep:tauri", "dep:tauri-plugin-global-shortcut", "dep:tauri-plugin-opener", "codeg-core/tauri-runtime"]
+# `dep:gtk` exists only on Linux targets (`computer::marker` realizes its
+# hidden window through it); naming it here is a no-op everywhere else.
+tauri-runtime = ["dep:tauri", "dep:tauri-plugin-global-shortcut", "dep:tauri-plugin-opener", "dep:gtk", "codeg-core/tauri-runtime"]
 # Test scaffolding the crates above use in their tests.
 test-utils = ["codeg-base/test-utils", "codeg-protocol/test-utils", "codeg-db-schema/test-utils", "codeg-history/test-utils", "codeg-core/test-utils"]
 
@@ -64,6 +66,9 @@ zip = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { workspace = true }
