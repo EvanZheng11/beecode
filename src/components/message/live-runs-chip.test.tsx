@@ -188,6 +188,51 @@ describe("LiveRunsChip", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
+  it("opens a running Claude Code sub-agent's live drawer from the running list", async () => {
+    const open = vi.fn()
+    const part = {
+      type: "tool-call" as const,
+      toolCallId: "claude-task-1",
+      toolName: "Task",
+      input: JSON.stringify({
+        subagent_type: "Explore",
+        description: "Find callers",
+      }),
+      state: "input-available" as const,
+    }
+    renderChip(
+      <SessionViewerHostContext.Provider value={{ open }}>
+        <LiveRunsChip
+          runs={runs({
+            tasks: [],
+            delegations: [],
+            subagents: [
+              {
+                key: "call:claude-task-1",
+                part,
+                background: false,
+                description: null,
+                startedAt: null,
+              },
+            ],
+          })}
+          interactive
+        />
+      </SessionViewerHostContext.Provider>
+    )
+    await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+    const list = await screen.findByRole("dialog")
+    await userEvent.click(
+      within(list).getByRole("button", { name: /Find callers|Explore/ })
+    )
+    expect(open).toHaveBeenCalledWith({
+      kind: "agentCall",
+      toolCallId: "claude-task-1",
+      part,
+    })
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
   it("opens the real drawer for an Antigravity task without a tool call ID", async () => {
     const result = (toolUseId: string, output: string) => ({
       type: "tool_result",

@@ -276,17 +276,22 @@ function SubAgentCardRunRow({
   const model = useAgentCallModel(part)
   const { openChildSession, viewerHost } = model
   // Only through the transcript's viewer host: without one the model would
-  // open the drawer inside this row, which goes as the list closes.
-  const onOpen = useMemo(
-    () =>
-      openChildSession && viewerHost
-        ? () => {
-            onNavigate()
-            openChildSession()
-          }
-        : null,
-    [openChildSession, viewerHost, onNavigate]
-  )
+  // open the drawer inside this row, which goes as the list closes. A
+  // sub-agent with no session of its own (Claude Code's Task/Agent, OpenCode,
+  // Pi) opens the launch call's drawer, which follows the parent's live stream.
+  const onOpen = useMemo(() => {
+    if (!viewerHost) return null
+    if (openChildSession) {
+      return () => {
+        onNavigate()
+        openChildSession()
+      }
+    }
+    return () => {
+      onNavigate()
+      viewerHost.open({ kind: "agentCall", toolCallId: part.toolCallId, part })
+    }
+  }, [openChildSession, viewerHost, onNavigate, part])
   return (
     <SubAgentRunLine
       title={model.title}

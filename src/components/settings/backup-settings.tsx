@@ -1021,7 +1021,7 @@ export function BackupSettings({ pane }: { pane: DataSyncPane }) {
                 )}
                 {!!staged?.skippedUnsupportedNames?.length && (
                   <details>
-                    <summary className="cursor-pointer text-amber-500">
+                    <summary className="cursor-pointer text-tone-warning">
                       {t("restore.result.unsupportedNames", {
                         count: staged.skippedUnsupportedNames.length,
                       })}
