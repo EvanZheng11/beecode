@@ -293,6 +293,60 @@ export type AgentTranscriptEntry =
     }
 
 /**
+ * Claude Code 后台 Agent 的转录分页（Rust mirror：`get_claude_subagent_transcript`）。
+ * `tool_calls` / `timeline` 与 Agent 卡片的 `agent_stats` 同形，可直接交给现有
+ * 时间线渲染。`offset` 缺省时后端返回最后一页，并回填实际的 `offset`。
+ */
+export interface ClaudeSubagentTranscript {
+  agent_id: string
+  run_id: string | null
+  description: string | null
+  agent_type: string | null
+  model: string | null
+  tool_use_id: string | null
+  finished: boolean
+  total: number
+  offset: number
+  limit: number
+  tool_calls: AgentToolCall[]
+  timeline: AgentTranscriptEntry[]
+  mtime_ms: number | null
+  size: number
+}
+
+export type ClaudeWorkflowAgentStatus = "running" | "completed" | "unknown"
+
+/** Workflow 运行里的一个 agent（Rust mirror：`ClaudeWorkflowAgent`）。 */
+export interface ClaudeWorkflowAgent {
+  agent_id: string
+  label: string | null
+  phase: string | null
+  model: string | null
+  status: ClaudeWorkflowAgentStatus
+  result_summary: string | null
+}
+
+/** Claude Code 后台 Workflow 的一次运行（Rust mirror：`get_claude_workflow_run`）。
+ *  `agents` 分页，`total_agents` 是全部数量。 */
+export interface ClaudeWorkflowRun {
+  run_id: string
+  task_id: string | null
+  tool_use_id: string | null
+  workflow_name: string | null
+  summary: string | null
+  phases: string[]
+  agents: ClaudeWorkflowAgent[]
+  total_agents: number
+  offset: number
+  limit: number
+  finished: boolean
+  output_file: string | null
+  result: string | null
+  result_truncated: boolean
+  mtime_ms: number | null
+}
+
+/**
  * Image payload shared across `ContentBlock::Image` /
  * `ContentBlock::ImageGeneration` / ACP wire `ToolCallImageInfo`. Mirror of
  * Rust `models::message::ImageData`.

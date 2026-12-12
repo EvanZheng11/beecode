@@ -168,12 +168,40 @@ export function LiveRunsGroups({
   const tSub = useTranslations("Folder.chat.subAgentOverlay")
   const t = useTranslations("Folder.chat.liveRuns")
   const viewer = useSessionViewerHost()
+  const claudeConversationId = runs.claudeConversationId
   return (
     <>
       {runs.tasks.length > 0 && (
         <RunGroup title={tTasks("title")} count={runs.tasks.length}>
           {runs.tasks.map((task) => {
             const command = runs.backgroundCommands?.get(task.task_id)
+            let onOpenDetails: (() => void) | undefined
+            if (viewer && command) {
+              onOpenDetails = () => {
+                viewer.open({
+                  kind: "backgroundCommand",
+                  taskId: task.task_id,
+                  title: task.name,
+                  ...command,
+                })
+                onNavigate()
+              }
+            } else if (
+              viewer &&
+              claudeConversationId &&
+              task.task_type === "workflow"
+            ) {
+              onOpenDetails = () => {
+                viewer.open({
+                  kind: "claudeBackground",
+                  mode: "workflow",
+                  conversationId: claudeConversationId,
+                  workflowId: task.tool_call_id || task.task_id,
+                  title: task.name,
+                })
+                onNavigate()
+              }
+            }
             return (
               <AsyncTaskRow
                 key={task.task_id}
@@ -181,19 +209,7 @@ export function LiveRunsGroups({
                 onStop={onStop}
                 stopping={stopping.has(task.task_id)}
                 agentName={agentName}
-                onOpenDetails={
-                  viewer && command
-                    ? () => {
-                        viewer.open({
-                          kind: "backgroundCommand",
-                          taskId: task.task_id,
-                          title: task.name,
-                          ...command,
-                        })
-                        onNavigate()
-                      }
-                    : undefined
-                }
+                onOpenDetails={onOpenDetails}
               />
             )
           })}
@@ -202,7 +218,12 @@ export function LiveRunsGroups({
       {runs.subagents.length > 0 && (
         <RunGroup title={tSub("title")} count={runs.subagents.length}>
           {runs.subagents.map((run) => (
-            <SubAgentRunRow key={run.key} run={run} onNavigate={onNavigate} />
+            <SubAgentRunRow
+              key={run.key}
+              run={run}
+              claudeConversationId={claudeConversationId}
+              onNavigate={onNavigate}
+            />
           ))}
         </RunGroup>
       )}
@@ -246,39 +267,108 @@ function RunGroup({
  *  the loaded window) falls back to the producer's description. */
 const SubAgentRunRow = memo(function SubAgentRunRow({
   run,
+  claudeConversationId,
   onNavigate,
 }: {
   run: LiveSubAgentRun
+  claudeConversationId?: string
   onNavigate: () => void
 }) {
   return run.part ? (
-    <SubAgentCardRunRow run={run} part={run.part} onNavigate={onNavigate} />
+    <SubAgentCardRunRow
+      run={run}
+      part={run.part}
+      claudeConversationId={claudeConversationId}
+      onNavigate={onNavigate}
+    />
   ) : (
+    <SubAgentBareRunRow
+      run={run}
+      claudeConversationId={claudeConversationId}
+      onNavigate={onNavigate}
+    />
+  )
+})
+
+/** Opens a Claude background sub-agent in the transcript's viewer host;
+ *  `null` off a Claude connection or without a host. */
+function useClaudeAgentOpen(
+  run: LiveSubAgentRun,
+  conversationId: string | undefined,
+  title: string | null,
+  onNavigate: () => void
+): (() => void) | null {
+  const viewer = useSessionViewerHost()
+  const agentId = run.claudeAgentId
+  return useMemo(
+    () =>
+      viewer && conversationId && agentId
+        ? () => {
+            viewer.open({
+              kind: "claudeBackground",
+              mode: "agent",
+              conversationId,
+              agentId,
+              title: title || agentId,
+            })
+            onNavigate()
+          }
+        : null,
+    [viewer, conversationId, agentId, title, onNavigate]
+  )
+}
+
+function SubAgentBareRunRow({
+  run,
+  claudeConversationId,
+  onNavigate,
+}: {
+  run: LiveSubAgentRun
+  claudeConversationId?: string
+  onNavigate: () => void
+}) {
+  const onOpen = useClaudeAgentOpen(
+    run,
+    claudeConversationId,
+    run.description,
+    onNavigate
+  )
+  return (
     <SubAgentRunLine
       title={run.description}
       background={run.background}
       startedAt={run.startedAt}
       meta={null}
-      onOpen={null}
+      onOpen={onOpen}
     />
   )
-})
+}
 
 function SubAgentCardRunRow({
   run,
   part,
+  claudeConversationId,
   onNavigate,
 }: {
   run: LiveSubAgentRun
   part: AdaptedToolCallPart
+  claudeConversationId?: string
   onNavigate: () => void
 }) {
   const model = useAgentCallModel(part)
   const { openChildSession, viewerHost } = model
+  const openClaude = useClaudeAgentOpen(
+    run,
+    claudeConversationId,
+    model.title || run.description,
+    onNavigate
+  )
   // Only through the transcript's viewer host: without one the model would
-  // open the drawer inside this row, which goes as the list closes. A
-  // sub-agent with no session of its own (Claude Code's Task/Agent, OpenCode,
-  // Pi) opens the launch call's drawer, which follows the parent's live stream.
+  // open the drawer inside this row, which goes as the list closes. A child
+  // session comes first; then a Claude background sub-agent whose own
+  // transcript is known opens the background viewer; any other sub-agent with
+  // no session of its own (Claude Code's Task/Agent, OpenCode, Pi) opens the
+  // launch call's drawer, which follows the parent's live stream.
   const onOpen = useMemo(() => {
     if (!viewerHost) return null
     if (openChildSession) {
@@ -287,11 +377,12 @@ function SubAgentCardRunRow({
         openChildSession()
       }
     }
+    if (openClaude) return openClaude
     return () => {
       onNavigate()
       viewerHost.open({ kind: "agentCall", toolCallId: part.toolCallId, part })
     }
-  }, [openChildSession, viewerHost, onNavigate, part])
+  }, [openChildSession, viewerHost, onNavigate, openClaude, part])
   return (
     <SubAgentRunLine
       title={model.title}

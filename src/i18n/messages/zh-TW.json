@@ -14105,5 +14105,26 @@
     "composerReset": "{window} · {time} 重置",
     "statusBarTitle": "在狀態列顯示摘要",
     "statusBarHint": "顯示最緊張的兩個額度視窗。"
+  },
+  "ClaudeBackgroundViewer": {
+    "viewDetails": "檢視詳情",
+    "agentTitle": "背景 Agent",
+    "workflowTitle": "背景 Workflow",
+    "running": "執行中",
+    "completed": "已完成",
+    "unknown": "未知",
+    "tabProcess": "過程",
+    "tabResult": "結果",
+    "loadEarlier": "載入更早",
+    "loadMore": "載入更多",
+    "loading": "載入中…",
+    "loadFailed": "載入失敗",
+    "retry": "重試",
+    "empty": "暫無內容",
+    "selectAgent": "選擇左側的 Agent 查看它的過程",
+    "noPhase": "未分組",
+    "agentCount": "已顯示 {loaded} / {total} 個 Agent",
+    "resultTruncated": "結果過長，已截斷",
+    "agentListLabel": "Agent 列表"
   }
 }

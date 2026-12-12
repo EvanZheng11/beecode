@@ -1578,10 +1578,7 @@ pub async fn stop_workspace_state_stream_core(
         // the stream in permanent full-scan mode.
         if wants_tree_git {
             let mut count = entry.full_subscribers.load(Ordering::Acquire);
-            loop {
-                let Some(next) = count.checked_sub(1) else {
-                    break;
-                };
+            while let Some(next) = count.checked_sub(1) {
                 match entry.full_subscribers.compare_exchange_weak(
                     count,
                     next,

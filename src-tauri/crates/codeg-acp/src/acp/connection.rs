@@ -14890,6 +14890,30 @@ fn stop_reason_to_str(reason: StopReason) -> &'static str {
     }
 }
 
+/// 回合结束时如何处理它委派出去的子任务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnEndDelegationAction {
+    /// 干净结束：子任务照常在后台运行，下一回合再收结果。
+    Keep,
+    /// 非 `end_turn` 结束：清理本回合的委派记录，运行中的子任务保留。
+    Detach,
+    /// 回合以未恢复的终态错误结束：父智能体已停，取消它的全部子任务。
+    CancelChildren,
+}
+
+fn turn_end_delegation_action(
+    terminal_failure: Option<&SessionFailureRecord>,
+    reason_str: &str,
+) -> TurnEndDelegationAction {
+    if terminal_failure.is_some_and(|record| record.severity == "error" && !record.resolved) {
+        TurnEndDelegationAction::CancelChildren
+    } else if reason_str != "end_turn" {
+        TurnEndDelegationAction::Detach
+    } else {
+        TurnEndDelegationAction::Keep
+    }
+}
+
 /// How long after the answer to a prompt that a Stop cancelled codeg holds
 /// CodeBuddy's next prompt.
 ///
@@ -18195,9 +18219,25 @@ async fn run_conversation_loop(
                             // left alone — background work by the
                             // delegate_to_agent contract, collected by the
                             // next turn's status polls.
-                            if reason_str != "end_turn" {
-                                if let Some(inj) = delegation_injection {
-                                    inj.broker.detach_parent_turn(conn_id).await;
+                            // 回合以终态错误结束时（如 Antigravity 网络中断），父智能体不会再
+                            // 轮询子任务；子任务继续跑只会让连接一直忙，挡住切号重连和排队消息。
+                            if let Some(inj) = delegation_injection {
+                                match turn_end_delegation_action(
+                                    terminal_failure.as_ref(),
+                                    reason_str,
+                                ) {
+                                    TurnEndDelegationAction::CancelChildren => {
+                                        tracing::info!(
+                                            target: "codeg_lib::acp::connection",
+                                            "[ACP] turn ended on a terminal failure; \
+                                             canceling its delegated children"
+                                        );
+                                        inj.broker.cancel_children_of_parent(conn_id).await;
+                                    }
+                                    TurnEndDelegationAction::Detach => {
+                                        inj.broker.detach_parent_turn(conn_id).await;
+                                    }
+                                    TurnEndDelegationAction::Keep => {}
                                 }
                             }
                             break;
@@ -30616,6 +30656,55 @@ mod tests {
             SessionConfigKindInfo::Select(sel) => sel,
             other => panic!("expected a select config option, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_turn_ending_on_a_terminal_failure_cancels_its_delegated_children() {
+        let record = |severity: &str, resolved: bool| SessionFailureRecord {
+            id: "antigravity:sid:7".into(),
+            revision: 1,
+            category: "connection".into(),
+            severity: severity.into(),
+            title: "net/http: TLS handshake timeout".into(),
+            details: None,
+            actions: Vec::new(),
+            resolved,
+            echoed_in_reply: false,
+        };
+        // Antigravity 把失败回合伪装成 `end_turn`，只靠终态错误记录识别。
+        let failed = record("error", false);
+        assert_eq!(
+            turn_end_delegation_action(Some(&failed), "end_turn"),
+            TurnEndDelegationAction::CancelChildren
+        );
+        assert_eq!(
+            turn_end_delegation_action(Some(&failed), "refusal"),
+            TurnEndDelegationAction::CancelChildren
+        );
+        // 重试警告和已恢复的错误不算失败，子任务保留。
+        let warning = record("warning", false);
+        assert_eq!(
+            turn_end_delegation_action(Some(&warning), "end_turn"),
+            TurnEndDelegationAction::Keep
+        );
+        let recovered = record("error", true);
+        assert_eq!(
+            turn_end_delegation_action(Some(&recovered), "end_turn"),
+            TurnEndDelegationAction::Keep
+        );
+        assert_eq!(
+            turn_end_delegation_action(None, "end_turn"),
+            TurnEndDelegationAction::Keep
+        );
+        // 用户中断等非干净结束只清理本回合记录，不停后台子任务。
+        assert_eq!(
+            turn_end_delegation_action(None, "cancelled"),
+            TurnEndDelegationAction::Detach
+        );
+        assert_eq!(
+            turn_end_delegation_action(Some(&warning), "max_tokens"),
+            TurnEndDelegationAction::Detach
+        );
     }
 
     // ── Session-establishment startup retry ─────────────────────────────────

@@ -2714,6 +2714,8 @@ export function MessageListView({
         foregroundAgents,
         backgroundTasks,
         nativeShellTasks: agentType === "antigravity",
+        claudeConversationId:
+          agentType === "claude_code" ? (session?.externalId ?? null) : null,
         findLaunchCard: (toolCallId) => {
           if (!cardThread) return null
           for (let i = cardThread.length - 1; i >= 0; i -= 1) {
@@ -2730,6 +2732,7 @@ export function MessageListView({
       }),
     [
       agentType,
+      session?.externalId,
       liveRuns?.asyncTasks,
       liveRuns?.delegatedChildren,
       foregroundAgents,

@@ -103,6 +103,21 @@ export type SessionViewerRequest =
       toolCallId: string
       title: string
     }
+  | {
+      kind: "claudeBackground"
+      mode: "agent"
+      conversationId: string
+      agentId: string
+      runId?: string | null
+      title: string
+    }
+  | {
+      kind: "claudeBackground"
+      mode: "workflow"
+      conversationId: string
+      workflowId: string
+      title: string
+    }
   | FileRequest
   | BrowserRequest
 

@@ -14105,5 +14105,26 @@
     "composerReset": "{window} resets at {time}",
     "statusBarTitle": "Show a summary in the status bar",
     "statusBarHint": "Shows the two tightest limit windows."
+  },
+  "ClaudeBackgroundViewer": {
+    "viewDetails": "View details",
+    "agentTitle": "Background agent",
+    "workflowTitle": "Background workflow",
+    "running": "Running",
+    "completed": "Completed",
+    "unknown": "Unknown",
+    "tabProcess": "Progress",
+    "tabResult": "Result",
+    "loadEarlier": "Load earlier",
+    "loadMore": "Load more",
+    "loading": "Loading…",
+    "loadFailed": "Failed to load",
+    "retry": "Retry",
+    "empty": "Nothing here yet",
+    "selectAgent": "Select an agent on the left to see its progress",
+    "noPhase": "Ungrouped",
+    "agentCount": "Showing {loaded} of {total} agents",
+    "resultTruncated": "The result is too long and has been truncated",
+    "agentListLabel": "Agents"
   }
 }

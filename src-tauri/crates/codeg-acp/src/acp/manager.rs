@@ -3807,7 +3807,15 @@ impl ConnectionManager {
                 // its original inactivity deadline below.
                 if state.status == ConnectionStatus::Prompting
                     || state.turn_in_flight
-                    || state.pending_question.is_some()
+                    // 接收端已失效的孤儿题不拦回收：移除后由下面清掉并发出
+                    // QuestionResolved。不在登记表里的题（原生提问）照旧拦住。
+                    || state.pending_question.as_ref().is_some_and(|pending| {
+                        !questions.as_ref().is_some_and(|reg| {
+                            reg.get(&pending.question_id).is_some_and(|e| {
+                                e.parent_connection_id == conn_id && e.is_orphaned()
+                            })
+                        })
+                    })
                     || state.pending_plan_approval.is_some()
                     || state.prompt_barrier
                     || state.replacing_turn
@@ -5258,6 +5266,7 @@ impl ConnectionManager {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn register_question_inner(
         &self,
         conn_id: &str,

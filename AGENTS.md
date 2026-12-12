@@ -27,6 +27,7 @@ This file provides guidance to coding agents when working with code in this repo
 | 会话 → 子会话抽屉（Codex、Antigravity、Grok） | 抽屉打开期间跟随刷新，发起调用已结束时只要转录仍在变化就继续重读，约 30 秒无变化才停止 | `src/components/message/subagent-session-dialog.test.tsx` |
 | 会话 → 浮动“子智能体”列表 | 同时列出 BeeCode 委派和智能体自带子智能体，点击打开对应查看抽屉 | `src/components/chat/sub-agent-overlay.test.tsx`、`src/lib/live-runs.test.ts` |
 | 输入框 → 运行中 → 子智能体 | 运行中的 Claude Code 等自带子智能体可点击；没有独立子会话时打开按发起调用 ID 实时更新的查看抽屉，有子会话时打开子会话 | `src/components/message/live-runs-chip.test.tsx` |
+| 输入框 → 运行中 → Claude Code 后台子智能体 / Workflow；会话 → Workflow 卡片 → 查看详情 | 有子会话时仍打开子会话；能拿到 agentId 的 Claude Code 后台子智能体打开后台查看器，按 agentId 读取子智能体转录，分过程和结果显示；Workflow 打开 Workflow 查看器，列出阶段和各 agent，点选后查看该 agent 的过程；拿不到 agentId 时回退到按发起调用 ID 实时更新的查看抽屉 | `src/components/message/live-runs-chip.test.tsx`、`src/components/message/claude-background-viewer.test.tsx`、`src/components/message/activity/rows/workflow-details-button.test.tsx`、`src-tauri/src/commands/claude_background_tests.rs` |
 | 本地桌面输入框 → `@` → 远程 | 从连接逐层进入项目、资源类型和资源，并插入所选引用 | `src/components/chat/composer/suggestion/suggestion-popup.test.tsx` |
 | Cockpit Tools 切换 Antigravity 账号 → BeeCode 的 Antigravity 聊天 | 等回合和后台工作结束，按原会话 ID 自动恢复，待发消息等恢复后再发送，失败可重试 | `src/contexts/acp-connections-context.test.tsx`。用两个真实账号切换，核对原聊天的新请求使用新账号且保留上下文 |
 | 设置 → 智能体 → Antigravity → 当前账号 | 登录和切号后更新账号，退出时清空。点击「刷新额度」读取当前账号的剩余额度和重置时间 | `src/components/settings/antigravity-config-panel.test.tsx`。保持设置页打开，在 Cockpit Tools 切换账号后检查邮箱，再点「刷新额度」核对新账号的额度 |

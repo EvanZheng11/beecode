@@ -139,11 +139,14 @@ mod group_01 {
     }
 }
 
-/// `crate::commands::conversations`, `crate::commands::assistants`
+/// `crate::commands::conversations`, `crate::commands::claude_background`,
+/// `crate::commands::assistants`
 mod group_02 {
     command_group! {
         crate::commands::conversations::list_conversations,
         crate::commands::conversations::get_conversation,
+        crate::commands::claude_background::get_claude_subagent_transcript,
+        crate::commands::claude_background::get_claude_workflow_run,
         crate::commands::conversations::list_all_conversations,
         crate::commands::conversations::list_child_conversations,
         crate::commands::conversations::list_opened_tabs,

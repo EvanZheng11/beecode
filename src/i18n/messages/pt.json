@@ -14105,5 +14105,26 @@
     "composerReset": "{window} · redefine às {time}",
     "statusBarTitle": "Mostrar um resumo na barra de status",
     "statusBarHint": "Mostra as duas janelas de limite mais apertadas."
+  },
+  "ClaudeBackgroundViewer": {
+    "viewDetails": "Ver detalhes",
+    "agentTitle": "Agent em segundo plano",
+    "workflowTitle": "Workflow em segundo plano",
+    "running": "Em execução",
+    "completed": "Concluído",
+    "unknown": "Desconhecido",
+    "tabProcess": "Andamento",
+    "tabResult": "Resultado",
+    "loadEarlier": "Carregar anteriores",
+    "loadMore": "Carregar mais",
+    "loading": "Carregando…",
+    "loadFailed": "Falha ao carregar",
+    "retry": "Tentar novamente",
+    "empty": "Ainda sem conteúdo",
+    "selectAgent": "Selecione um agent à esquerda para ver o andamento",
+    "noPhase": "Sem grupo",
+    "agentCount": "Mostrando {loaded} de {total} agents",
+    "resultTruncated": "O resultado é longo demais e foi truncado",
+    "agentListLabel": "Agents"
   }
 }

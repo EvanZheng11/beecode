@@ -108,6 +108,14 @@ pub fn build_router_with_srn(
             post(handlers::conversations::get_conversation),
         )
         .route(
+            "/get_claude_subagent_transcript",
+            post(handlers::claude_background::get_claude_subagent_transcript),
+        )
+        .route(
+            "/get_claude_workflow_run",
+            post(handlers::claude_background::get_claude_workflow_run),
+        )
+        .route(
             "/list_all_conversations",
             post(handlers::conversations::list_all_conversations),
         )

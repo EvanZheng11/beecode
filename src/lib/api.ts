@@ -124,6 +124,8 @@ import type {
   WorkTaskGuideDelivery,
   WorkTaskTemplate,
   WorkTaskUncommittedFile,
+  ClaudeSubagentTranscript,
+  ClaudeWorkflowRun,
   ConversationSummary,
   ConversationDetail,
   ConversationOutline,
@@ -305,6 +307,40 @@ export async function getConversation(
   conversationId: string
 ): Promise<ConversationDetail> {
   return getTransport().call("get_conversation", { agentType, conversationId })
+}
+
+/** Claude Code 后台 Agent 的转录。`offset` 缺省 = 最后一页（后端回填实际
+ *  offset），`limit` 缺省 200；`runId` 用于 Workflow 里的 agent。 */
+export async function getClaudeSubagentTranscript(params: {
+  conversationId: string
+  agentId: string
+  runId?: string | null
+  offset?: number
+  limit?: number
+}): Promise<ClaudeSubagentTranscript> {
+  return getTransport().call("get_claude_subagent_transcript", {
+    conversationId: params.conversationId,
+    agentId: params.agentId,
+    runId: params.runId ?? null,
+    offset: params.offset,
+    limit: params.limit,
+  })
+}
+
+/** Claude Code 后台 Workflow 的一次运行。`id` 可以是 runId / taskId /
+ *  Workflow 工具调用 ID；agents 分页，`limit` 缺省 50。 */
+export async function getClaudeWorkflowRun(params: {
+  conversationId: string
+  id: string
+  offset?: number
+  limit?: number
+}): Promise<ClaudeWorkflowRun> {
+  return getTransport().call("get_claude_workflow_run", {
+    conversationId: params.conversationId,
+    id: params.id,
+    offset: params.offset,
+    limit: params.limit,
+  })
 }
 
 export async function listFolders(): Promise<FolderInfo[]> {

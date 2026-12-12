@@ -4,10 +4,13 @@ import { memo, useMemo } from "react"
 import { useTranslations } from "next-intl"
 
 import { MessageResponse } from "@/components/ai-elements/message"
+import { useSessionViewerHost } from "@/components/message/session-viewer-host-context"
+import { Button } from "@/components/ui/button"
 import { tryParseJson } from "@/lib/activity/json"
 import type { ActivityStep } from "@/lib/activity/types"
 import { parseTodosFromJson } from "@/lib/plan-parse"
 import { cn } from "@/lib/utils"
+import { useConversationRuntimeStore } from "@/stores/conversation-runtime-store"
 import { PlanEntriesList } from "../../plan-card"
 import { useActivityRender } from "../activity-context"
 import { ActivityRow } from "../activity-row"
@@ -38,6 +41,51 @@ function argumentsText(input: string | null): string | null {
     Object.entries(parsed).filter(([key]) => !HIDDEN_ARGUMENTS.has(key))
   )
   return Object.keys(shown).length > 0 ? JSON.stringify(shown, null, 2) : null
+}
+
+/**
+ * Claude Code's `Workflow` call: a link that opens the run in the transcript's
+ * viewer host. Absent off a Claude transcript, without a host, or before the
+ * Claude session ID is known.
+ */
+function WorkflowDetailsButton({
+  toolCallId,
+  title,
+}: {
+  toolCallId: string
+  title: string
+}) {
+  const t = useTranslations("ClaudeBackgroundViewer")
+  const viewer = useSessionViewerHost()
+  const runtimeKey = viewer?.parentRuntimeKey
+  const claudeConversationId = useConversationRuntimeStore((s) => {
+    if (runtimeKey == null) return null
+    const session = s.byConversationId.get(runtimeKey)
+    return session?.detail?.summary.agent_type === "claude_code"
+      ? (session.externalId ?? null)
+      : null
+  })
+  if (!viewer || !claudeConversationId || !toolCallId) return null
+  return (
+    <div className="pt-1">
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        onClick={() =>
+          viewer.open({
+            kind: "claudeBackground",
+            mode: "workflow",
+            conversationId: claudeConversationId,
+            workflowId: toolCallId,
+            title,
+          })
+        }
+      >
+        {t("viewDetails")}
+      </Button>
+    </div>
+  )
 }
 
 /**
@@ -192,6 +240,15 @@ export const GenericRow = memo(function GenericRow({
       onExpandedChange={setOpen}
       title={tool.detail ?? tool.target?.full ?? undefined}
       trailing={<ToolFigure tool={tool} />}
+      addon={
+        tool.kind === "generic" &&
+        tool.toolName.toLowerCase() === "workflow" ? (
+          <WorkflowDetailsButton
+            toolCallId={part.toolCallId}
+            title={tool.detail ?? tool.target?.text ?? tool.toolName}
+          />
+        ) : null
+      }
       detail={() => (
         <div className="space-y-2">
           {completion?.result ? (
