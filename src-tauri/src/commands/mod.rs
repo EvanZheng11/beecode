@@ -54,7 +54,14 @@ pub mod delegation;
 pub mod detached_tab_handoff;
 #[cfg(feature = "tauri-runtime")]
 pub mod detached_tab_hit;
+/// The settings page's "Experimental" group, "Experimental: Extensions"
+/// among it (both runtimes).
+pub mod experimental;
 pub use codeg_harness::commands::experts;
+/// The extension system's commands: installing, managing and serving
+/// extensions (both runtimes; each answers "not enabled" while the
+/// experimental switch is off).
+pub mod extensions;
 pub mod feedback;
 #[cfg(feature = "tauri-runtime")]
 pub mod file_io;

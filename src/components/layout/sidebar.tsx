@@ -24,6 +24,7 @@ import {
   MessagesSquare,
   MonitorCloud,
   MonitorSmartphone,
+  Puzzle,
   Search,
   Settings,
   SquarePen,
@@ -45,6 +46,11 @@ import {
   SidebarConversationList,
   type SidebarConversationListHandle,
 } from "@/components/conversations/sidebar-conversation-list"
+import { ExtensionIcon } from "@/components/extensions/extension-icon"
+import {
+  ExtensionNavVisibilityItems,
+  ExtensionSidebarNavRows,
+} from "@/components/extensions/nav-rows"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -91,8 +97,10 @@ import {
   saveShowWorktrees,
   saveSortMode,
   saveSectionOrder,
+  withExtensionNavItem,
   DEFAULT_SECTION_ORDER,
   SIDEBAR_NAV_ITEM_IDS,
+  type ExtensionNavItemKey,
   type SidebarNavItemId,
   type SidebarNavItemVisibility,
   type SidebarSectionId,
@@ -114,6 +122,11 @@ import { RemoteWorkspaceManageDialog } from "./remote-workspace-manage-dialog"
 import { SidebarSectionOrderControl } from "./sidebar-section-order-control"
 import { SessionDirectoryButton } from "./session-directory-dialog"
 import { cn } from "@/lib/utils"
+import {
+  ExtensionSidebarView,
+  ExtensionSidebarViewItems,
+  useActiveExtensionSidebarView,
+} from "@/components/extensions/mounts/sidebar-views"
 
 // Keyboard-shortcut hint at the trailing edge of the New chat row.
 // Mirrors the folder count badge exactly — same chip (0.9375rem height,
@@ -222,6 +235,7 @@ function SidebarRailButton({
   hint,
   badge,
   badgeClassName,
+  leading,
 }: {
   icon: LucideIcon
   label: string
@@ -231,6 +245,8 @@ function SidebarRailButton({
   hint?: string
   badge?: number
   badgeClassName?: string
+  /** Replaces the `icon` glyph, e.g. an extension's own `<ExtensionIcon>`. */
+  leading?: ReactNode
 }) {
   return (
     <button
@@ -251,7 +267,9 @@ function SidebarRailButton({
           )
       )}
     >
-      <Icon aria-hidden="true" className="h-[1.125rem] w-[1.125rem]" />
+      {leading ?? (
+        <Icon aria-hidden="true" className="h-[1.125rem] w-[1.125rem]" />
+      )}
       {badge != null && badge > 0 && (
         <span className={cn(RAIL_BADGE_BASE_CLASS, badgeClassName)}>
           {badge}
@@ -289,6 +307,9 @@ export function Sidebar() {
   const { shortcuts } = useShortcutSettings()
   const isMobile = useIsMobile()
   const listRef = useRef<SidebarConversationListHandle>(null)
+  // An extension's sidebar view (plan §8.5), when one is chosen; always
+  // `null` while extensions are off.
+  const activeExtensionView = useActiveExtensionSidebarView()
   // On desktop the header's top-left is owned by the fixed window-chrome overlay
   // (sidebar toggle + remote); reserve exactly its width so the view controls
   // and drag region clear it. The reserve scales with the app zoom to track the
@@ -392,6 +413,17 @@ export function Sidebar() {
     (id: SidebarNavItemId, visible: boolean) => {
       setNavItems((prev) => {
         const next = { ...prev, [id]: visible }
+        saveNavItemVisibility(next)
+        return next
+      })
+    },
+    []
+  )
+
+  const handleSetExtensionNavItem = useCallback(
+    (key: ExtensionNavItemKey, visible: boolean) => {
+      setNavItems((prev) => {
+        const next = withExtensionNavItem(prev, key, visible)
         saveNavItemVisibility(next)
         return next
       })
@@ -564,6 +596,9 @@ export function Sidebar() {
                 clips overflow-x — 48 would start truncating longer localized
                 section names. */}
             <DropdownMenuContent align="end" className="min-w-56">
+              {/* The extensions' sidebar views (plan §8.5); nothing while
+                  extensions are off. */}
+              <ExtensionSidebarViewItems />
               {/* 列表、导航、文件夹标签、排序及分组设置。
                   Every option keeps the menu open on select (the default is to
                   close): this menu is a settings panel, not a command list, and
@@ -643,6 +678,12 @@ export function Sidebar() {
                       </DropdownMenuCheckboxItem>
                     )
                   })}
+                  {/* The extension pages' rows: under their own heading,
+                      kept while the extension is away. */}
+                  <ExtensionNavVisibilityItems
+                    visibility={navItems}
+                    onChange={handleSetExtensionNavItem}
+                  />
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
               <DropdownMenuSeparator />
@@ -765,6 +806,35 @@ export function Sidebar() {
                 badgeClassName={RAIL_BADGE_ATTENTION_CLASS}
               />
             )}
+            {/* Extension pages, after the built-in routes, one per extension by
+                id. The icon is the panel's own (a packaged image or a lucide
+                name); the hint joins the tooltip. Desktop rail only. */}
+            <ExtensionSidebarNavRows
+              visibility={navItems}
+              renderRow={({ row, active, onOpen }) => (
+                <SidebarRailButton
+                  icon={Puzzle}
+                  leading={
+                    <ExtensionIcon
+                      icon={row.icon}
+                      extension={row.extension}
+                      fallback={Puzzle}
+                      className="h-[1.125rem] w-[1.125rem] shrink-0"
+                    />
+                  }
+                  label={row.title}
+                  hint={row.hint ?? undefined}
+                  active={active}
+                  onClick={onOpen}
+                  badge={row.badge?.count}
+                  badgeClassName={
+                    row.badge?.tone === "error"
+                      ? RAIL_BADGE_FAILURE_CLASS
+                      : RAIL_BADGE_ATTENTION_CLASS
+                  }
+                />
+              )}
+            />
 
             {remoteDesktop && (
               <>
@@ -896,17 +966,30 @@ export function Sidebar() {
               isMobile
                 ? (e) => {
                     const target = e.target as HTMLElement
-                    if (target.closest("[data-conversation-id]")) {
+                    // A conversation card, or an assistant on its group's row
+                    // (`data-pa-roster-bot`, its set-up row too).
+                    if (
+                      target.closest(
+                        "[data-conversation-id], [data-pa-roster-bot], [data-pa-roster-setup]"
+                      )
+                    ) {
                       toggle()
                     }
                   }
                 : undefined
             }
           >
-            <SidebarTagFilterBar
-              filter={tagFilter}
-              onChange={handleSetTagFilter}
-            />
+            {/* An extension's sidebar view takes the tag bar's place. The
+                list stays mounted, hidden by itself while the view shows, so
+                its scroll, expansion and `listRef` survive the switch. */}
+            {activeExtensionView ? (
+              <ExtensionSidebarView panelKey={activeExtensionView} />
+            ) : (
+              <SidebarTagFilterBar
+                filter={tagFilter}
+                onChange={handleSetTagFilter}
+              />
+            )}
             <SidebarConversationList
               ref={listRef}
               showCompleted={showCompleted}

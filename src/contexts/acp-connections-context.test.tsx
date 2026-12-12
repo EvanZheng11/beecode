@@ -27,7 +27,7 @@ import {
   IDLE_SWEEP_INTERVAL_MS,
 } from "@/lib/constants"
 import { DelegationProvider } from "@/contexts/delegation-context"
-import { acpPrompt } from "@/lib/api"
+import { acpPromptOutcome } from "@/lib/api"
 import { TaskProvider } from "@/contexts/task-context"
 import { useConnectionLifecycle } from "@/hooks/use-connection-lifecycle"
 import { parsePermissionToolCall } from "@/lib/permission-request"
@@ -35,6 +35,8 @@ import { subscribe } from "@/lib/platform"
 import { saveConfigPreference } from "@/lib/selector-prefs-storage"
 import { inferLiveToolName } from "@/lib/tool-call-normalization"
 import type { AttachHandlers } from "@/lib/transport/types"
+import { acpRespondPermission } from "@/lib/api"
+import { PermissionAnswerRefusedError } from "@/lib/extensions/acp-compat"
 import {
   resetAppWorkspaceStore,
   useAppWorkspaceStore,
@@ -436,6 +438,8 @@ vi.mock("@/lib/api", () => ({
   acpAnswerQuestion: h.acpAnswerQuestion,
   acpGetSessionSnapshot: h.acpGetSessionSnapshot,
   acpPrompt: vi.fn(),
+  // 上游 v0.54.0 起 sendPrompt 经 acpPromptOutcome 发送，按结果判定是否放行。
+  acpPromptOutcome: vi.fn(async () => ({ kind: "admitted" as const })),
   acpSetMode: vi.fn(),
   acpSetConfigOption: vi.fn(),
   acpCancel: h.acpCancel,
@@ -648,7 +652,7 @@ describe("Antigravity 自动切号", () => {
       stale: true,
     })
     const blocks = [{ type: "text" as const, text: "下一条消息" }]
-    const prompt = vi.mocked(acpPrompt)
+    const prompt = vi.mocked(acpPromptOutcome)
     prompt.mockClear()
     await expect(h.actions!.sendPrompt(TAB, blocks)).rejects.toThrow()
     expect(prompt).not.toHaveBeenCalled()
@@ -11484,28 +11488,20 @@ describe("AcpConnectionsProvider 提问期限", () => {
     await act(async () => {
       await h.actions!.sendPrompt(TAB, [{ type: "text", text: "旧队列" }])
     })
-    expect(acpPrompt).toHaveBeenLastCalledWith(
+    expect(acpPromptOutcome).toHaveBeenLastCalledWith(
       "spawned-conn",
       [{ type: "text", text: "旧队列" }],
-      null,
-      null,
-      null,
-      null,
-      false
+      expect.objectContaining({ explicitUserResume: false })
     )
     await act(async () => {
       await h.actions!.sendPrompt(TAB, [{ type: "text", text: "新指令" }], {
         explicitUserResume: true,
       })
     })
-    expect(acpPrompt).toHaveBeenLastCalledWith(
+    expect(acpPromptOutcome).toHaveBeenLastCalledWith(
       "spawned-conn",
       [{ type: "text", text: "新指令" }],
-      null,
-      null,
-      null,
-      null,
-      true
+      expect.objectContaining({ explicitUserResume: true })
     )
     emitAcpEvent(handlers, {
       seq: 3,
@@ -12345,5 +12341,85 @@ describe("modeOptionsPointedAt (#1309)", () => {
     expect(next[1]).toBe(options[1])
     expect(modeOptionsPointedAt(options, "default")).toBe(options)
     expect(modeOptionsPointedAt(options, "plan")).toBe(options)
+  })
+})
+
+describe("AcpConnectionsProvider permission answer settlement", () => {
+  async function connectWithPermission() {
+    await mountProvider()
+    await act(async () => {
+      await h.actions!.connect(TAB, "claude_code", "/tmp/x", "sess-1")
+    })
+    emitAcpEvent(latestAttachHandlers(), {
+      seq: 1,
+      connection_id: "spawned-conn",
+      type: "permission_request",
+      request_id: "req-1",
+      tool_call: {},
+      options: [],
+    })
+    expect(h.store!.getConnection(TAB)?.pendingPermission?.request_id).toBe(
+      "req-1"
+    )
+  }
+
+  it("clears the card once the answer took effect", async () => {
+    await connectWithPermission()
+    vi.mocked(acpRespondPermission).mockResolvedValueOnce(undefined)
+    await act(async () => {
+      await h.actions!.respondPermission(TAB, "req-1", "allow-once")
+    })
+    expect(vi.mocked(acpRespondPermission)).toHaveBeenLastCalledWith(
+      "spawned-conn",
+      "req-1",
+      "allow-once"
+    )
+    expect(h.store!.getConnection(TAB)?.pendingPermission).toBeNull()
+    expect(h.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it("keeps the card and says why when the answer was refused", async () => {
+    await connectWithPermission()
+    vi.mocked(acpRespondPermission).mockRejectedValueOnce(
+      new PermissionAnswerRefusedError("an extension is still deciding")
+    )
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    let thrown: unknown
+    await act(async () => {
+      try {
+        await h.actions!.respondPermission(TAB, "req-1", "allow-once")
+      } catch (e) {
+        thrown = e
+      }
+    })
+    error.mockRestore()
+    expect(thrown).toBeInstanceOf(PermissionAnswerRefusedError)
+    expect(h.store!.getConnection(TAB)?.pendingPermission?.request_id).toBe(
+      "req-1"
+    )
+    expect(h.toastWarning).toHaveBeenCalledWith(
+      "permission.answerRefused",
+      expect.objectContaining({
+        description: "an extension is still deciding",
+      })
+    )
+  })
+
+  it("keeps the card on any other failure, as before", async () => {
+    await connectWithPermission()
+    vi.mocked(acpRespondPermission).mockRejectedValueOnce(
+      "connection not found: spawned-conn"
+    )
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    await act(async () => {
+      await h
+        .actions!.respondPermission(TAB, "req-1", "allow-once")
+        .catch(() => {})
+    })
+    error.mockRestore()
+    expect(h.store!.getConnection(TAB)?.pendingPermission?.request_id).toBe(
+      "req-1"
+    )
+    expect(h.toastWarning).not.toHaveBeenCalled()
   })
 })

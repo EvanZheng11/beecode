@@ -34,6 +34,7 @@ import {
   ConversationStatusEventBridge,
 } from "@/contexts/app-workspace-context"
 import { AssistantsSync } from "@/stores/assistants-store"
+import { ExtensionsSync } from "@/stores/extensions-store"
 import { ConversationTagsSync } from "@/stores/conversation-tags-store"
 import { ConversationTagsManagerHost } from "@/components/conversations/conversation-tags-manager"
 import { TaskProvider } from "@/contexts/task-context"
@@ -104,6 +105,8 @@ import {
   PetFocusBridge,
 } from "@/components/workspace/deep-link-bootstrap"
 import { HarnessLinkBootstrap } from "@/components/workspace/harness-link-bootstrap"
+import { ExtensionUiEvents } from "@/components/extensions/ui-events"
+import { CommandPaletteHost } from "@/components/extensions/command-palette"
 import { WorkspaceOpenFolderListener } from "@/components/workspace/workspace-open-folder-listener"
 import { WorkbenchRouteConversationSync } from "@/components/workspace/workbench-route-conversation-sync"
 import { PersonalAgentOpenBridge } from "@/components/personal-agent/open-bridge"
@@ -121,6 +124,12 @@ import {
   leftChromeReserve,
   rightChromeReserve,
 } from "@/lib/window-chrome"
+import {
+  ExtensionAuxOverhangProvider,
+  useExtensionWorkspaceActionsAuxOverhang,
+  useExtensionWorkspaceActionsAuxOverhangFor,
+  useExtensionWorkspaceActionsWidth,
+} from "@/components/extensions/mounts/workspace-actions"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { usePlatform } from "@/hooks/use-platform"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
@@ -354,6 +363,10 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
   const { isOpen: auxOpen } = useAuxPanelContext()
   const { isMac, isWindows, isLinux } = usePlatform()
   const { zoomLevel } = useZoomLevel()
+  // Extension workspace buttons widen the right chrome (extensions plan §8.5).
+  const extensionActionsWidth = useExtensionWorkspaceActionsWidth()
+  // What of them reaches past an open aux panel's left edge.
+  const extensionAuxOverhang = useExtensionWorkspaceActionsAuxOverhang()
   const hasConvTabs = useVisibleConversationTabs().length > 0
   // Tabs following the folder keep the strip (and its "+") for an empty one.
   const tabsFollowFolder = useFolderTabsStore((s) => s.enabled)
@@ -366,11 +379,15 @@ function WorkspaceContent({ children }: { children: React.ReactNode }) {
   // tabs never render underneath. The reserve scales with the app zoom so it
   // tracks the rem-sized overlay buttons (which grow with zoom).
   const leftReserve = leftChromeReserve(isMac && isDesktop(), zoomLevel)
-  const rightReserve = rightChromeReserve(winLinuxControls, zoomLevel)
+  const rightReserve = rightChromeReserve(
+    winLinuxControls,
+    zoomLevel,
+    extensionActionsWidth
+  )
   // A corner needs reserving only while no side panel covers it, and that
   // width slides in and out with the panel's own toggle (ChromeReserve).
   const leftCornerWidth = sidebarOpen ? 0 : leftReserve
-  const rightCornerWidth = auxOpen ? 0 : rightReserve
+  const rightCornerWidth = auxOpen ? extensionAuxOverhang : rightReserve
   // The conversation column covers the whole middle area, the file column
   // hidden under it: there is no file column (conversation mode), or the
   // conversation is maximized over it.
@@ -1011,6 +1028,11 @@ function FolderWorkspaceShell({ children }: { children: React.ReactNode }) {
     () => ({ flexGrow: 0, flexShrink: 0, flexBasis: `${shellSides.right}px` }),
     [shellSides.right]
   )
+  // How far the extensions' workspace buttons reach past the aux panel as
+  // drawn: the middle column's right corner reserves it (extensions §8.5).
+  const extensionAuxOverhang = useExtensionWorkspaceActionsAuxOverhangFor(
+    auxOpen ? shellSides.right : null
+  )
 
   // The terminal's height in px: the requested height, capped so the workspace
   // above keeps MIN_WORKSPACE_HEIGHT_PX — but, like the side columns, never
@@ -1339,7 +1361,9 @@ function FolderWorkspaceShell({ children }: { children: React.ReactNode }) {
                 defaultSize={Math.max(15, 100 - terminalStart)}
                 minSize={15}
               >
-                {workspaceElement}
+                <ExtensionAuxOverhangProvider value={extensionAuxOverhang}>
+                  {workspaceElement}
+                </ExtensionAuxOverhangProvider>
               </ResizablePanel>
 
               {/* Closed, the handle gives up its BOX, not just its paint — and
@@ -1530,6 +1554,11 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                     summary instead. */}
                 {!detached && <ConversationTagsSync />}
                 {!detached && <AssistantsSync />}
+                {/* Extension contributions (plan §8.1); does nothing while
+                    "Experimental: Extensions" is off. Mounted in detached
+                    windows too: their file viewers resolve extension-provided
+                    viewers from this window's own store copy. */}
+                <ExtensionsSync />
                 {/* The tag manager, opened from tag pickers, folder menus and
                     the sidebar's tag filter — all popovers or menus that
                     unmount as they close, so none can host it. */}
@@ -1640,6 +1669,14 @@ function WorkspaceLayoutInner({ children }: { children: React.ReactNode }) {
                                               page's own ?harness=, or the address
                                               PetFocusBridge claimed. */}
                                           <HarnessLinkBootstrap />
+                                          {/* Inside WorkbenchRouteProvider and
+                                              the aux panel's provider: an
+                                              extension's "open panel" and a
+                                              notification's "open" act through
+                                              both. Both do nothing while
+                                              "Experimental: Extensions" is off. */}
+                                          <ExtensionUiEvents />
+                                          <CommandPaletteHost />
                                           <FolderLayoutShell>
                                             {children}
                                           </FolderLayoutShell>

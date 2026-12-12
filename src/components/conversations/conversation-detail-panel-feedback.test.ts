@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { toast } from "sonner"
 import { transpileModule, ScriptTarget } from "typescript"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -17,9 +18,11 @@ import { useMessageQueue } from "@/hooks/use-message-queue"
 import { useSessionFeedback } from "@/hooks/use-session-feedback"
 import { acpGetSessionSnapshot, submitSessionFeedback } from "@/lib/api"
 import { toErrorMessage } from "@/lib/app-error"
+import { draftFromDisplayCopy } from "@/lib/extensions/acp-compat"
 import { notify } from "@/lib/notify"
 import { buildSteerPayload } from "@/lib/prompt-draft"
 import { flushRetryDelayMs } from "@/lib/queue-flush"
+import { deliverQueuedSteer } from "@/lib/queued-steer"
 import type {
   FeedbackItem,
   LiveSessionSnapshot,
@@ -46,7 +49,8 @@ const source = readFileSync(
 const handlerStart = source.indexOf(
   "const handleAppendQueuedAsFeedback = useCallback("
 )
-const handlerEnd = source.indexOf("\n  const messageListNode = (", handlerStart)
+// 切到 useCallback 的收尾行：函数体缩进更深，第一个 "\n  )\n" 即其结尾。
+const handlerEnd = source.indexOf("\n  )\n", handlerStart) + 4
 const flushStart = source.indexOf(
   "  useEffect(() => {",
   source.indexOf("// Flush queued messages whenever the agent")
@@ -68,7 +72,8 @@ const usePanelQueueActions = runInNewContext(
       feedback, feedbackSteer, appendingQueuedIdRef, appendingQueuedId,
       editInFlight, editInFlightRef,
       setAppendingQueuedId, notify, toErrorMessage, buildSteerPayload, tabId, tCmp,
-      connectionReady, connectionReadyRef, queueBlocked, queueBlockedRef, runtimeSyncState, flushRetryDelayMs,
+      deliverQueuedSteer, toast, draftFromDisplayCopy,
+      connectionReady, connectionReadyRef, queueBlocked, queueBlockedRef, runtimeSyncState, resendsPending, flushRetryDelayMs,
       lastFlushBounceAtRef, autoSendQueueRef, handleSendRef, selectedModeIdRef,
       setTimeout, clearTimeout }) {
       ${source.slice(handlerStart, handlerEnd)}
@@ -161,6 +166,9 @@ function useQueuePanelHarness({
     notify,
     toErrorMessage,
     buildSteerPayload,
+    deliverQueuedSteer,
+    toast,
+    draftFromDisplayCopy,
     tabId: "tab-1",
     tCmp,
     connectionReady,
@@ -168,6 +176,8 @@ function useQueuePanelHarness({
     queueBlocked,
     queueBlockedRef,
     runtimeSyncState: "idle",
+    // 未读便签重发闸门（上游 v0.54.0）：这些用例不涉及重发，始终为 0。
+    resendsPending: 0,
     flushRetryDelayMs,
     lastFlushBounceAtRef,
     autoSendQueueRef,

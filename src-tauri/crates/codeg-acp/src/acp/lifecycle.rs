@@ -3691,6 +3691,7 @@ mod tests {
         let state = manager.get_state("c1").await.unwrap();
         let mut events = state.read().await.event_stream().subscribe();
         let env = EventEnvelope { seq: 2, connection_id: "c1".into(), payload: AcpEvent::UserMessage {
+            origin: None,
             message_id: "question-answer:old-question".into(), blocks: vec![],
         }};
         assert!(is_lifecycle_relevant(&env.payload));
@@ -3716,7 +3717,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(4);
         let payloads = [
             AcpEvent::ConversationLinked { conversation_id: conv.id, folder_id, parent_conversation_id: None, parent_tool_use_id: None },
-            AcpEvent::UserMessage { message_id: "question-answer:q".into(), blocks: vec![] },
+            AcpEvent::UserMessage { origin: None, message_id: "question-answer:q".into(), blocks: vec![] },
             AcpEvent::TurnComplete {
                 origin: TurnCompletionOrigin::Prompt,
                 session_id: "s1".into(),

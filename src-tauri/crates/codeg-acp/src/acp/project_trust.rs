@@ -431,7 +431,7 @@ impl ProjectTrustBroker {
         let approved = tokio::time::timeout(self.timeout, async {
             loop {
                 if let Some(answer) = *waiter.rx.borrow_and_update() {
-                    return Ok(answer);
+                    return Ok::<_, AcpError>(answer);
                 }
                 waiter
                     .rx

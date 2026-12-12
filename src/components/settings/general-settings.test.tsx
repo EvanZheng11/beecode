@@ -84,6 +84,7 @@ const broadcasts = vi.hoisted(() => ({
 }))
 vi.mock("@/lib/platform", () => ({
   isDesktop: () => true,
+  // Read by the extensions switch (the Experimental section).
   onTransportReconnect: vi.fn(() => null),
   subscribe: vi.fn((event: string, handler: (payload: unknown) => void) => {
     if (broadcasts.registration) {

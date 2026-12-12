@@ -584,10 +584,13 @@ impl CompletionNotifier {
                 vec![PromptInputBlock::Text {
                     text: text.to_string(),
                 }],
+                // 委派完成通知：在父会话里开启一个真实回合，按委派来源走准入。
+                crate::acp::prompt_admission::PromptSource::delegation(),
             )
             .await
+            .and_then(crate::acp::types::PromptSendOutcome::into_result)
         {
-            Ok(()) => Ok(NotifyDelivery::Prompt),
+            Ok(_) => Ok(NotifyDelivery::Prompt),
             // The idle path lost the race with an insert. Do not treat it as
             // delivered, and do not consume the claim.
             Err(AcpError::FeedbackDeferred) => Err(NotifyError::Suppressed),

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useRef, useState } from "react"
-import type { PromptDraft } from "@/lib/types"
+import type { PromptDraft, PromptHandle } from "@/lib/types"
 import { randomUUID } from "@/lib/utils"
 
 export interface QueuedMessage {
@@ -27,6 +27,28 @@ export interface QueuedMessage {
    * user's saved mode.
    */
   adoptSendTimeMode?: boolean
+  /**
+   * A prompt the backend holds for this row (plan §7.3): an extension already
+   * admitted it, and it was rerouted instead of consumed. The row shows the
+   * approved display copy (`draft`) and sends this handle in its place, so
+   * the hooks do not run on it twice. Absent on every other row.
+   */
+  promptHandle?: PromptHandle
+}
+
+/** Options for a queued row. */
+export interface QueueItemOptions {
+  adoptSendTimeMode?: boolean
+  /** See {@link QueuedMessage.promptHandle}. */
+  promptHandle?: PromptHandle | null
+}
+
+/** `item` without its held prompt: an edit makes it new content. */
+function withoutPromptHandle(item: QueuedMessage): QueuedMessage {
+  if (item.promptHandle === undefined) return item
+  const next = { ...item }
+  delete next.promptHandle
+  return next
 }
 
 export interface UseMessageQueueReturn {
@@ -34,19 +56,20 @@ export interface UseMessageQueueReturn {
   enqueue: (
     draft: PromptDraft,
     modeId: string | null,
-    opts?: { adoptSendTimeMode?: boolean }
+    opts?: QueueItemOptions
   ) => void
   /**
    * 将草稿放回队首。自动 flush 取出消息后遇到 TurnBusyError，或追加为实时
    * 反馈失败时，都必须回到队首，确保它先于原本排在后面的消息重试。
    *
    * 恢复完整队列项时，通过 opts 传入原项的 `adoptSendTimeMode`；该标记决定
-   * 发送时的模式语义，不能静默丢失。未传 opts 的既有调用行为保持不变。
+   * 发送时的模式语义，不能静默丢失。被退回的 held prompt 通过 `promptHandle`
+   * 带着句柄回到队首。未传 opts 的既有调用行为保持不变。
    */
   requeueFront: (
     draft: PromptDraft,
     modeId: string | null,
-    opts?: { adoptSendTimeMode?: boolean }
+    opts?: { adoptSendTimeMode?: boolean; promptHandle?: PromptHandle | null }
   ) => void
   dequeue: () => QueuedMessage | undefined
   /** 同步读取权威队列的当前项，用于追加前的 payload 门控。 */
@@ -59,7 +82,20 @@ export interface UseMessageQueueReturn {
   reorder: (items: QueuedMessage[]) => void
   /** Prioritize a still-queued item using its latest draft and mode. */
   moveToFront: (id: string) => void
+  /** Save an edit of a row. An edit drops the row's held prompt: what the
+   *  user changed is sent, and admitted, afresh. */
   updateItem: (id: string, draft: PromptDraft) => void
+  /** Turn a still-queued row into a held prompt (a queued steer the backend
+   *  admitted and rerouted): it shows `draft`, the display copy, and sends
+   *  `promptHandle`. Only while the row still holds `sentDraft`, the draft
+   *  that was steered: a row edited meanwhile keeps the edit. Leaves editing
+   *  alone. */
+  holdItem: (
+    id: string,
+    draft: PromptDraft,
+    promptHandle: PromptHandle,
+    sentDraft: PromptDraft
+  ) => void
   /**
    * The queue length, read SYNCHRONOUSLY from the authoritative ref — it
    * reflects the same-tick result of an enqueue/requeue/dequeue, before React
@@ -94,11 +130,7 @@ export function useMessageQueue(): UseMessageQueueReturn {
   }, [])
 
   const enqueue = useCallback(
-    (
-      draft: PromptDraft,
-      modeId: string | null,
-      opts?: { adoptSendTimeMode?: boolean }
-    ) => {
+    (draft: PromptDraft, modeId: string | null, opts?: QueueItemOptions) => {
       commit([
         ...queueRef.current,
         {
@@ -106,6 +138,7 @@ export function useMessageQueue(): UseMessageQueueReturn {
           draft,
           modeId,
           ...(opts?.adoptSendTimeMode ? { adoptSendTimeMode: true } : {}),
+          ...(opts?.promptHandle ? { promptHandle: opts.promptHandle } : {}),
         },
       ])
     },
@@ -116,7 +149,7 @@ export function useMessageQueue(): UseMessageQueueReturn {
     (
       draft: PromptDraft,
       modeId: string | null,
-      opts?: { adoptSendTimeMode?: boolean }
+      opts?: { adoptSendTimeMode?: boolean; promptHandle?: PromptHandle | null }
     ) => {
       commit([
         {
@@ -124,6 +157,7 @@ export function useMessageQueue(): UseMessageQueueReturn {
           draft,
           modeId,
           ...(opts?.adoptSendTimeMode ? { adoptSendTimeMode: true } : {}),
+          ...(opts?.promptHandle ? { promptHandle: opts.promptHandle } : {}),
         },
         ...queueRef.current,
       ])
@@ -187,10 +221,29 @@ export function useMessageQueue(): UseMessageQueueReturn {
     (id: string, draft: PromptDraft) => {
       commit(
         queueRef.current.map((item) =>
-          item.id === id ? { ...item, draft } : item
+          item.id === id ? withoutPromptHandle({ ...item, draft }) : item
         )
       )
       setEditingItemId(null)
+    },
+    [commit]
+  )
+
+  const holdItem = useCallback(
+    (
+      id: string,
+      draft: PromptDraft,
+      promptHandle: PromptHandle,
+      sentDraft: PromptDraft
+    ) => {
+      const current = queueRef.current
+      const target = current.find((item) => item.id === id)
+      if (!target || target.draft !== sentDraft) return
+      commit(
+        current.map((item) =>
+          item.id === id ? { ...item, draft, promptHandle } : item
+        )
+      )
     },
     [commit]
   )
@@ -225,6 +278,7 @@ export function useMessageQueue(): UseMessageQueueReturn {
     reorder,
     moveToFront,
     updateItem,
+    holdItem,
     getQueueLength,
     editingItemId,
     startEditing,

@@ -558,9 +558,10 @@ describe("ConversationDetailPanel send-path hardening", () => {
       "const handleAppendQueuedAsFeedback = useCallback"
     )
     expect(appendStart).toBeGreaterThan(-1)
+    // 切到 useCallback 的收尾行：函数体缩进更深，第一个 "\n  )\n" 即其结尾。
     const appendHandler = source.slice(
       appendStart,
-      source.indexOf("\n  const messageListNode = (", appendStart)
+      source.indexOf("\n  )\n", appendStart) + 4
     )
     // 入口用同步 ref 短路（同 tick 的第二次点击也被拒绝），再从 queueRef
     // 读取权威项；remove 原子确认并返回实际拥有的项。
@@ -576,7 +577,7 @@ describe("ConversationDetailPanel send-path hardening", () => {
     // 在搬运期间不会再看到或操作该项。
     const removeAt = appendHandler.indexOf("mqRemove(id)")
     const setAt = appendHandler.indexOf("setAppendingQueuedId(id)")
-    const awaitAt = appendHandler.indexOf("await feedbackSteer(")
+    const awaitAt = appendHandler.indexOf("await deliverQueuedSteer(")
     expect(removeAt).toBeGreaterThan(-1)
     expect(setAt).toBeGreaterThan(removeAt)
     expect(setAt).toBeLessThan(awaitAt)
@@ -586,7 +587,7 @@ describe("ConversationDetailPanel send-path hardening", () => {
     )
     expect(appendHandler).toContain("if (!payload) return")
     expect(appendHandler).toContain(
-      "await feedbackSteer(payload.text, payload.blocks)"
+      "() => feedbackSteer(payload.text, payload.blocks)"
     )
     expect(appendHandler).not.toContain(
       "feedbackSteer(item.draft.displayText, item.draft.blocks)"
@@ -602,11 +603,15 @@ describe("ConversationDetailPanel send-path hardening", () => {
     expect(appendHandler).toContain("adoptSendTimeMode: item.adoptSendTimeMode")
     expect(appendHandler).not.toContain("mqReorder(")
     expect(appendHandler).not.toContain("mqMoveToFront(")
-    // 无论成败，finally 都清理追加状态；成功路径不会再手动入队。
+    // 暂存提示（带 promptHandle）不再 steer，保留句柄回到队首。
+    expect(appendHandler).toContain("if (item.promptHandle) {")
+    expect(appendHandler).toContain("promptHandle: item.promptHandle")
+    // 无论成败，finally 都清理追加状态。回队首只有三处：暂存提示、回合已结束
+    // 未投递（deliverQueuedSteer 返回 false）、抛错。
     expect(appendHandler).toContain("finally {")
     expect(appendHandler).toContain("appendingQueuedIdRef.current = null")
     expect(appendHandler).toContain("setAppendingQueuedId(null)")
-    expect(appendHandler.match(/mqRequeueFront\(/g)).toHaveLength(1)
+    expect(appendHandler.match(/mqRequeueFront\(/g)).toHaveLength(3)
     expect(appendHandler.match(/mqRemove\(/g)).toHaveLength(1)
     // 队列行的追加入口接线到编排函数，队列展示组件读取追加中 id。
     expect(source).toContain(
