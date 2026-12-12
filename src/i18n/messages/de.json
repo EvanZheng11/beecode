@@ -14005,5 +14005,26 @@
     "untitled": "einem Gespräch",
     "expand": "Alles zeigen",
     "collapse": "Weniger zeigen"
+  },
+  "ClaudeBackgroundViewer": {
+    "viewDetails": "Details anzeigen",
+    "agentTitle": "Hintergrund-Agent",
+    "workflowTitle": "Hintergrund-Workflow",
+    "running": "Läuft",
+    "completed": "Abgeschlossen",
+    "unknown": "Unbekannt",
+    "tabProcess": "Verlauf",
+    "tabResult": "Ergebnis",
+    "loadEarlier": "Frühere laden",
+    "loadMore": "Mehr laden",
+    "loading": "Wird geladen…",
+    "loadFailed": "Laden fehlgeschlagen",
+    "retry": "Erneut versuchen",
+    "empty": "Noch kein Inhalt",
+    "selectAgent": "Wähle links einen Agent, um seinen Verlauf zu sehen",
+    "noPhase": "Nicht gruppiert",
+    "agentCount": "{loaded} von {total} Agents angezeigt",
+    "resultTruncated": "Das Ergebnis ist zu lang und wurde gekürzt",
+    "agentListLabel": "Agents"
   }
 }

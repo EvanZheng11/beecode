@@ -292,6 +292,192 @@ describe("LiveRunsChip", () => {
     ).not.toBeInTheDocument()
   })
 
+  describe("Claude background viewer entries", () => {
+    const CLAUDE_SESSION = "claude-session-1"
+
+    function claudeRuns(
+      overrides: Partial<
+        Omit<Parameters<typeof collectLiveRuns>[0], "delegationBindings">
+      > = {}
+    ) {
+      return collectLiveRuns<
+        NonNullable<LiveRunsList["delegations"][number]["binding"]>
+      >({
+        asyncTasks: [],
+        foregroundAgents: [],
+        backgroundTasks: [],
+        findLaunchCard: () => null,
+        delegatedChildren: [],
+        delegationBindings: [],
+        claudeConversationId: CLAUDE_SESSION,
+        ...overrides,
+      })
+    }
+
+    function renderWithHost(runList: LiveRunsList, open = vi.fn()) {
+      renderChip(
+        <SessionViewerHostContext.Provider value={{ open }}>
+          <LiveRunsChip runs={runList} interactive />
+        </SessionViewerHostContext.Provider>
+      )
+      return open
+    }
+
+    const BACKGROUND_AGENT = {
+      task_id: "agent-a",
+      kind: "agent" as const,
+      tool_use_id: "toolu_1",
+      description: "Survey the runners",
+      started_at_ms: 1,
+    }
+
+    it("opens a background agent without a launch card, and closes the list", async () => {
+      const open = renderWithHost(
+        claudeRuns({
+          backgroundTasks: [{ ...BACKGROUND_AGENT, tool_use_id: null }],
+        })
+      )
+      await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+      await userEvent.click(
+        screen.getByRole("button", { name: /Survey the runners/ })
+      )
+      expect(open).toHaveBeenCalledWith({
+        kind: "claudeBackground",
+        mode: "agent",
+        conversationId: CLAUDE_SESSION,
+        agentId: "agent-a",
+        title: "Survey the runners",
+      })
+      expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
+    it("opens a background agent whose launch card is loaded", async () => {
+      const card = {
+        type: "tool-call" as const,
+        toolCallId: "toolu_1",
+        toolName: "Agent",
+        input: JSON.stringify({
+          subagent_type: "Explore",
+          description: "Survey the runners",
+          prompt: "...",
+        }),
+        state: "output-available" as const,
+      }
+      const open = renderWithHost(
+        claudeRuns({
+          backgroundTasks: [BACKGROUND_AGENT],
+          findLaunchCard: () => card,
+        })
+      )
+      await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+      await userEvent.click(
+        screen.getByRole("button", { name: /Survey the runners/ })
+      )
+      expect(open).toHaveBeenCalledTimes(1)
+      expect(open).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "claudeBackground",
+          mode: "agent",
+          conversationId: CLAUDE_SESSION,
+          agentId: "agent-a",
+        })
+      )
+      expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
+    it("opens a workflow task by its tool call ID", async () => {
+      const open = renderWithHost(
+        claudeRuns({
+          asyncTasks: [
+            task({
+              task_id: "air-1",
+              name: "release-check",
+              task_type: "workflow",
+              tool_call_id: "toolu_wf1",
+            }),
+          ],
+        })
+      )
+      await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+      await userEvent.click(
+        screen.getByRole("button", { name: "release-check" })
+      )
+      expect(open).toHaveBeenCalledWith({
+        kind: "claudeBackground",
+        mode: "workflow",
+        conversationId: CLAUDE_SESSION,
+        workflowId: "toolu_wf1",
+        title: "release-check",
+      })
+      expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
+    it("falls back to the task ID for a workflow without a tool call ID", async () => {
+      const open = renderWithHost(
+        claudeRuns({
+          asyncTasks: [
+            task({
+              task_id: "air-1",
+              name: "release-check",
+              task_type: "workflow",
+            }),
+          ],
+        })
+      )
+      await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+      await userEvent.click(
+        screen.getByRole("button", { name: "release-check" })
+      )
+      expect(open).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: "workflow", workflowId: "air-1" })
+      )
+    })
+
+    it("offers no entries off a Claude connection", async () => {
+      const open = renderWithHost(
+        claudeRuns({
+          claudeConversationId: null,
+          asyncTasks: [
+            task({
+              task_id: "air-1",
+              name: "release-check",
+              task_type: "workflow",
+              tool_call_id: "toolu_wf1",
+            }),
+          ],
+          backgroundTasks: [{ ...BACKGROUND_AGENT, tool_use_id: null }],
+        })
+      )
+      await userEvent.click(screen.getByRole("button", { name: "2 running" }))
+      await screen.findByRole("dialog")
+      expect(screen.queryByRole("button", { name: "release-check" })).toBeNull()
+      expect(
+        screen.queryByRole("button", { name: /Survey the runners/ })
+      ).toBeNull()
+      expect(open).not.toHaveBeenCalled()
+    })
+
+    it("offers no entries without a viewer host", async () => {
+      renderChip(
+        <LiveRunsChip
+          runs={claudeRuns({
+            asyncTasks: [
+              task({
+                task_id: "air-1",
+                name: "release-check",
+                task_type: "workflow",
+              }),
+            ],
+          })}
+          interactive
+        />
+      )
+      await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+      await screen.findByRole("dialog")
+      expect(screen.queryByRole("button", { name: "release-check" })).toBeNull()
+    })
+  })
+
   it("marks the chip while a delegated sub-agent waits on the user", () => {
     renderChip(
       <LiveRunsChip runs={runs()} interactive />,

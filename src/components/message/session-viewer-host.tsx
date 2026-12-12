@@ -29,6 +29,7 @@ import * as React from "react"
 
 import { BrowserViewerDrawer } from "@/components/browser/browser-viewer-drawer"
 import { AgentCallSessionDialog } from "@/components/message/agent-call-session-dialog"
+import { ClaudeBackgroundViewer } from "@/components/message/claude-background-viewer"
 import { FileViewerDrawer } from "@/components/files/file-viewer-drawer"
 import {
   SessionViewerHostContext,
@@ -146,6 +147,18 @@ export function SessionViewerHost({
           description={request.title}
           backgroundToolCallId={request.toolCallId}
           live={activeBackgroundCommands?.has(request.taskId)}
+        />
+      )}
+      {request?.kind === "claudeBackground" && (
+        <ClaudeBackgroundViewer
+          key={
+            request.mode === "agent"
+              ? `agent:${request.conversationId}:${request.agentId}:${request.runId ?? ""}`
+              : `workflow:${request.conversationId}:${request.workflowId}`
+          }
+          open={open}
+          onOpenChange={setOpen}
+          request={request}
         />
       )}
       {request?.kind === "file" && (

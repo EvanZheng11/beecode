@@ -13,6 +13,7 @@ pub mod browser_tools;
 pub mod canvas;
 pub mod chat_authoring;
 pub mod chat_channel;
+pub mod claude_background;
 /// The `codeg-cli` access switch (desktop; the server's is a web handler).
 #[cfg(feature = "tauri-runtime")]
 pub mod cli_access;

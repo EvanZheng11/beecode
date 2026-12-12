@@ -14005,5 +14005,26 @@
     "untitled": "محادثة",
     "expand": "عرض الكل",
     "collapse": "عرض أقل"
+  },
+  "ClaudeBackgroundViewer": {
+    "viewDetails": "عرض التفاصيل",
+    "agentTitle": "وكيل في الخلفية",
+    "workflowTitle": "Workflow في الخلفية",
+    "running": "قيد التشغيل",
+    "completed": "مكتمل",
+    "unknown": "غير معروف",
+    "tabProcess": "التقدّم",
+    "tabResult": "النتيجة",
+    "loadEarlier": "تحميل الأقدم",
+    "loadMore": "تحميل المزيد",
+    "loading": "جارٍ التحميل…",
+    "loadFailed": "فشل التحميل",
+    "retry": "إعادة المحاولة",
+    "empty": "لا يوجد محتوى بعد",
+    "selectAgent": "اختر وكيلًا من اليسار لعرض تقدّمه",
+    "noPhase": "غير مجمّع",
+    "agentCount": "عرض {loaded} من {total} وكيل",
+    "resultTruncated": "النتيجة طويلة جدًا وتم اقتطاعها",
+    "agentListLabel": "قائمة الوكلاء"
   }
 }

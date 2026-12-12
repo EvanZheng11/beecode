@@ -14005,5 +14005,26 @@
     "untitled": "一个会话",
     "expand": "展开",
     "collapse": "收起"
+  },
+  "ClaudeBackgroundViewer": {
+    "viewDetails": "查看详情",
+    "agentTitle": "后台 Agent",
+    "workflowTitle": "后台 Workflow",
+    "running": "运行中",
+    "completed": "已完成",
+    "unknown": "未知",
+    "tabProcess": "过程",
+    "tabResult": "结果",
+    "loadEarlier": "加载更早",
+    "loadMore": "加载更多",
+    "loading": "正在加载…",
+    "loadFailed": "加载失败",
+    "retry": "重试",
+    "empty": "暂无内容",
+    "selectAgent": "选择左侧的 Agent 查看它的过程",
+    "noPhase": "未分组",
+    "agentCount": "已显示 {loaded} / {total} 个 Agent",
+    "resultTruncated": "结果过长，已截断",
+    "agentListLabel": "Agent 列表"
   }
 }

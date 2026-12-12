@@ -235,6 +235,35 @@ describe("collectLiveRuns", () => {
     ])
   })
 
+  it("names the Claude session and each background agent's ID on a Claude connection", () => {
+    const card = agentCall("toolu_1", { state: "output-available" })
+    const runs = collectLiveRuns(
+      input({
+        claudeConversationId: "claude-session-1",
+        backgroundTasks: [
+          background({ task_id: "agent-a", tool_use_id: "toolu_1" }),
+          background({ task_id: "agent-b", tool_use_id: null }),
+        ],
+        findLaunchCard: (id) => (id === "toolu_1" ? card : null),
+      })
+    )
+    expect(runs.claudeConversationId).toBe("claude-session-1")
+    // With and without a launch card, the agent ID is the producer's task ID.
+    expect(runs.subagents.map((s) => s.claudeAgentId)).toEqual([
+      "agent-a",
+      "agent-b",
+    ])
+  })
+
+  it("leaves the Claude fields out off a Claude connection", () => {
+    const source = input({ backgroundTasks: [background()] })
+    for (const claudeConversationId of [undefined, null, ""]) {
+      const runs = collectLiveRuns({ ...source, claudeConversationId })
+      expect(runs).not.toHaveProperty("claudeConversationId")
+      expect(runs.subagents[0]).not.toHaveProperty("claudeAgentId")
+    }
+  })
+
   it("counts every row it lists", () => {
     const runs = collectLiveRuns(
       input({

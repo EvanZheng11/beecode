@@ -61,6 +61,9 @@ export interface LiveSubAgentRun {
   description: string | null
   /** When it started, Unix ms (background only). */
   startedAt: number | null
+  /** Claude background sub-agent's agentId, set only on a Claude connection
+   *  (see `LiveRunsInput.claudeConversationId`). */
+  claudeAgentId?: string
 }
 
 /** One codeg delegation still running. */
@@ -80,6 +83,9 @@ export interface LiveRuns<
     string,
     { sessionId: string; toolCallId: string }
   >
+  /** The Claude parent session id; present only on a Claude connection, where
+   *  background sub-agents and workflows open the background viewer. */
+  claudeConversationId?: string
   subagents: LiveSubAgentRun[]
   delegations: LiveDelegationRun<B>[]
   /** Rows in all three — what the chip says. */
@@ -95,6 +101,9 @@ export interface LiveRunsInput<
   foregroundAgents: readonly AdaptedToolCallPart[]
   backgroundTasks: readonly BackgroundOutstandingTask[]
   nativeShellTasks?: boolean
+  /** The Claude parent session id, or null/undefined off a Claude connection
+   *  (or before it has one). */
+  claudeConversationId?: string | null
   /** A background sub-agent's launch card, by its tool call id. */
   findLaunchCard: (toolCallId: string) => AdaptedToolCallPart | null
   delegatedChildren: readonly string[]
@@ -165,6 +174,7 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
       background: true,
       description: task.description ?? null,
       startedAt: task.started_at_ms > 0 ? task.started_at_ms : null,
+      ...(input.claudeConversationId ? { claudeAgentId: task.task_id } : {}),
     })
   }
 
@@ -194,6 +204,9 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
   return {
     tasks,
     ...(backgroundCommands.size ? { backgroundCommands } : {}),
+    ...(input.claudeConversationId
+      ? { claudeConversationId: input.claudeConversationId }
+      : {}),
     subagents,
     delegations,
     count: tasks.length + subagents.length + delegations.length,

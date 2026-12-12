@@ -14005,5 +14005,26 @@
     "untitled": "una conversación",
     "expand": "Ver todo",
     "collapse": "Ver menos"
+  },
+  "ClaudeBackgroundViewer": {
+    "viewDetails": "Ver detalles",
+    "agentTitle": "Agent en segundo plano",
+    "workflowTitle": "Workflow en segundo plano",
+    "running": "En ejecución",
+    "completed": "Completado",
+    "unknown": "Desconocido",
+    "tabProcess": "Progreso",
+    "tabResult": "Resultado",
+    "loadEarlier": "Cargar anteriores",
+    "loadMore": "Cargar más",
+    "loading": "Cargando…",
+    "loadFailed": "Error al cargar",
+    "retry": "Reintentar",
+    "empty": "Aún no hay contenido",
+    "selectAgent": "Selecciona un agent a la izquierda para ver su progreso",
+    "noPhase": "Sin agrupar",
+    "agentCount": "Mostrando {loaded} de {total} agents",
+    "resultTruncated": "El resultado es demasiado largo y se ha truncado",
+    "agentListLabel": "Agents"
   }
 }
