@@ -2912,7 +2912,12 @@ mod tests {
             .expect("缺少 helper 双向验签编译条件");
         let build = steps
             .iter()
-            .position(|step| run_of(step).contains("cargo build --release --bin codeg-server"))
+            .position(|step| {
+                let run = run_of(step);
+                run.contains("cargo build")
+                    && run.contains("--release")
+                    && run.contains("--bin codeg-server")
+            })
             .expect("缺少服务器编译步骤");
         assert!(
             requirements < build && build < sign,

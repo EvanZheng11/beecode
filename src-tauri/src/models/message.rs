@@ -183,6 +183,8 @@ pub struct ImageData {
     pub uri: Option<String>,
 }
 
+// ToolResult 偏大；装箱要改 200 多处构造点，收益不抵改动面。
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
