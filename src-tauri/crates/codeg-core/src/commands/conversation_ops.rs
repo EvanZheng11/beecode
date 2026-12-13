@@ -187,9 +187,8 @@ fn parse_resume_task_id(input: &str) -> Option<String> {
 
 /// Walk every `delegate_to_agent` / `resume_delegation` ToolUse block in
 /// `turns` and, when it can be matched to a child conversation in `children`,
-/// set `meta["codeg.delegation"]` to the DB-derived snapshot. Skips blocks
-/// whose meta is already populated so the live-broker write (when present)
-/// always wins. Tool-name match is by substring to cover the MCP-prefixed
+/// set `meta["codeg.delegation"]` to the DB-derived snapshot. Keep unrelated
+/// metadata and existing terminal outcomes. Tool-name match covers MCP-prefixed
 /// (`mcp__codeg-mcp__delegate_to_agent`) and bare forms the host may have
 /// emitted.
 ///
@@ -260,9 +259,6 @@ fn inject_delegation_meta(turns: &mut [MessageTurn], children: &[DbConversationS
             else {
                 continue;
             };
-            if meta.is_some() {
-                continue;
-            }
             let child: Option<&DbConversationSummary> =
                 if tool_name.contains("delegate_to_agent") {
                     tool_use_id.as_deref().and_then(|tu| {
@@ -298,9 +294,32 @@ fn inject_delegation_meta(turns: &mut [MessageTurn], children: &[DbConversationS
                     continue;
                 };
             if let Some(child) = child {
-                *meta = Some(serde_json::json!({
-                    "codeg.delegation": build_historical_delegation_meta(child),
-                }));
+                // OpenCode 的 execute 已带 codeg.codeModeCalls，仍需补齐委派状态。
+                let Some(fields) = meta
+                    .get_or_insert_with(|| serde_json::json!({}))
+                    .as_object_mut()
+                else {
+                    continue;
+                };
+                let recovered = build_historical_delegation_meta(child);
+                let Some(existing) = fields.get_mut("codeg.delegation") else {
+                    fields.insert("codeg.delegation".into(), recovered);
+                    continue;
+                };
+                // 只纠正同一子会话过期的运行快照，保留已有终态和失败详情。
+                if let Some(existing) = existing.as_object_mut() {
+                    if recovered["status"] != "running"
+                        && existing.get("status").and_then(serde_json::Value::as_str)
+                            == Some("running")
+                        && existing
+                            .get("child_conversation_id")
+                            .and_then(serde_json::Value::as_i64)
+                            == Some(i64::from(child.id))
+                    {
+                        existing.insert("status".into(), recovered["status"].clone());
+                        existing.remove("child_connection_id");
+                    }
+                }
             }
         }
     }
@@ -1130,8 +1149,7 @@ mod tests {
     }
 
     // ──────────────────────────────────────────────────────────────────────
-    // Delegation meta injection for historical reload. Parsers always emit
-    // `ContentBlock::ToolUse { meta: None }`; without this helper, a
+    // Delegation meta injection for historical reload. Without this helper, a
     // conversation reloaded from JSONL has no way to surface its
     // sub-agent children to the parent UI's read-only viewer.
     // ──────────────────────────────────────────────────────────────────────
@@ -1656,9 +1674,55 @@ mod tests {
     }
 
     #[test]
+    fn inject_delegation_meta_restores_opencode_history_with_tool_calls() {
+        let input = serde_json::json!({
+            "code": "return await tools['codeg-mcp'].delegate_to_agent({bot:'reviewer',task:'review'})"
+        });
+        let calls = serde_json::json!([{
+            "tool": "codeg-mcp.delegate_to_agent", "status": "completed"
+        }]);
+        for (status, expected) in [
+            ("pending_review", "completed"),
+            ("cancelled", "failed"),
+            ("in_progress", "running"),
+        ] {
+            let mut turn =
+                tool_use_turn_with_input(Some("exec-1"), "execute", Some(&input.to_string()));
+            if let ContentBlock::ToolUse { meta, .. } = &mut turn.blocks[0] {
+                *meta = Some(serde_json::json!({"codeg.codeModeCalls": calls}));
+            }
+            let mut turns = vec![
+                turn,
+                tool_result_turn("exec-1", r#"{"task_id":"call-1","status":"running"}"#),
+            ];
+            inject_delegation_meta(&mut turns, &[summary_child(42, "exec-1", status)]);
+            let meta = first_block_meta(&turns[0]).unwrap();
+            assert_eq!(meta["codeg.codeModeCalls"], calls);
+            assert_eq!(meta["codeg.delegation"]["status"], expected);
+            assert_eq!(meta["codeg.delegation"]["child_conversation_id"], 42);
+            assert_eq!(meta["codeg.delegation"]["task_id"], "call-1");
+        }
+    }
+
+    #[test]
+    fn inject_delegation_meta_settles_only_the_matching_running_snapshot() {
+        let mut turns = vec![tool_use_turn(Some("tu-1"), "delegate_to_agent")];
+        if let ContentBlock::ToolUse { meta, .. } = &mut turns[0].blocks[0] {
+            *meta = Some(serde_json::json!({"codeg.delegation": {
+                "status": "running", "child_conversation_id": 42,
+                "child_connection_id": "old", "assistant_name": "reviewer"
+            }}));
+        }
+        inject_delegation_meta(&mut turns, &[summary_child(42, "tu-1", "pending_review")]);
+        let inner = &first_block_meta(&turns[0]).unwrap()["codeg.delegation"];
+        assert_eq!(inner["status"], "completed");
+        assert!(inner.get("child_connection_id").is_none());
+        assert_eq!(inner["assistant_name"], "reviewer");
+    }
+
+    #[test]
     fn inject_delegation_meta_preserves_live_broker_meta() {
-        // Defensive: even though parsers always emit `meta: None`, a future
-        // snapshot path could carry a live broker write. Don't clobber it.
+        // 工具调用 ID 一致也不能覆盖另一个子会话的快照。
         let pre_existing = serde_json::json!({ "codeg.delegation": { "status": "running", "child_conversation_id": 999 } });
         let mut turns = vec![MessageTurn {
             send_id: None,
