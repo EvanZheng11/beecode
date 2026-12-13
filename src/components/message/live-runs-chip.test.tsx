@@ -7,6 +7,36 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   openFilePreview: vi.fn(),
   getConversation: vi.fn(),
+  getSnapshot: vi.fn(),
+  listConnections: vi.fn(),
+  attach: vi.fn(),
+  detach: vi.fn(),
+}))
+
+vi.mock("@/contexts/acp-connections-context", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/contexts/acp-connections-context")
+  >()),
+  useAcpActions: () => ({
+    attachDelegationChild: mocks.attach,
+    detachDelegationChild: mocks.detach,
+  }),
+}))
+
+vi.mock("./sub-agent-session-dialog", () => ({
+  SubAgentSessionDialog: ({
+    childConversationId,
+    childConnectionId,
+    onOpenChange,
+  }: {
+    childConversationId: number
+    childConnectionId: string
+    onOpenChange: (open: boolean) => void
+  }) => (
+    <button onClick={() => onOpenChange(false)}>
+      {childConnectionId}:{childConversationId}
+    </button>
+  ),
 }))
 
 vi.mock("@/contexts/workspace-context", () => ({
@@ -16,6 +46,8 @@ vi.mock("@/contexts/workspace-context", () => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   getConversation: mocks.getConversation,
+  acpGetSessionSnapshot: mocks.getSnapshot,
+  acpListConnections: mocks.listConnections,
 }))
 
 import enMessages from "@/i18n/messages/en.json"
@@ -25,6 +57,7 @@ import {
   type ConnectionStoreApi,
 } from "@/contexts/acp-connections-context"
 import { EMPTY_ATTENTION_INDEX } from "@/lib/conversation-attention"
+import { StaticDelegationProvider } from "@/contexts/delegation-context"
 import { collectLiveRuns } from "@/lib/live-runs"
 import type { AsyncTaskRecord } from "@/lib/types"
 import { LiveRunsChip, type LiveRunsList } from "./live-runs-chip"
@@ -93,6 +126,10 @@ function renderChip(ui: ReactElement, connectionStore = store()) {
 }
 
 beforeEach(() => {
+  mocks.getSnapshot.mockReset()
+  mocks.listConnections.mockReset()
+  mocks.attach.mockClear()
+  mocks.detach.mockClear()
   mocks.openFilePreview.mockReset()
   mocks.getConversation.mockReset()
 })
@@ -131,6 +168,193 @@ describe("LiveRunsChip", () => {
     expect(
       within(list).getAllByRole("button", { name: m.asyncTasks.stop })
     ).toHaveLength(1)
+  })
+
+  it("按各自的子连接打开没有卡片绑定的同名委派", async () => {
+    const children = ["child-a", "child-b"]
+    mocks.listConnections.mockResolvedValue([
+      { id: "child-b", agent_type: "open_code" },
+      { id: "child-a", agent_type: "pi" },
+    ])
+    mocks.getSnapshot.mockImplementation(async (id: string) => ({
+      connection_id: id,
+      conversation_id: id === "child-a" ? 31 : 42,
+    }))
+    renderChip(
+      <SessionViewerHost>
+        <LiveRunsChip
+          runs={runs({
+            tasks: [],
+            subagents: [],
+            delegations: children.map((childConnectionId) => ({
+              childConnectionId,
+              binding: null,
+            })),
+          })}
+          interactive
+        />
+      </SessionViewerHost>,
+      store({ "child-a": { agentType: "pi" } })
+    )
+    expect(mocks.getSnapshot).not.toHaveBeenCalled()
+    for (const [index, childConnectionId] of children.entries()) {
+      await userEvent.click(screen.getByRole("button", { name: "2 running" }))
+      const list = await screen.findByRole("dialog")
+      const rows = within(list).getAllByRole("button", {
+        name: m.liveRuns.delegatedFallback,
+      })
+      await userEvent.click(rows[index])
+      const drawer = await screen.findByRole("button", {
+        name: `${childConnectionId}:${index === 0 ? 31 : 42}`,
+      })
+      expect(list).not.toBeInTheDocument()
+      await userEvent.click(drawer)
+    }
+    expect(mocks.attach).toHaveBeenCalledTimes(1)
+    expect(mocks.attach).toHaveBeenCalledWith(
+      expect.objectContaining({
+        connectionId: "child-b",
+        agentType: "open_code",
+        hydrate: true,
+      })
+    )
+    expect(mocks.detach.mock.calls).toEqual([["child-b"]])
+  })
+
+  it("同一子连接的多个抽屉共享订阅，最后一个关闭时才释放", async () => {
+    mocks.getSnapshot.mockResolvedValue({
+      connection_id: "child-1",
+      conversation_id: 31,
+    })
+    mocks.listConnections.mockResolvedValue([
+      { id: "child-1", agent_type: "open_code" },
+    ])
+    const sharedStore = store()
+    const renderViewer = () =>
+      renderChip(
+        <SessionViewerHost parentConnectionId="parent-1">
+          <LiveRunsChip runs={runs({ tasks: [], subagents: [] })} interactive />
+        </SessionViewerHost>,
+        sharedStore
+      )
+    const first = renderViewer()
+    const second = renderViewer()
+    for (const view of [first, second]) {
+      await userEvent.click(
+        within(view.container).getByRole("button", { name: "1 running" })
+      )
+      await userEvent.click(
+        await screen.findByText(m.liveRuns.delegatedFallback)
+      )
+      expect(
+        await within(view.container).findByText("child-1:31")
+      ).toBeVisible()
+    }
+    expect(mocks.attach).toHaveBeenCalledTimes(1)
+    expect(mocks.attach).toHaveBeenCalledWith(
+      expect.objectContaining({ parentConnectionId: "parent-1" })
+    )
+    first.unmount()
+    expect(mocks.detach).not.toHaveBeenCalled()
+    second.unmount()
+    expect(mocks.detach.mock.calls).toEqual([["child-1"]])
+  })
+
+  it("父会话重连不会拆掉已打开的子会话订阅", async () => {
+    mocks.getSnapshot.mockResolvedValueOnce({
+      connection_id: "child-1",
+      conversation_id: 31,
+    })
+    mocks.listConnections.mockResolvedValue([
+      { id: "child-1", agent_type: "open_code" },
+    ])
+    const sharedStore = store()
+    const view = (parent: string) => (
+      <NextIntlClientProvider locale="en" messages={enMessages}>
+        <StaticConnectionStoreProvider store={sharedStore}>
+          <SessionViewerHost parentConnectionId={parent}>
+            <LiveRunsChip
+              runs={runs({ tasks: [], subagents: [] })}
+              interactive
+            />
+          </SessionViewerHost>
+        </StaticConnectionStoreProvider>
+      </NextIntlClientProvider>
+    )
+    const { rerender } = render(view("parent-a"))
+    await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+    await userEvent.click(await screen.findByText(m.liveRuns.delegatedFallback))
+    expect(await screen.findByText("child-1:31")).toBeVisible()
+    rerender(view("parent-b"))
+    expect(mocks.detach).not.toHaveBeenCalled()
+    expect(mocks.getSnapshot).toHaveBeenCalledTimes(1)
+    expect(screen.getByText("child-1:31")).toBeVisible()
+  })
+
+  it("快照错配或连接列表读取失败时允许重试，不打开其他会话", async () => {
+    mocks.listConnections.mockRejectedValueOnce(new Error("offline"))
+    mocks.listConnections.mockResolvedValue([
+      { id: "child-1", agent_type: "open_code" },
+    ])
+    mocks.getSnapshot
+      .mockResolvedValueOnce({ connection_id: "other", conversation_id: 15 })
+      .mockResolvedValue({ connection_id: "child-1", conversation_id: 26 })
+    renderChip(
+      <SessionViewerHost>
+        <LiveRunsChip runs={runs({ tasks: [], subagents: [] })} interactive />
+      </SessionViewerHost>
+    )
+    await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+    await userEvent.click(await screen.findByText(m.liveRuns.delegatedFallback))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await screen.findByText(m.messageList.errorTitle)).toBeVisible()
+      expect(mocks.attach).not.toHaveBeenCalled()
+      await userEvent.click(
+        screen.getByRole("button", { name: m.messageList.errorActionReload })
+      )
+    }
+    expect(await screen.findByText("child-1:26")).toBeVisible()
+  })
+
+  it("打开运行中的 OpenCode subagent，按发起调用跟随实时内容", async () => {
+    const part = {
+      type: "tool-call" as const,
+      toolCallId: "call-opencode-2",
+      toolName: "subagent",
+      input: JSON.stringify({ agent: "explore", description: "Find callers" }),
+      state: "input-available" as const,
+      agentTranscript: [{ type: "text" as const, text: "Checking routes" }],
+    }
+    renderChip(
+      <StaticDelegationProvider
+        value={{
+          findByParentToolUseId: () => undefined,
+          findByChildConversationId: () => undefined,
+          findByTaskId: () => undefined,
+          bindingsForParent: () => [],
+        }}
+      >
+        <SessionViewerHost>
+          <LiveRunsChip
+            runs={collectLiveRuns({
+              asyncTasks: [],
+              foregroundAgents: [part],
+              backgroundTasks: [],
+              findLaunchCard: () => null,
+              delegatedChildren: [],
+              delegationBindings: [],
+            })}
+            interactive
+          />
+        </SessionViewerHost>
+      </StaticDelegationProvider>
+    )
+    await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+    const list = await screen.findByRole("dialog")
+    await userEvent.click(within(list).getByRole("button"))
+    expect(list).not.toBeInTheDocument()
+    expect(await screen.findByTestId("agent-call-session-live")).toBeVisible()
+    expect(document.body.textContent).toContain("Checking routes")
   })
 
   it("leaves out the groups with nothing in them", async () => {

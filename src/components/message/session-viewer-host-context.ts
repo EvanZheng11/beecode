@@ -94,6 +94,7 @@ export interface BrowserRequest {
 
 export type SessionViewerRequest =
   | DelegationRequest
+  | { kind: "unboundDelegation"; childConnectionId: string }
   | AgentSessionRequest
   | AgentCallRequest
   | {

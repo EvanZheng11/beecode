@@ -456,10 +456,31 @@ function DelegationRunRow({
   run: LiveDelegationRun<DelegationBinding>
   onNavigate: () => void
 }) {
-  return run.binding ? (
-    <BoundDelegationRunRow binding={run.binding} onNavigate={onNavigate} />
-  ) : (
-    <UnboundDelegationRunRow />
+  const viewer = useSessionViewerHost()
+  const t = useTranslations("Folder.chat.liveRuns")
+  if (run.binding) {
+    return (
+      <BoundDelegationRunRow binding={run.binding} onNavigate={onNavigate} />
+    )
+  }
+
+  // 父工具调用未匹配时，仍能用后端报告的子连接精确定位会话。
+  const { childConnectionId } = run
+  return (
+    <SubAgentRunLine
+      title={t("delegatedFallback")}
+      background={false}
+      startedAt={null}
+      meta={null}
+      onOpen={
+        viewer && childConnectionId
+          ? () => {
+              onNavigate()
+              viewer.open({ kind: "unboundDelegation", childConnectionId })
+            }
+          : null
+      }
+    />
   )
 }
 
@@ -515,20 +536,6 @@ function BoundDelegationRunRow({
     </button>
   ) : (
     <div className={RUN_ROW_BOX}>{body}</div>
-  )
-}
-
-/** A delegation whose call never got a card (its tool call could not be
- *  identified): nothing names it but the backend's word that it runs. */
-function UnboundDelegationRunRow() {
-  const t = useTranslations("Folder.chat.liveRuns")
-  return (
-    <div className={RUN_ROW_BOX}>
-      <Bot aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-      <span className="min-w-0 truncate font-medium text-foreground">
-        {t("delegatedFallback")}
-      </span>
-    </div>
   )
 }
 

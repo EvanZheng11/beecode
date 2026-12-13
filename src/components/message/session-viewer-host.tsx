@@ -26,6 +26,7 @@
  */
 
 import * as React from "react"
+import { useTranslations } from "next-intl"
 
 import { BrowserViewerDrawer } from "@/components/browser/browser-viewer-drawer"
 import { AgentCallSessionDialog } from "@/components/message/agent-call-session-dialog"
@@ -39,11 +40,26 @@ import {
 import { SubAgentSessionDialog } from "@/components/message/sub-agent-session-dialog"
 import { CloseDelegationButton } from "@/components/message/close-delegation-button"
 import { SubagentSessionDialog } from "@/components/message/subagent-session-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  Drawer,
+  DrawerContent,
+  DrawerTitle,
+  SIDE_PANEL_CONTENT_CLASS,
+} from "@/components/ui/drawer"
+import {
+  type ConnectionStoreApi,
+  useAcpActions,
+  useConnectionStore,
+} from "@/contexts/acp-connections-context"
+import { useOptionalDelegation } from "@/contexts/delegation-context"
 import {
   useDelegationCardModel,
   type DelegationCardSource,
 } from "@/hooks/use-delegation-card-model"
 import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
+import { acpGetSessionSnapshot, acpListConnections } from "@/lib/api"
+import type { AgentType } from "@/lib/types"
 
 // The request shapes and `useSessionViewerHost` live in the leaf module beside
 // this one; re-exported here so the cards that already import them from this
@@ -56,12 +72,14 @@ export {
 export function SessionViewerHost({
   children,
   onOpen,
+  parentConnectionId,
   parentConversationId,
   parentRuntimeKey,
   resolveAgentCall,
   activeBackgroundCommands,
 }: {
   children: React.ReactNode
+  parentConnectionId?: string | null
   parentConversationId?: number
   parentRuntimeKey?: number
   /** 按发起调用的 ID 取转录里最新的子智能体卡片，供 `agentCall` 抽屉实时更新。 */
@@ -112,6 +130,14 @@ export function SessionViewerHost({
           key={request.source.parentToolUseId}
           source={request.source}
           open={open}
+          onOpenChange={setOpen}
+        />
+      )}
+      {open && request?.kind === "unboundDelegation" && (
+        <UnboundDelegationViewer
+          key={request.childConnectionId}
+          parentConnectionId={parentConnectionId}
+          childConnectionId={request.childConnectionId}
           onOpenChange={setOpen}
         />
       )}
@@ -217,5 +243,157 @@ function DelegationViewer({
       kickoffTask={task}
       headerActions={<CloseDelegationButton model={model} />}
     />
+  )
+}
+
+// 只统计查看器主动建立的订阅。已有的正式委派由 DelegationProvider 管理。
+const viewerSubscriptions = new WeakMap<
+  ConnectionStoreApi,
+  Map<string, number>
+>()
+
+/** 没有父工具卡片时，按运行列表给出的子连接查找会话，不能按名称或顺序猜。 */
+function UnboundDelegationViewer({
+  parentConnectionId: initialParentConnectionId,
+  childConnectionId,
+  onOpenChange,
+}: {
+  parentConnectionId?: string | null
+  childConnectionId: string
+  onOpenChange: (open: boolean) => void
+}) {
+  // 抽屉按子连接挂载。父会话重连时，已打开的子会话仍沿用发起时的归属。
+  const [parentConnectionId] = React.useState(initialParentConnectionId)
+  const t = useTranslations("Folder.chat.messageList")
+  const tDelegation = useTranslations("Folder.chat.delegation")
+  const store = useConnectionStore()
+  const { attachDelegationChild, detachDelegationChild } = useAcpActions()
+  const delegation = useOptionalDelegation()
+  const latestDelegation = React.useRef(delegation)
+  React.useEffect(() => {
+    latestDelegation.current = delegation
+  }, [delegation])
+  const [attempt, setAttempt] = React.useState(0)
+  const [failed, setFailed] = React.useState(false)
+  const [child, setChild] = React.useState<{
+    conversationId: number
+    agentType: AgentType
+  } | null>(null)
+
+  React.useEffect(() => {
+    let cancelled = false
+    let attached: number | null = null
+    let subscriptions = viewerSubscriptions.get(store)
+    if (!subscriptions) {
+      subscriptions = new Map()
+      viewerSubscriptions.set(store, subscriptions)
+    }
+    const viewers = subscriptions
+    async function load() {
+      const snapshot = await acpGetSessionSnapshot(childConnectionId)
+      if (cancelled) return
+      if (
+        snapshot?.connection_id !== childConnectionId ||
+        snapshot.conversation_id == null ||
+        snapshot.conversation_id <= 0
+      ) {
+        setFailed(true)
+        return
+      }
+      const conversationId = snapshot.conversation_id
+      const agentType =
+        store.getConnection(childConnectionId)?.agentType ??
+        (await acpListConnections()).find((c) => c.id === childConnectionId)
+          ?.agent_type
+      if (cancelled) return
+      if (!agentType) {
+        setFailed(true)
+        return
+      }
+      const count = viewers.get(childConnectionId) ?? 0
+      if (!count && !store.getConnection(childConnectionId)) {
+        attachDelegationChild({
+          connectionId: childConnectionId,
+          parentConnectionId: parentConnectionId ?? childConnectionId,
+          parentToolUseId: `viewer:${childConnectionId}`,
+          agentType,
+          hydrate: true,
+        })
+      } else if (!count) {
+        setChild({ conversationId, agentType })
+        return
+      }
+      viewers.set(childConnectionId, count + 1)
+      attached = conversationId
+      setChild({ conversationId, agentType })
+    }
+    void load().catch(() => {
+      if (!cancelled) setFailed(true)
+    })
+    return () => {
+      cancelled = true
+      if (attached == null) return
+      const count = viewers.get(childConnectionId) ?? 0
+      if (count > 1) {
+        viewers.set(childConnectionId, count - 1)
+        return
+      }
+      viewers.delete(childConnectionId)
+      // 正式绑定可能在抽屉打开后才到达，此时由委派上下文接管连接。
+      const binding =
+        latestDelegation.current?.findByChildConversationId(attached)
+      if (binding?.childConnectionId !== childConnectionId) {
+        detachDelegationChild(childConnectionId)
+      }
+    }
+  }, [
+    parentConnectionId,
+    childConnectionId,
+    attempt,
+    store,
+    attachDelegationChild,
+    detachDelegationChild,
+  ])
+
+  if (child) {
+    return (
+      <SubAgentSessionDialog
+        open
+        onOpenChange={onOpenChange}
+        childConversationId={child.conversationId}
+        childConnectionId={childConnectionId}
+        identity={{
+          agentType: child.agentType,
+          assistantId: null,
+          assistantName: null,
+          botUid: null,
+        }}
+        kickoffTask={null}
+      />
+    )
+  }
+  return (
+    <Drawer open onOpenChange={onOpenChange} swipeDirection="right">
+      <DrawerContent className={SIDE_PANEL_CONTENT_CLASS}>
+        <DrawerTitle className="sr-only">
+          {tDelegation("detailTitle")}
+        </DrawerTitle>
+        <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+          {failed ? t("errorTitle") : t("loading")}
+          {failed && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFailed(false)
+                setAttempt((n) => n + 1)
+              }}
+            >
+              {t("errorActionReload")}
+            </Button>
+          )}
+        </div>
+      </DrawerContent>
+    </Drawer>
   )
 }

@@ -2852,6 +2852,7 @@ export function MessageListView({
   if (detailLoading && !hasRenderableContent) {
     return (
       <SessionViewerHost
+        parentConnectionId={runsConnectionId}
         activeBackgroundCommands={liveRunList.backgroundCommands}
       >
         <div className="flex h-full min-h-0 flex-col">
@@ -2882,6 +2883,7 @@ export function MessageListView({
     const reloading = detailLoading
     return (
       <SessionViewerHost
+        parentConnectionId={runsConnectionId}
         activeBackgroundCommands={liveRunList.backgroundCommands}
       >
         <div className="flex h-full min-h-0 flex-col">
@@ -2947,6 +2949,7 @@ export function MessageListView({
     // inline SubAgentOverlay's rows too. (The Session Details side panel's
     // sub-agent rows sit in another tree and bring their own host.)
     <SessionViewerHost
+      parentConnectionId={runsConnectionId}
       parentConversationId={session?.dbConversationId ?? conversationId}
       parentRuntimeKey={conversationId}
       resolveAgentCall={resolveAgentCall}

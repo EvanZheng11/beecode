@@ -594,6 +594,40 @@ describe("SubAgentSessionDialog", () => {
     expect(mockRemoveConversation).toHaveBeenCalledWith(99)
   })
 
+  it("关闭一个抽屉后，另一个仍接收同一子会话的后续消息", () => {
+    mockChildConnection = makeConnState({ status: "prompting" })
+    const openViewer = () =>
+      renderWithIntl(
+        <SubAgentSessionDialog
+          open
+          onOpenChange={() => {}}
+          childConversationId={99}
+          childConnectionId="c1"
+          identity={{
+            agentType: "open_code",
+            assistantId: null,
+            assistantName: null,
+            botUid: null,
+          }}
+        />
+      )
+    const first = openViewer()
+    const second = openViewer()
+    first.unmount()
+    expect(mockRemoveConversation).not.toHaveBeenCalled()
+    const liveMessage = {
+      id: "live-2",
+      role: "assistant" as const,
+      content: [{ type: "text" as const, text: "next reply" }],
+      startedAt: Date.now(),
+    }
+    mockChildConnection = makeConnState({ status: "prompting", liveMessage })
+    act(() => notifyStore())
+    expect(mockSetLiveMessage).toHaveBeenCalledWith(99, liveMessage, true)
+    second.unmount()
+    expect(mockRemoveConversation.mock.calls).toEqual([[99]])
+  })
+
   it("marks the session as liveOwnsActiveTurn on open so getTimelineTurns filters persisted reply turns while a live reply is present", () => {
     mockChildConnection = makeConnState({ status: "prompting" })
     renderWithIntl(

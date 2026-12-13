@@ -49,6 +49,9 @@ import { blockingPrompts } from "@/lib/blocking-prompts"
 import { getAgentLabel } from "@/lib/custom-agents"
 import type { AgentType } from "@/lib/types"
 
+// 多个抽屉可以同时显示同一个运行时会话。最后一个退出时才释放正文。
+const transcriptViewers = new Map<number, number>()
+
 export function useConnectionStateById(
   connectionId: string | null
 ): ConnectionState | undefined {
@@ -192,13 +195,20 @@ export function useLiveTranscriptBridge(
     startMetadataSync,
   ])
 
-  // Full teardown on viewer close: cancel any in-flight metadata sync, then
-  // drop the runtime session so the next open starts from a fresh
-  // `fetchDetail` instead of stale bridged state.
   useEffect(() => {
+    transcriptViewers.set(
+      conversationId,
+      (transcriptViewers.get(conversationId) ?? 0) + 1
+    )
     return () => {
       syncCancelRef.current?.()
       syncCancelRef.current = null
+      const count = transcriptViewers.get(conversationId) ?? 0
+      if (count > 1) {
+        transcriptViewers.set(conversationId, count - 1)
+        return
+      }
+      transcriptViewers.delete(conversationId)
       removeConversation(conversationId)
     }
   }, [conversationId, removeConversation])
