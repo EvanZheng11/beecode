@@ -91,6 +91,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { toErrorMessage } from "@/lib/app-error"
 import {
+  computerForgetApp,
   computerServerPlatform,
   computerResumeAutoShare,
   computerStop,
@@ -112,6 +113,7 @@ import {
   type ComputerDelivery,
   type ComputerToolsSettings,
   type DefaultBlock,
+  type RememberedApp,
 } from "@/lib/computer/types"
 import { useComputerStatus } from "@/lib/computer/use-computer-status"
 import { useComputerStopKey } from "@/lib/computer/use-stop-key"
@@ -224,6 +226,10 @@ export function ComputerSettingsSection() {
   const [autoShareAll, setAutoShareAll] = useState(false)
   const [confirmAutoShare, setConfirmAutoShare] = useState(false)
   const [autoShareBusy, setAutoShareBusy] = useState(false)
+  /** 本机桌面长期记住的应用授权，随设置事件同步。 */
+  const [rememberedApps, setRememberedApps] = useState<RememberedApp[]>([])
+  /** 正在取消记住的应用标识。 */
+  const [rememberedBusy, setRememberedBusy] = useState<string | null>(null)
   /** The default blocklist as this platform names it. */
   const [defaults, setDefaults] = useState<DefaultBlock[]>([])
   // Read by the subscription below, which is set up once.
@@ -249,6 +255,7 @@ export function ComputerSettingsSection() {
         setBaseline(fromSettings(settings))
         setEnabled(settings.enabled)
         setAutoShareAll(settings.autoShareAll ?? false)
+        setRememberedApps(settings.rememberedApps ?? [])
       }
       setDefaults(settings.blocklistDefaults)
       setLoaded(true)
@@ -332,6 +339,7 @@ export function ComputerSettingsSection() {
         setBaseline(next)
         setEnabled(remote.enabled)
         setAutoShareAll(remote.autoShareAll ?? false)
+        setRememberedApps(remote.rememberedApps ?? [])
         setDefaults(remote.blocklistDefaults)
         setLoaded(true)
         setLoadError(null)
@@ -376,7 +384,7 @@ export function ComputerSettingsSection() {
   const available = useComputerAvailable()
   const desktopHere = isLocalDesktop()
   const { status: runtimeStatus, refresh: refreshStatus } = useComputerStatus(
-    desktopHere && enabled && autoShareAll
+    desktopHere && enabled && (autoShareAll || rememberedApps.length > 0)
   )
   const autoSharePaused = runtimeStatus?.autoSharePaused === true
 
@@ -400,21 +408,29 @@ export function ComputerSettingsSection() {
     [refreshStatus, t]
   )
 
-  const resumeAutoShare = useCallback(async () => {
-    if (runtimeStatus?.autoShareEpoch === undefined) return
-    setAutoShareBusy(true)
-    try {
-      await computerResumeAutoShare(runtimeStatus.autoShareEpoch)
-      await refreshStatus()
-    } catch (e) {
-      toast.error(t("autoShareAll.saveFailed"), {
-        description: toErrorMessage(e),
-      })
-      await refreshStatus()
-    } finally {
-      setAutoShareBusy(false)
-    }
-  }, [refreshStatus, runtimeStatus, t])
+  const resumeAutoShare = useCallback(
+    async (remembered = false) => {
+      if (runtimeStatus?.autoShareEpoch === undefined) return
+      setAutoShareBusy(true)
+      try {
+        await computerResumeAutoShare(runtimeStatus.autoShareEpoch)
+        await refreshStatus()
+      } catch (e) {
+        toast.error(
+          t(
+            remembered
+              ? "rememberedApps.resumeFailed"
+              : "autoShareAll.saveFailed"
+          ),
+          { description: toErrorMessage(e) }
+        )
+        await refreshStatus()
+      } finally {
+        setAutoShareBusy(false)
+      }
+    },
+    [refreshStatus, runtimeStatus, t]
+  )
 
   const stopAutoShare = useCallback(async () => {
     setAutoShareBusy(true)
@@ -434,6 +450,26 @@ export function ComputerSettingsSection() {
   const isLinux = desktopHere
     ? localLinux
     : computerServerPlatform() === "linux"
+
+  const forgetRemembered = useCallback(
+    async (app: RememberedApp) => {
+      setRememberedBusy(app.key)
+      try {
+        const updated = await computerForgetApp(app.key)
+        setRememberedApps(updated.rememberedApps ?? [])
+        setEnabled(updated.enabled)
+        setAutoShareAll(updated.autoShareAll ?? false)
+        await refreshStatus()
+      } catch (e) {
+        toast.error(t("rememberedApps.forgetFailed"), {
+          description: toErrorMessage(e),
+        })
+      } finally {
+        setRememberedBusy(null)
+      }
+    },
+    [refreshStatus, t]
+  )
 
   const save = useCallback(async () => {
     setSaving(true)
@@ -465,6 +501,9 @@ export function ComputerSettingsSection() {
           : fromSettings(applied)
       setValues(latest)
       setBaseline(latest)
+      if (remoteGenRef.current === gen) {
+        setRememberedApps(applied.rememberedApps ?? [])
+      }
       toast.success(t("saved"))
     } catch (e) {
       toast.error(t("saveFailed"), { description: toErrorMessage(e) })
@@ -599,6 +638,106 @@ export function ComputerSettingsSection() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+      )}
+
+      {desktopHere && (
+        <SettingCard>
+          <SettingRow
+            icon={Layers}
+            title={t("rememberedApps.label")}
+            description={t("rememberedApps.hint")}
+          >
+            <div className="space-y-2">
+              {rememberedApps.length === 0 ? (
+                <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
+                  {t("rememberedApps.empty")}
+                </p>
+              ) : (
+                <ul className="divide-y overflow-hidden rounded-lg border">
+                  {rememberedApps.map((app) => (
+                    <li
+                      key={app.key}
+                      className="flex items-center justify-between gap-3 px-3 py-1.5"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm">
+                          {app.name}
+                        </span>
+                        <span className="block truncate font-mono text-2xs text-muted-foreground">
+                          {app.key}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <span
+                          className={
+                            app.level === "control"
+                              ? "rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-tone-danger"
+                              : "rounded-full bg-primary-soft px-2 py-0.5 text-2xs font-medium text-primary-text"
+                          }
+                        >
+                          {t(
+                            app.level === "control"
+                              ? "rememberedApps.levelControl"
+                              : "rememberedApps.levelRead"
+                          )}
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={rememberedBusy !== null}
+                          aria-label={t("rememberedApps.forgetNamed", {
+                            name: app.name,
+                          })}
+                          onClick={() => void forgetRemembered(app)}
+                        >
+                          {rememberedBusy === app.key
+                            ? t("rememberedApps.forgetting")
+                            : t("rememberedApps.forget")}
+                        </Button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {rememberedApps.length > 0 && !enabled && (
+                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  {t("autoShareAll.disabledMasterNotice")}
+                </p>
+              )}
+              {rememberedApps.length > 0 &&
+                enabled &&
+                autoSharePaused &&
+                !autoShareAll && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-tone-warning/30 bg-tone-warning/10 px-3 py-2 text-xs text-tone-warning">
+                    <span className="min-w-0 flex-1">
+                      {t("rememberedApps.pausedNotice")}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={
+                        autoShareBusy ||
+                        runtimeStatus?.autoShareEpoch === undefined
+                      }
+                      onClick={() => void resumeAutoShare(true)}
+                    >
+                      {t("rememberedApps.resume")}
+                    </Button>
+                  </div>
+                )}
+              {rememberedApps.length > 0 &&
+                enabled &&
+                !autoSharePaused &&
+                !autoShareAll && (
+                  <p className="rounded-lg border border-primary/20 bg-primary-soft px-3 py-2 text-xs text-primary-text">
+                    {t("rememberedApps.activeNotice")}
+                  </p>
+                )}
+            </div>
+          </SettingRow>
+        </SettingCard>
       )}
 
       <SettingCard>

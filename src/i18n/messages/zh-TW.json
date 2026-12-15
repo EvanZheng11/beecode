@@ -6280,7 +6280,8 @@
       "stop": "停止",
       "wholeApp": "整個應用程式 · {count, plural, =0 {沒有開啟的視窗} other {# 個視窗}}",
       "screen": "整個螢幕",
-      "screenWindows": "{count, plural, =0 {尚無視窗} other {# 個視窗}}"
+      "screenWindows": "{count, plural, =0 {尚無視窗} other {# 個視窗}}",
+      "longTerm": "長期授權"
     },
     "level": {
       "read": "可讀取",
@@ -6325,7 +6326,7 @@
     },
     "picker": {
       "title": "把視窗分享給智慧體",
-      "description": "所有對話中的智慧體都能讀取你共享的視窗，並在你允許操作的視窗裡點擊和輸入。手動模式下，你停止共享、視窗關閉，或閒置超過設定中的時長後，共享即結束。",
+      "description": "所有對話中的智慧體都能讀取你共享的視窗，並在你允許操作的視窗裡點擊和輸入。僅本次執行的共享在停止共享、視窗關閉或閒置超過設定時長後結束；長期記住的應用程式會在重啟後繼續有效，直到你取消記住，執行「停止共享」只會讓它們在本次執行暫停。",
       "count": "{count, plural, other {# 個視窗}}",
       "sharedCount": "{count, plural, other {已分享 # 個}}",
       "loading": "正在載入視窗…",
@@ -6348,8 +6349,8 @@
       "levelRead": "可讀取",
       "levelControl": "可操作",
       "levelLabel": "智慧體對 {app} 的權限",
-      "wholeApp": "整個應用程式",
-      "wholeAppHint": "{app} 的所有視窗（包括之後開啟的），以及它的選單和快速鍵",
+      "wholeApp": "整個應用程式（本次執行）",
+      "wholeAppHint": "僅本次執行：{app} 的所有視窗（包括之後開啟的），以及它的選單和快速鍵",
       "appLevelLabel": "智慧體對整個 {app} 的權限",
       "viaApp": "隨應用程式分享",
       "screenTitle": "整個螢幕",
@@ -6365,7 +6366,27 @@
       "noneShareable": "這些視窗都不能分享。",
       "codegWhy": "BeeCode 的視窗永遠不能分享：能操作 BeeCode 的智慧體可以替自己批准請求，或給自己分享更多視窗。其他 BeeCode 執行個體的視窗也一樣。",
       "autoShareActive": "已開啟「自動共享所有可用視窗」，所有可用視窗會自動以「可操作」層級共享給智慧體；逐窗與整應用切換已停用，可透過「停止共享」暫停或在設定中關閉。",
-      "autoSharePaused": "「自動共享所有可用視窗」目前已在本輪執行中暫停。你可以手動共享視窗，或在狀態列或設定中恢復自動共享。"
+      "autoSharePaused": "「自動共享所有可用視窗」目前已在本輪執行中暫停。你可以手動共享視窗，或在狀態列或設定中恢復自動共享。",
+      "remember": "長期記住…",
+      "rememberRead": "長期記住：僅允許讀取（重啟後仍有效）",
+      "rememberControl": "長期記住：允許讀取並操作（重啟後仍有效）",
+      "rememberedBadge": "長期授權：{level}",
+      "rememberedPausedBadge": "長期授權已暫停",
+      "forgetLongTerm": "取消記住",
+      "forgetLongTermLabel": "取消 {app} 的長期授權",
+      "rememberConfirmTitle": "長期記住 {app}？",
+      "rememberConfirmRead": "確認後，{app} 的所有視窗（包括之後開啟的）在 BeeCode 重啟後仍允許智慧體讀取，直到你取消這條長期授權。執行「停止共享」會讓它在本次執行暫停，關閉電腦操作總開關會使所有授權失效。",
+      "rememberConfirmControl": "確認後，{app} 的所有視窗（包括之後開啟的）在 BeeCode 重啟後仍允許智慧體讀取並操作，直到你取消這條長期授權。執行「停止共享」會讓它在本次執行暫停，關閉電腦操作總開關會使所有授權失效。",
+      "rememberConfirmAction": "確認長期記住",
+      "rememberConfirmCancel": "取消",
+      "rememberFailed": "長期記住該應用程式失敗",
+      "forgetFailed": "取消長期授權失敗",
+      "rememberedLock": "{app} 已啟用長期授權，請先取消記住再修改本次執行或逐窗權限。",
+      "rememberedActive": "已有 {count} 個應用程式啟用長期授權。其視窗和本次執行控制項已鎖定，需先取消記住。",
+      "rememberedPaused": "長期應用程式授權已在本輪執行中暫停。你可以手動共享視窗，也可以在這裡、狀態列或設定中恢復長期授權。",
+      "rememberResume": "恢復長期授權",
+      "viaRemembered": "長期授權",
+      "forgetting": "正在取消…"
     },
     "settings": {
       "pageTitle": "電腦操作",
@@ -6498,6 +6519,21 @@
         "disabledMasterNotice": "「電腦操作」總開關目前處於關閉狀態，所有共享與自動授權均已暫停生效。",
         "resume": "恢復自動共享",
         "stop": "停止共享並暫停"
+      },
+      "rememberedApps": {
+        "label": "長期記住的應用程式",
+        "hint": "在這裡記住的應用程式會在 BeeCode 重啟後仍保留讀取或操作權限，直到你取消記住。執行「停止共享」只會讓它們在本次執行暫停；關閉電腦操作總開關時所有授權失效。僅本次執行的單一視窗和整個應用程式共享在共享選擇器裡單獨設定。",
+        "empty": "還沒有長期記住的應用程式。",
+        "levelRead": "僅讀取（長期）",
+        "levelControl": "讀取並操作（長期）",
+        "forget": "取消記住",
+        "forgetNamed": "取消 {name} 的長期授權",
+        "forgetting": "正在取消…",
+        "forgetFailed": "取消應用程式長期授權失敗",
+        "activeNotice": "長期應用程式授權已生效：這些應用程式的視窗會一直共享，直到你取消記住或停止全部共享。",
+        "pausedNotice": "長期應用程式授權已在本輪執行中暫停（例如已執行「停止共享」）。重啟 BeeCode 後會恢復，也可以立即恢復。",
+        "resume": "恢復長期授權",
+        "resumeFailed": "恢復長期授權失敗"
       }
     },
     "autoShare": {
@@ -6505,6 +6541,11 @@
       "paused": "自動共享已在本輪執行中暫停（重啟會按偏好恢復，也可立即恢復）",
       "resume": "恢復自動共享",
       "resumeFailed": "恢復自動共享失敗"
+    },
+    "remembered": {
+      "active": "已開啟長期應用程式授權（{count} 個應用程式）",
+      "paused": "長期應用程式授權已在本輪執行中暫停（重啟會恢復，也可立即恢復）",
+      "resume": "恢復長期授權"
     }
   },
   "LogsSettings": {

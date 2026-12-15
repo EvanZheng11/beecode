@@ -6280,7 +6280,8 @@
       "stop": "Detener",
       "wholeApp": "Toda la app · {count, plural, =0 {ninguna ventana abierta} one {# ventana} other {# ventanas}}",
       "screen": "Toda la pantalla",
-      "screenWindows": "{count, plural, =0 {aún ninguna ventana} one {# ventana} other {# ventanas}}"
+      "screenWindows": "{count, plural, =0 {aún ninguna ventana} one {# ventana} other {# ventanas}}",
+      "longTerm": "Largo plazo"
     },
     "level": {
       "read": "Puede leer",
@@ -6325,7 +6326,7 @@
     },
     "picker": {
       "title": "Compartir una ventana con los agentes",
-      "description": "Los agentes de cualquier conversación pueden leer las ventanas que compartes y hacer clic o escribir en las que permitas controlar. En modo manual, deja de compartirse al detenerlo, al cerrar la ventana o tras el tiempo de inactividad configurado.",
+      "description": "Los agentes de todas las conversaciones pueden leer las ventanas que compartes y hacer clic y escribir en las que les permites actuar. El uso compartido de una sola sesión termina al detenerlo, cerrar la ventana o quedar inactivo durante el tiempo configurado en Ajustes. Las aplicaciones recordadas a largo plazo siguen vigentes tras reiniciar hasta que se revoquen y Detener uso compartido solo las pausa en esta ejecución.",
       "count": "{count, plural, one {# ventana} other {# ventanas}}",
       "sharedCount": "{count, plural, one {# compartida} other {# compartidas}}",
       "loading": "Cargando ventanas…",
@@ -6348,8 +6349,8 @@
       "levelRead": "Leer",
       "levelControl": "Actuar",
       "levelLabel": "Lo que los agentes pueden hacer con {app}",
-      "wholeApp": "Toda la app",
-      "wholeAppHint": "Todas las ventanas de {app}, también las que abra después, además de sus menús y atajos",
+      "wholeApp": "Toda la aplicación (esta ejecución)",
+      "wholeAppHint": "Solo esta ejecución: todas las ventanas de {app}, incluidas las que abra después, además de sus menús y atajos propios",
       "appLevelLabel": "Lo que los agentes pueden hacer con todo {app}",
       "viaApp": "Con la app",
       "screenTitle": "Toda la pantalla",
@@ -6365,7 +6366,27 @@
       "noneShareable": "Ninguna de estas ventanas se puede compartir.",
       "codegWhy": "Las ventanas de BeeCode nunca se comparten: un agente que pudiera manejar BeeCode podría aprobar sus propias solicitudes o compartirse más ventanas. Lo mismo vale para otras copias de BeeCode.",
       "autoShareActive": "El uso compartido automático de todas las ventanas disponibles está activo: las ventanas elegibles se comparten automáticamente para lectura y control. Los interruptores individuales están deshabilitados; usa Detener uso compartido para pausarlo o cámbialo en Ajustes.",
-      "autoSharePaused": "El uso compartido automático está en pausa durante esta ejecución. Puedes compartir ventanas manualmente o reanudarlo desde la barra de estado o Ajustes."
+      "autoSharePaused": "El uso compartido automático está en pausa durante esta ejecución. Puedes compartir ventanas manualmente o reanudarlo desde la barra de estado o Ajustes.",
+      "remember": "Recordar a largo plazo…",
+      "rememberRead": "Recordar solo lectura tras reiniciar",
+      "rememberControl": "Recordar lectura y acción tras reiniciar",
+      "rememberedBadge": "Acceso a largo plazo: {level}",
+      "rememberedPausedBadge": "Acceso a largo plazo en pausa",
+      "forgetLongTerm": "Revocar",
+      "forgetLongTermLabel": "Revocar el acceso a largo plazo de {app}",
+      "rememberConfirmTitle": "¿Recordar {app} a largo plazo?",
+      "rememberConfirmRead": "Todas las ventanas de {app}, incluidas las que abra después, seguirán siendo legibles para los agentes tras reiniciar BeeCode hasta que revoques este permiso a largo plazo. Detener uso compartido lo pausa en esta ejecución y apagar el uso de la computadora suspende todos los permisos.",
+      "rememberConfirmControl": "Todas las ventanas de {app}, incluidas las que abra después, podrán ser leídas y operadas por los agentes tras reiniciar BeeCode hasta que revoques este permiso a largo plazo. Detener uso compartido lo pausa en esta ejecución y apagar el uso de la computadora suspende todos los permisos.",
+      "rememberConfirmAction": "Recordar a largo plazo",
+      "rememberConfirmCancel": "Cancelar",
+      "rememberFailed": "No se pudo recordar esta aplicación",
+      "forgetFailed": "No se pudo revocar el acceso a largo plazo",
+      "rememberedLock": "Hay un permiso a largo plazo vigente para {app}. Revócalo antes de cambiar el acceso de esta sesión o por ventana.",
+      "rememberedActive": "Los permisos de aplicación a largo plazo están activos para {count} aplicación(es). Sus ventanas y controles de sesión están bloqueados hasta que los revoques.",
+      "rememberedPaused": "Los permisos de aplicación a largo plazo están en pausa en esta ejecución. Puedes compartir ventanas manualmente o reanudar los permisos a largo plazo aquí, en la barra de estado o en Ajustes.",
+      "rememberResume": "Reanudar permisos a largo plazo",
+      "viaRemembered": "Acceso a largo plazo",
+      "forgetting": "Revocando…"
     },
     "settings": {
       "pageTitle": "Uso del ordenador",
@@ -6498,6 +6519,21 @@
         "disabledMasterNotice": "El interruptor principal de control del ordenador está apagado; todos los permisos están inactivos.",
         "resume": "Reanudar uso compartido automático",
         "stop": "Detener y pausar"
+      },
+      "rememberedApps": {
+        "label": "Aplicaciones recordadas",
+        "hint": "Las aplicaciones que elijas recordar conservan el permiso de lectura o acción tras reiniciar BeeCode hasta que lo revoques. Detener todo el uso compartido solo las pausa en esta ejecución; apagar el uso de la computadora suspende todos los permisos. El uso compartido manual de una ventana o de toda una aplicación para esta ejecución se configura aparte en el selector.",
+        "empty": "No hay aplicaciones recordadas con acceso a largo plazo.",
+        "levelRead": "Solo lectura (largo plazo)",
+        "levelControl": "Leer y actuar (largo plazo)",
+        "forget": "Revocar",
+        "forgetNamed": "Revocar el acceso a largo plazo de {name}",
+        "forgetting": "Revocando…",
+        "forgetFailed": "No se pudo revocar el acceso a largo plazo de la aplicación",
+        "activeNotice": "Los permisos de aplicación a largo plazo están activos. Sus ventanas siguen compartidas hasta que los revoques o detengas todo el uso compartido.",
+        "pausedNotice": "Los permisos de aplicación a largo plazo están en pausa en esta ejecución (por ejemplo, tras Detener uso compartido). Reiniciar BeeCode los reanuda, o puedes reanudarlos ahora.",
+        "resume": "Reanudar permisos a largo plazo",
+        "resumeFailed": "No se pudieron reanudar los permisos a largo plazo"
       }
     },
     "autoShare": {
@@ -6505,6 +6541,11 @@
       "paused": "El uso compartido automático está en pausa en esta ejecución (al reiniciar se reanuda, o reanuda ahora)",
       "resume": "Reanudar uso compartido automático",
       "resumeFailed": "No se pudo reanudar el uso compartido automático"
+    },
+    "remembered": {
+      "active": "Permisos de aplicación a largo plazo activos ({count})",
+      "paused": "Los permisos de aplicación a largo plazo están en pausa en esta ejecución (al reiniciar se reanudan o reanuda ahora)",
+      "resume": "Reanudar permisos a largo plazo"
     }
   },
   "LogsSettings": {

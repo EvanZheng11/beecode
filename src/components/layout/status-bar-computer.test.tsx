@@ -612,4 +612,63 @@ describe("StatusBarComputer", () => {
       expect(api.computerResumeAutoShare).toHaveBeenCalledWith(8)
     )
   })
+
+  it("shows active long-term app permissions, locks their rows, and pauses them with Stop sharing", async () => {
+    api.getComputerToolsSettings.mockResolvedValue({
+      enabled: true,
+      grantTtlMinutes: 30,
+      blocklist: [],
+      blocklistRemoved: [],
+      blocklistDefaults: [],
+      stopShortcut: "",
+      showIndicator: true,
+      allowForeground: false,
+      defaultDelivery: "background",
+      rememberedApps: [
+        { key: "com.apple.TextEdit", name: "TextEdit", level: "control" },
+      ],
+    })
+    api.computerStatus.mockResolvedValue(
+      status({
+        shared: [controlled],
+        autoShareAll: false,
+        autoSharePaused: false,
+      })
+    )
+    mount()
+    fireEvent.click(await screen.findByRole("button", { name: "Computer use" }))
+    expect(
+      await screen.findByText("Long-term app permissions active (1)")
+    ).toBeInTheDocument()
+    expect(screen.getByText("Long-term")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Change what agents may do" })
+    ).toBeNull()
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Stop sharing/i })
+    )
+    await waitFor(() => expect(api.computerStop).toHaveBeenCalledTimes(1))
+
+    api.computerStatus.mockResolvedValue(
+      status({
+        shared: [],
+        autoShareAll: false,
+        autoSharePaused: true,
+        autoShareEpoch: 11,
+      })
+    )
+    await act(async () => {
+      handlers.get("computer://state")?.({ shared: [] })
+    })
+    expect(
+      await screen.findByText(/Long-term app permissions are paused/)
+    ).toBeInTheDocument()
+    const resume = await screen.findByRole("button", {
+      name: "Resume long-term permissions",
+    })
+    fireEvent.click(resume)
+    await waitFor(() =>
+      expect(api.computerResumeAutoShare).toHaveBeenCalledWith(11)
+    )
+  })
 })

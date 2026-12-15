@@ -78,6 +78,31 @@ export async function computerResumeAutoShare(epoch: number): Promise<void> {
   return getShellTransport().call("computer_resume_auto_share", { epoch })
 }
 
+/** 仅本地桌面：按应用长期记住读取或操作权限。 */
+export async function computerRememberApp(
+  targetId: string,
+  level: Exclude<GrantLevel, "none">
+): Promise<ComputerToolsSettings> {
+  if (!isLocalDesktop()) {
+    throw new Error(
+      "Long-term app access is only available on the local desktop"
+    )
+  }
+  return getShellTransport().call("computer_remember_app", { targetId, level })
+}
+
+/** 仅本地桌面：取消某个应用的长期授权。 */
+export async function computerForgetApp(
+  key: string
+): Promise<ComputerToolsSettings> {
+  if (!isLocalDesktop()) {
+    throw new Error(
+      "Long-term app access is only available on the local desktop"
+    )
+  }
+  return getShellTransport().call("computer_forget_app", { key })
+}
+
 /** What a server says of computer use (`computer_available`). */
 export interface ComputerServed {
   /** It shares the screen it runs on with its web clients. */

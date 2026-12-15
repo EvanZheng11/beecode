@@ -22,6 +22,8 @@ vi.mock("@/lib/transport", () => ({
 import {
   askComputerServed,
   computerAvailable,
+  computerForgetApp,
+  computerRememberApp,
   computerServerPlatform,
   resetComputerServedForTest,
   setComputerAutoShareAll,
@@ -138,6 +140,45 @@ describe("setComputerAutoShareAll", () => {
     expect(shellTransport.call).toHaveBeenCalledWith(
       "set_computer_auto_share_all",
       { enabled: true }
+    )
+    expect(transport.call).not.toHaveBeenCalled()
+  })
+})
+
+describe("remembered apps", () => {
+  it("rejects non-local-desktop callers without calling transport", async () => {
+    platform.local = false
+    await expect(computerRememberApp("w1", "read")).rejects.toThrow(
+      "Long-term app access is only available on the local desktop"
+    )
+    await expect(computerForgetApp("com.example.app")).rejects.toThrow(
+      "Long-term app access is only available on the local desktop"
+    )
+    expect(shellTransport.call).not.toHaveBeenCalled()
+    expect(transport.call).not.toHaveBeenCalled()
+  })
+
+  it("calls remember and forget through shell transport with the expected payloads", async () => {
+    platform.local = true
+    const remembered = {
+      enabled: true,
+      rememberedApps: [{ key: "com.example.app", name: "App", level: "read" }],
+    }
+    shellTransport.call.mockResolvedValueOnce(remembered)
+    await expect(computerRememberApp("w1", "read")).resolves.toEqual(remembered)
+    expect(shellTransport.call).toHaveBeenCalledWith("computer_remember_app", {
+      targetId: "w1",
+      level: "read",
+    })
+
+    const cleared = { enabled: true, rememberedApps: [] }
+    shellTransport.call.mockResolvedValueOnce(cleared)
+    await expect(computerForgetApp("com.example.app")).resolves.toEqual(cleared)
+    expect(shellTransport.call).toHaveBeenLastCalledWith(
+      "computer_forget_app",
+      {
+        key: "com.example.app",
+      }
     )
     expect(transport.call).not.toHaveBeenCalled()
   })
