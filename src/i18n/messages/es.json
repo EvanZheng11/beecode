@@ -6241,7 +6241,7 @@
     "refresh": "Actualizar",
     "tooltipShared": "Uso del ordenador · {count, plural, one {# ventana compartida} other {# ventanas compartidas}}",
     "stop": "Dejar de compartir",
-    "stopHint": "Deja de compartir todas las ventanas ahora e interrumpe lo que estén haciendo los agentes. Vuelve a compartir una ventana cuando quieras que sigan.",
+    "stopHint": "Deja de compartir todas las ventanas ahora e interrumpe lo que estén haciendo los agentes. Si el uso compartido automático está activado, queda en pausa durante esta ejecución hasta que lo reanudes o compartas manualmente.",
     "indicator": {
       "actOne": "Los agentes pueden actuar en {app}",
       "actMany": "Los agentes pueden actuar en {count, plural, one {# ventana} other {# ventanas}}",
@@ -6325,7 +6325,7 @@
     },
     "picker": {
       "title": "Compartir una ventana con los agentes",
-      "description": "Los agentes de cualquier conversación pueden leer las ventanas que compartas y hacer clic y escribir en aquellas en las que les permitas actuar. El uso compartido termina cuando lo detienes, la ventana se cierra o pasa sin uso el tiempo fijado en los ajustes.",
+      "description": "Los agentes de cualquier conversación pueden leer las ventanas que compartes y hacer clic o escribir en las que permitas controlar. En modo manual, deja de compartirse al detenerlo, al cerrar la ventana o tras el tiempo de inactividad configurado.",
       "count": "{count, plural, one {# ventana} other {# ventanas}}",
       "sharedCount": "{count, plural, one {# compartida} other {# compartidas}}",
       "loading": "Cargando ventanas…",
@@ -6363,7 +6363,9 @@
       "skipped": "{count, plural, one {No se pudo compartir # ventana; puede que se haya cerrado.} other {No se pudieron compartir # ventanas; puede que se hayan cerrado.}}",
       "unshareable": "{count, plural, one {# ventana no se puede compartir} other {# ventanas no se pueden compartir}}",
       "noneShareable": "Ninguna de estas ventanas se puede compartir.",
-      "codegWhy": "Las ventanas de BeeCode nunca se comparten: un agente que pudiera manejar BeeCode podría aprobar sus propias solicitudes o compartirse más ventanas. Lo mismo vale para otras copias de BeeCode."
+      "codegWhy": "Las ventanas de BeeCode nunca se comparten: un agente que pudiera manejar BeeCode podría aprobar sus propias solicitudes o compartirse más ventanas. Lo mismo vale para otras copias de BeeCode.",
+      "autoShareActive": "El uso compartido automático de todas las ventanas disponibles está activo: las ventanas elegibles se comparten automáticamente para lectura y control. Los interruptores individuales están deshabilitados; usa Detener uso compartido para pausarlo o cámbialo en Ajustes.",
+      "autoSharePaused": "El uso compartido automático está en pausa durante esta ejecución. Puedes compartir ventanas manualmente o reanudarlo desde la barra de estado o Ajustes."
     },
     "settings": {
       "pageTitle": "Uso del ordenador",
@@ -6405,7 +6407,7 @@
       "description": "Cuánto tiempo sigue compartida una ventana, qué aplicaciones no se pueden compartir nunca, el atajo y la barra flotante que dejan de compartirlo todo a la vez, y si los agentes pueden traer una ventana al frente para actuar en ella.",
       "ttl": {
         "label": "Dejar de compartir ventanas sin uso tras",
-        "hint": "Una ventana compartida deja de estarlo cuando ningún agente la ha leído durante este tiempo.",
+        "hint": "Solo se aplica al uso compartido manual: una ventana compartida manualmente deja de compartirse si ningún agente la lee durante este tiempo.",
         "minutes": "{minutes} minutos",
         "never": "Nunca (hasta que lo detenga)"
       },
@@ -6460,14 +6462,14 @@
       },
       "delivery": {
         "label": "Modo de entrada predeterminado",
-        "hint": "Cómo llegan a una ventana los clics, el desplazamiento, la escritura y las teclas de los agentes cuando no piden ninguno de los dos. Segundo plano deja la ventana donde está y el puntero y el teclado para ti; Primer plano trae la ventana al frente en cada acción.",
-        "hintOff": "Siempre Segundo plano mientras los agentes no puedan traer ventanas al frente.",
+        "hint": "Cómo llegan los clics, desplazamientos, escritura y teclas cuando los agentes no especifican modo. Segundo plano (prioridad segundo plano): usa primero referencias de elementos y asignación directa, pasando al frente solo si está permitido y se confirma falta de entrega; Primer plano: trae la ventana al frente para acciones compatibles.",
+        "hintOff": "Modo solo segundo plano: cuando no se permite traer ventanas al frente, todo permanece en segundo plano y se rechazan entradas en primer plano, menús obligatorios, restauración en Linux y clics en toda la pantalla sin cambiar en silencio.",
         "background": "Segundo plano",
         "foreground": "Primer plano"
       },
       "launch": {
         "label": "Permitir que los agentes abran aplicaciones y muevan ventanas",
-        "hint": "Con esto activado, un agente puede iniciar en segundo plano una aplicación instalada —nunca BeeCode ni una de las que nunca se comparten— y mover o cambiar el tamaño de una ventana en la que le permites actuar. Iniciar una aplicación no comparte ninguna de sus ventanas: eso lo sigues decidiendo tú."
+        "hint": "Con esto activado, un agente puede iniciar una aplicación instalada en segundo plano (nunca BeeCode ni las de la lista de nunca compartir) y mover o redimensionar una ventana que le permitas controlar. En modo manual no comparte sus ventanas al abrirla; con el uso compartido automático activado, las nuevas ventanas elegibles se comparten en el siguiente listado."
       },
       "clipboard": {
         "label": "Permitir que los agentes usen el portapapeles",
@@ -6482,7 +6484,27 @@
       "saving": "Guardando…",
       "saved": "Ajustes de uso del ordenador guardados",
       "saveFailed": "No se pudieron guardar los ajustes de uso del ordenador",
-      "loadFailed": "No se pudo cargar: {detail}"
+      "loadFailed": "No se pudo cargar: {detail}",
+      "autoShareAll": {
+        "label": "Compartir automáticamente todas las ventanas disponibles",
+        "hint": "Al activarlo, todas las aplicaciones elegibles de este equipo — incluidas las ventanas que se abran después — reciben automáticamente permiso de lectura y control sin avisos por ventana (salvo BeeCode y la lista de nunca compartir). Detener el uso compartido lo pausa solo en esta ejecución; al reiniciar BeeCode se reanudará salvo que apagues este interruptor. Mientras el interruptor principal esté apagado, todos los permisos quedan inactivos.",
+        "confirmTitle": "¿Activar el uso compartido automático de todas las ventanas disponibles?",
+        "confirmDescription": "Todas las aplicaciones elegibles de este equipo — ventanas actuales y futuras — recibirán automáticamente acceso de lectura y control para toda sesión con herramientas de ordenador hasta que lo desactives o detengas el uso compartido (BeeCode y la lista de nunca compartir siguen excluidos).",
+        "confirmAction": "Activar",
+        "cancel": "Cancelar",
+        "saveFailed": "No se pudo actualizar el uso compartido automático",
+        "activeNotice": "El uso compartido automático está activo: las ventanas elegibles se conceden automáticamente cuando los agentes listan ventanas.",
+        "pausedNotice": "El uso compartido automático está en pausa en esta ejecución (por ejemplo, tras detenerlo). Al reiniciar BeeCode se volverá a activar, o puedes reanudarlo ahora o apagarlo.",
+        "disabledMasterNotice": "El interruptor principal de control del ordenador está apagado; todos los permisos están inactivos.",
+        "resume": "Reanudar uso compartido automático",
+        "stop": "Detener y pausar"
+      }
+    },
+    "autoShare": {
+      "active": "Compartiendo automáticamente todas las ventanas disponibles",
+      "paused": "El uso compartido automático está en pausa en esta ejecución (al reiniciar se reanuda, o reanuda ahora)",
+      "resume": "Reanudar uso compartido automático",
+      "resumeFailed": "No se pudo reanudar el uso compartido automático"
     }
   },
   "LogsSettings": {

@@ -29,6 +29,7 @@ const api = vi.hoisted(() => ({
   computerShareScreen: vi.fn(),
   computerRevokeAll: vi.fn(),
   computerStop: vi.fn(async () => {}),
+  setComputerAutoShareAll: vi.fn(),
   computerListShareableWindows: vi.fn(),
   computerWindowThumbnail: vi.fn(),
   computerStopKeyStatus: vi.fn(async (): Promise<StopKeyStatus> => ({})),
@@ -37,6 +38,7 @@ vi.mock("@/lib/computer/computer-api", () => api)
 vi.mock("@/hooks/use-is-mac", () => ({ useIsMac: () => true }))
 const handlers = new Map<string, (p: unknown) => void>()
 vi.mock("@/lib/platform", () => ({
+  isLocalDesktop: () => true,
   subscribe: vi.fn((event: string, handler: (p: unknown) => void) => {
     handlers.set(event, handler)
     return Promise.resolve(() => {})
@@ -553,5 +555,67 @@ describe("StatusBarComputer", () => {
     expect(
       screen.getByRole("button", { name: "Computer use" })
     ).toBeInTheDocument()
+  })
+
+  it("hides per-window manual controls when auto-share is active and allows resuming when paused", async () => {
+    setComputerShared([
+      {
+        targetId: "w1",
+        appName: "TextEdit",
+        appKey: "com.apple.TextEdit",
+        title: "notes.txt",
+        level: "control",
+        grantedAt: 1,
+        lastUsedAt: 2,
+      },
+    ])
+    api.computerStatus.mockResolvedValue(
+      status({ autoShareAll: true, autoSharePaused: false })
+    )
+    mount()
+    const trigger = await screen.findByRole("button", { name: "Computer use" })
+    fireEvent.click(trigger)
+
+    expect(
+      await screen.findByText("Auto-sharing all available windows")
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Change what agents may do" })
+    ).toBeNull()
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull()
+    expect(
+      screen.getByRole("button", { name: /Stop sharing/i })
+    ).toBeInTheDocument()
+
+    // Stop sharing pauses auto-share and refreshes status
+    api.computerStatus.mockResolvedValue(
+      status({ autoShareAll: true, autoSharePaused: true })
+    )
+    fireEvent.click(screen.getByRole("button", { name: /Stop sharing/i }))
+    await waitFor(() => expect(api.computerStop).toHaveBeenCalledTimes(1))
+
+    const resumeBtn = await screen.findByRole("button", {
+      name: "Resume auto-share",
+    })
+    api.setComputerAutoShareAll.mockResolvedValue({
+      enabled: true,
+      grantTtlMinutes: 30,
+      blocklist: [],
+      blocklistRemoved: [],
+      blocklistDefaults: [],
+      stopShortcut: "",
+      showIndicator: true,
+      allowForeground: false,
+      defaultDelivery: "background",
+      autoShareAll: true,
+    })
+    api.computerStatus.mockResolvedValue(
+      status({ autoShareAll: true, autoSharePaused: false })
+    )
+    fireEvent.click(resumeBtn)
+    await waitFor(() =>
+      expect(api.setComputerAutoShareAll).toHaveBeenCalledTimes(2)
+    )
+    expect(api.setComputerAutoShareAll.mock.calls).toEqual([[false], [true]])
   })
 })

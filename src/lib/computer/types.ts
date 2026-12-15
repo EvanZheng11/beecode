@@ -105,6 +105,10 @@ export interface ComputerStatus {
   /** Whether the share picker offers the entire screen: macOS and Windows,
    *  with its switch on in Settings. */
   screenOffered?: boolean
+  /** 是否已在设置中开启「自动共享所有可用窗口」。 */
+  autoShareAll?: boolean
+  /** 本次运行期间自动共享是否已被停止/暂停（关闭再开启可恢复）。 */
+  autoSharePaused?: boolean
 }
 
 export interface Rect {
@@ -228,6 +232,8 @@ export interface ComputerToolsSettings {
   /** How an action goes when the agent does not say; `foreground` is in
    *  force only while `allowForeground` is on, and kept while it is off. */
   defaultDelivery: ComputerDelivery
+  /** 是否在本地桌面开启「自动共享所有可用窗口」（仅桌面端设置命令可写入）。 */
+  autoShareAll?: boolean
 }
 
 /** How an agent's action reaches a window: left where it is, or brought to

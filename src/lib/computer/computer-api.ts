@@ -60,6 +60,17 @@ export async function setComputerToolsPreferences(preferences: {
   return getTransport().call("set_computer_tools_preferences", preferences)
 }
 
+/** 仅本地桌面：开启或关闭「自动共享所有可用窗口」。
+ *  Web 与远端上下文不允许写入该设置。 */
+export async function setComputerAutoShareAll(
+  enabled: boolean
+): Promise<ComputerToolsSettings> {
+  if (!isLocalDesktop()) {
+    throw new Error("Auto-share all is only available on the local desktop")
+  }
+  return getShellTransport().call("set_computer_auto_share_all", { enabled })
+}
+
 /** What a server says of computer use (`computer_available`). */
 export interface ComputerServed {
   /** It shares the screen it runs on with its web clients. */

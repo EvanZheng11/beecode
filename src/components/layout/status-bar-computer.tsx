@@ -65,7 +65,9 @@ import {
   computerShareWindow,
   computerSharedState,
   computerStop,
+  setComputerAutoShareAll,
 } from "@/lib/computer/computer-api"
+import { isLocalDesktop } from "@/lib/platform"
 import {
   clearComputerActivity,
   computerStoreMark,
@@ -107,6 +109,7 @@ function formatTime(at: number): string {
 function SharedRow({
   whole = false,
   screen = false,
+  autoManaged = false,
   name,
   detail,
   level,
@@ -114,6 +117,7 @@ function SharedRow({
 }: {
   whole?: boolean
   screen?: boolean
+  autoManaged?: boolean
   name: string
   detail?: string
   level: GrantLevel
@@ -132,33 +136,46 @@ function SharedRow({
           </span>
         )}
       </span>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-label={t("level.change")}
-            className={cn(level === "control" && "text-tone-danger")}
-          >
-            {t(`level.${level === "control" ? "control" : "read"}`)}
-            <ChevronDown className="size-3" />
+      {autoManaged ? (
+        <span
+          className={cn(
+            "shrink-0 text-2xs font-medium",
+            level === "control" ? "text-tone-danger" : "text-primary-text"
+          )}
+        >
+          {t(`level.${level === "control" ? "control" : "read"}`)}
+        </span>
+      ) : (
+        <>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={t("level.change")}
+                className={cn(level === "control" && "text-tone-danger")}
+              >
+                {t(`level.${level === "control" ? "control" : "read"}`)}
+                <ChevronDown className="size-3" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-48">
+              {(["read", "control"] as const).map((option) => (
+                <DropdownMenuItem
+                  key={option}
+                  disabled={level === option}
+                  onSelect={() => onLevel(option)}
+                >
+                  {t(`level.${option}Long`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button size="xs" variant="ghost" onClick={() => onLevel("none")}>
+            {t("shared.stop")}
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-48">
-          {(["read", "control"] as const).map((option) => (
-            <DropdownMenuItem
-              key={option}
-              disabled={level === option}
-              onSelect={() => onLevel(option)}
-            >
-              {t(`level.${option}Long`)}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Button size="xs" variant="ghost" onClick={() => onLevel("none")}>
-        {t("shared.stop")}
-      </Button>
+        </>
+      )}
     </div>
   )
 }
@@ -183,6 +200,7 @@ function ComputerPopover() {
   const [open, setOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [resuming, setResuming] = useState(false)
   const {
     status,
     loading,
@@ -249,10 +267,27 @@ function ComputerPopover() {
     setStopping(true)
     try {
       await computerStop()
+      await refresh()
     } catch (e) {
       setError(toErrorMessage(e))
     } finally {
       if (aliveRef.current) setStopping(false)
+    }
+  }
+
+  const resumeAutoShare = async () => {
+    setResuming(true)
+    setError(null)
+    try {
+      // 后端恢复契约：先关闭再开启以解除本次运行暂停状态。
+      await setComputerAutoShareAll(false)
+      await setComputerAutoShareAll(true)
+      await refresh()
+    } catch (e) {
+      setError(toErrorMessage(e))
+      await refresh()
+    } finally {
+      if (aliveRef.current) setResuming(false)
     }
   }
 
@@ -266,6 +301,9 @@ function ComputerPopover() {
   const liveBackend = backend ?? status?.backend ?? null
   const codegLeaks = codegHoldsPermission(status)
   const permissions = status?.permissions
+  const autoShareAll = status?.autoShareAll === true
+  const autoSharePaused = status?.autoSharePaused === true
+  const autoShareActive = autoShareAll && !autoSharePaused
   const development = liveBackend?.peer === "development"
   const shortcut = stopKey?.active
     ? stopShortcutLabel(stopKey.active, isMac)
@@ -319,7 +357,7 @@ function ComputerPopover() {
             </button>
           </div>
 
-          {anyShared && (
+          {(anyShared || autoShareActive) && (
             <Button
               size="sm"
               variant="destructive"
@@ -334,6 +372,29 @@ function ComputerPopover() {
                 <kbd className="font-sans text-2xs opacity-80">{shortcut}</kbd>
               )}
             </Button>
+          )}
+
+          {autoShareActive && (
+            <div className="rounded-lg border border-primary/20 bg-primary-soft px-2 py-1.5 text-2xs text-primary-text">
+              {t("autoShare.active")}
+            </div>
+          )}
+
+          {autoShareAll && autoSharePaused && (
+            <div className="space-y-1.5 rounded-lg border border-tone-warning/30 bg-tone-warning/10 px-2 py-1.5 text-2xs text-tone-warning">
+              <p>{t("autoShare.paused")}</p>
+              {isLocalDesktop() && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="w-full"
+                  disabled={resuming}
+                  onClick={() => void resumeAutoShare()}
+                >
+                  {t("autoShare.resume")}
+                </Button>
+              )}
+            </div>
           )}
 
           {codegLeaks && (
@@ -442,6 +503,7 @@ function ComputerPopover() {
                   <SharedRow
                     key={a.appId}
                     whole
+                    autoManaged={autoShareActive}
                     name={a.appName}
                     detail={t("shared.wholeApp", { count: a.windows })}
                     level={a.level}
@@ -451,6 +513,7 @@ function ComputerPopover() {
                 {ownWindows.map((w) => (
                   <SharedRow
                     key={w.targetId}
+                    autoManaged={autoShareActive}
                     name={w.appName}
                     detail={w.title}
                     level={w.level}

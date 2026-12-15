@@ -13,13 +13,18 @@ vi.mock("@/lib/platform", () => ({
   },
 }))
 const transport = vi.hoisted(() => ({ call: vi.fn() }))
-vi.mock("@/lib/transport", () => ({ getTransport: () => transport }))
+const shellTransport = vi.hoisted(() => ({ call: vi.fn() }))
+vi.mock("@/lib/transport", () => ({
+  getTransport: () => transport,
+  getShellTransport: () => shellTransport,
+}))
 
 import {
   askComputerServed,
   computerAvailable,
   computerServerPlatform,
   resetComputerServedForTest,
+  setComputerAutoShareAll,
   useComputerAvailable,
 } from "./computer-api"
 
@@ -112,5 +117,28 @@ describe("computer use availability", () => {
     })
     await waitFor(() => expect(computerAvailable()).toBe(true))
     expect(transport.call).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("setComputerAutoShareAll", () => {
+  it("rejects non-local-desktop callers without calling transport", async () => {
+    platform.local = false
+    await expect(setComputerAutoShareAll(true)).rejects.toThrow(
+      "Auto-share all is only available on the local desktop"
+    )
+    expect(shellTransport.call).not.toHaveBeenCalled()
+    expect(transport.call).not.toHaveBeenCalled()
+  })
+
+  it("calls set_computer_auto_share_all through shell transport on local desktop", async () => {
+    platform.local = true
+    const expected = { enabled: true, autoShareAll: true }
+    shellTransport.call.mockResolvedValueOnce(expected)
+    await expect(setComputerAutoShareAll(true)).resolves.toEqual(expected)
+    expect(shellTransport.call).toHaveBeenCalledWith(
+      "set_computer_auto_share_all",
+      { enabled: true }
+    )
+    expect(transport.call).not.toHaveBeenCalled()
   })
 })

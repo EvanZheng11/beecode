@@ -6241,7 +6241,7 @@
     "refresh": "Actualiser",
     "tooltipShared": "Utilisation de l'ordinateur · {count, plural, one {# fenêtre partagée} other {# fenêtres partagées}}",
     "stop": "Arrêter le partage",
-    "stopHint": "Arrête immédiatement le partage de toutes les fenêtres et interrompt ce que font les agents. Partagez à nouveau une fenêtre quand vous voulez qu'ils reprennent.",
+    "stopHint": "Arrêter immédiatement le partage de toutes les fenêtres et interrompre les actions des agents. Si le partage automatique est activé, il reste en pause pour cette session jusqu’à reprise ou partage manuel.",
     "indicator": {
       "actOne": "Les agents peuvent agir sur {app}",
       "actMany": "Les agents peuvent agir sur {count, plural, one {# fenêtre} other {# fenêtres}}",
@@ -6325,7 +6325,7 @@
     },
     "picker": {
       "title": "Partager une fenêtre avec les agents",
-      "description": "Les agents de toutes les conversations peuvent lire les fenêtres que vous partagez, et cliquer et taper dans celles où vous les laissez agir. Le partage prend fin quand vous l'arrêtez, que la fenêtre se ferme ou qu'elle reste inutilisée pendant la durée définie dans les réglages.",
+      "description": "Les agents de toute conversation peuvent lire les fenêtres partagées et cliquer ou saisir dans celles autorisées au contrôle. En mode manuel, le partage cesse lorsque vous l’arrêtez, fermez la fenêtre ou dépassez le délai d’inactivité réglé.",
       "count": "{count, plural, one {# fenêtre} other {# fenêtres}}",
       "sharedCount": "{count, plural, one {# partagée} other {# partagées}}",
       "loading": "Chargement des fenêtres…",
@@ -6363,7 +6363,9 @@
       "skipped": "{count, plural, one {# fenêtre n'a pas pu être partagée ; elle a peut-être été fermée.} other {# fenêtres n'ont pas pu être partagées ; elles ont peut-être été fermées.}}",
       "unshareable": "{count, plural, one {# fenêtre ne peut pas être partagée} other {# fenêtres ne peuvent pas être partagées}}",
       "noneShareable": "Aucune de ces fenêtres ne peut être partagée.",
-      "codegWhy": "Les fenêtres de BeeCode ne sont jamais partagées : un agent capable de manipuler BeeCode pourrait approuver ses propres demandes ou se partager d'autres fenêtres. Il en va de même pour les autres instances de BeeCode."
+      "codegWhy": "Les fenêtres de BeeCode ne sont jamais partagées : un agent capable de manipuler BeeCode pourrait approuver ses propres demandes ou se partager d'autres fenêtres. Il en va de même pour les autres instances de BeeCode.",
+      "autoShareActive": "Le partage automatique de toutes les fenêtres disponibles est actif : les fenêtres éligibles sont automatiquement partagées en lecture et contrôle. Les commandes par fenêtre ou par application sont désactivées ; utilisez Arrêter le partage pour mettre en pause ou modifiez ce choix dans les Réglages.",
+      "autoSharePaused": "Le partage automatique est en pause pour cette exécution. Vous pouvez partager manuellement des fenêtres ou reprendre le partage automatique depuis la barre d’état ou les Réglages."
     },
     "settings": {
       "pageTitle": "Utilisation de l'ordinateur",
@@ -6405,7 +6407,7 @@
       "description": "Combien de temps une fenêtre reste partagée, quelles applications ne sont jamais partagées, le raccourci et la barre flottante qui arrêtent tout le partage d'un coup, et si les agents peuvent mettre une fenêtre au premier plan pour y agir.",
       "ttl": {
         "label": "Arrêter le partage des fenêtres inutilisées après",
-        "hint": "Une fenêtre partagée cesse de l'être quand aucun agent ne l'a lue pendant cette durée.",
+        "hint": "S’applique uniquement au partage manuel : une fenêtre partagée manuellement cesse de l’être si aucun agent ne l’a lue pendant cette durée.",
         "minutes": "{minutes} minutes",
         "never": "Jamais (jusqu'à ce que je l'arrête)"
       },
@@ -6460,14 +6462,14 @@
       },
       "delivery": {
         "label": "Mode de saisie par défaut",
-        "hint": "Comment les clics, le défilement, la saisie et les touches des agents atteignent une fenêtre quand ils ne demandent ni l'un ni l'autre. Arrière-plan laisse la fenêtre où elle est, et le pointeur et le clavier à vous ; Premier plan met la fenêtre devant à chaque action.",
-        "hintOff": "Toujours Arrière-plan tant que les agents ne peuvent pas mettre de fenêtres au premier plan.",
+        "hint": "Comment les clics, défilements, saisies et touches atteignent une fenêtre sans précision de l’agent. Arrière-plan (arrière-plan d’abord) : utilise d’abord les références d’éléments et l’affectation directe, ne passant au premier plan que si autorisé et confirmé non délivré ; Premier plan : met la fenêtre au premier plan pour les actions compatibles.",
+        "hintOff": "Mode arrière-plan strict : lorsque le passage au premier plan est interdit, les actions restent en arrière-plan et les saisies au premier plan, menus requis, restauration Linux et clics plein écran sont refusés sans bascule silencieuse.",
         "background": "Arrière-plan",
         "foreground": "Premier plan"
       },
       "launch": {
         "label": "Autoriser les agents à ouvrir des applications et à déplacer des fenêtres",
-        "hint": "Avec cette option, un agent peut lancer en arrière-plan une application installée — jamais BeeCode ni une des applications jamais partagées — et déplacer ou redimensionner une fenêtre sur laquelle vous le laissez agir. Lancer une application ne partage aucune de ses fenêtres : cela reste votre décision."
+        "hint": "Une fois activé, un agent peut lancer une application installée en arrière-plan (jamais BeeCode ni les applications exclues) et déplacer ou redimensionner une fenêtre autorisée. En mode manuel, le lancement ne partage aucune fenêtre ; avec le partage automatique activé, les nouvelles fenêtres éligibles sont partagées au prochain listage."
       },
       "clipboard": {
         "label": "Autoriser les agents à utiliser le presse-papiers",
@@ -6482,7 +6484,27 @@
       "saving": "Enregistrement…",
       "saved": "Réglages d'utilisation de l'ordinateur enregistrés",
       "saveFailed": "Impossible d'enregistrer les réglages d'utilisation de l'ordinateur",
-      "loadFailed": "Échec du chargement : {detail}"
+      "loadFailed": "Échec du chargement : {detail}",
+      "autoShareAll": {
+        "label": "Partager automatiquement toutes les fenêtres disponibles",
+        "hint": "Une fois activé, toutes les applications éligibles de cet ordinateur — y compris les fenêtres ouvertes ensuite — reçoivent automatiquement l’accès en lecture et contrôle sans confirmation par fenêtre (hors BeeCode et liste d’exclusion). L’arrêt du partage met seulement en pause pour l’exécution en cours ; un redémarrage de BeeCode le réactive selon ce réglage. Tant que l’interrupteur principal est éteint, tout partage est inactif.",
+        "confirmTitle": "Activer le partage automatique de toutes les fenêtres disponibles ?",
+        "confirmDescription": "Toutes les applications éligibles de cet ordinateur — fenêtres actuelles et futures — recevront automatiquement un accès en lecture et contrôle pour toute session disposant des outils ordinateur jusqu’à désactivation ou arrêt du partage (BeeCode et la liste d’exclusion restent exclus).",
+        "confirmAction": "Activer",
+        "cancel": "Annuler",
+        "saveFailed": "Impossible de mettre à jour le partage automatique",
+        "activeNotice": "Le partage automatique est actif : les fenêtres éligibles sont accordées automatiquement lorsque les agents listent les fenêtres.",
+        "pausedNotice": "Le partage automatique est en pause pour cette exécution (par exemple après un arrêt). Le redémarrage de BeeCode le réactivera, ou vous pouvez le reprendre maintenant ou le désactiver.",
+        "disabledMasterNotice": "L’interrupteur principal du contrôle de l’ordinateur est désactivé ; tout partage est inactif.",
+        "resume": "Reprendre le partage automatique",
+        "stop": "Arrêter et mettre en pause"
+      }
+    },
+    "autoShare": {
+      "active": "Partage automatique de toutes les fenêtres disponibles",
+      "paused": "Partage automatique en pause pour cette exécution (repris au redémarrage, ou reprenez maintenant)",
+      "resume": "Reprendre le partage automatique",
+      "resumeFailed": "Échec de la reprise du partage automatique"
     }
   },
   "LogsSettings": {

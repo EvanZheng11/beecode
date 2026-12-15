@@ -92,7 +92,9 @@ import { Switch } from "@/components/ui/switch"
 import { toErrorMessage } from "@/lib/app-error"
 import {
   computerServerPlatform,
+  computerStop,
   getComputerToolsSettings,
+  setComputerAutoShareAll,
   setComputerToolsPreferences,
   useComputerAvailable,
 } from "@/lib/computer/computer-api"
@@ -105,11 +107,13 @@ import {
   type StopShortcutProblem,
 } from "@/lib/computer/stop-shortcut"
 import {
+  COMPUTER_STATE_EVENT,
   COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT,
   type ComputerDelivery,
   type ComputerToolsSettings,
   type DefaultBlock,
 } from "@/lib/computer/types"
+import { useComputerStatus } from "@/lib/computer/use-computer-status"
 import { useComputerStopKey } from "@/lib/computer/use-stop-key"
 import { setShortcutRecorderArmed } from "@/lib/keyboard-shortcuts"
 import { isLocalDesktop, subscribe } from "@/lib/platform"
@@ -216,6 +220,10 @@ export function ComputerSettingsSection() {
   const [baseline, setBaseline] = useState<Values>(EMPTY)
   /** Whether computer use is on: the stop shortcut is held only then. */
   const [enabled, setEnabled] = useState(false)
+  /** 仅本地桌面：是否开启自动共享所有可用窗口。 */
+  const [autoShareAll, setAutoShareAll] = useState(false)
+  const [confirmAutoShare, setConfirmAutoShare] = useState(false)
+  const [autoShareBusy, setAutoShareBusy] = useState(false)
   /** The default blocklist as this platform names it. */
   const [defaults, setDefaults] = useState<DefaultBlock[]>([])
   // Read by the subscription below, which is set up once.
@@ -240,6 +248,7 @@ export function ComputerSettingsSection() {
         setValues(fromSettings(settings))
         setBaseline(fromSettings(settings))
         setEnabled(settings.enabled)
+        setAutoShareAll(settings.autoShareAll ?? false)
       }
       setDefaults(settings.blocklistDefaults)
       setLoaded(true)
@@ -322,6 +331,7 @@ export function ComputerSettingsSection() {
         }))
         setBaseline(next)
         setEnabled(remote.enabled)
+        setAutoShareAll(remote.autoShareAll ?? false)
         setDefaults(remote.blocklistDefaults)
         setLoaded(true)
         setLoadError(null)
@@ -365,6 +375,79 @@ export function ComputerSettingsSection() {
   // app's alone — a server has neither, its Stop is in this panel.
   const available = useComputerAvailable()
   const desktopHere = isLocalDesktop()
+  const { status: runtimeStatus, refresh: refreshStatus } = useComputerStatus(
+    desktopHere && enabled && autoShareAll
+  )
+  const autoSharePaused = runtimeStatus?.autoSharePaused === true
+
+  useEffect(() => {
+    if (!desktopHere) return
+    let disposed = false
+    let unsubscribe: (() => void) | undefined
+    void subscribe(COMPUTER_STATE_EVENT, () => {
+      if (!disposed) void refreshStatus()
+    })
+      .then((fn) => {
+        if (disposed) fn()
+        else unsubscribe = fn
+      })
+      .catch(() => {})
+    return () => {
+      disposed = true
+      unsubscribe?.()
+    }
+  }, [desktopHere, refreshStatus])
+
+  const applyAutoShareAll = useCallback(
+    async (next: boolean) => {
+      setAutoShareBusy(true)
+      try {
+        const updated = await setComputerAutoShareAll(next)
+        setAutoShareAll(updated.autoShareAll ?? next)
+        setEnabled(updated.enabled)
+        await refreshStatus()
+      } catch (e) {
+        toast.error(t("autoShareAll.saveFailed"), {
+          description: toErrorMessage(e),
+        })
+      } finally {
+        setAutoShareBusy(false)
+        setConfirmAutoShare(false)
+      }
+    },
+    [refreshStatus, t]
+  )
+
+  const resumeAutoShare = useCallback(async () => {
+    setAutoShareBusy(true)
+    try {
+      // 后端恢复契约：先关闭自动共享再重新打开，以解除本次运行暂停状态。
+      await setComputerAutoShareAll(false)
+      const updated = await setComputerAutoShareAll(true)
+      setAutoShareAll(updated.autoShareAll ?? true)
+      setEnabled(updated.enabled)
+      await refreshStatus()
+    } catch (e) {
+      toast.error(t("autoShareAll.saveFailed"), {
+        description: toErrorMessage(e),
+      })
+      await refreshStatus()
+    } finally {
+      setAutoShareBusy(false)
+    }
+  }, [refreshStatus, t])
+
+  const stopAutoShare = useCallback(async () => {
+    setAutoShareBusy(true)
+    try {
+      await computerStop()
+      await refreshStatus()
+    } catch (e) {
+      toast.error(t("saveFailed"), { description: toErrorMessage(e) })
+    } finally {
+      setAutoShareBusy(false)
+    }
+  }, [refreshStatus, t])
   // The entire screen is offered on macOS and Windows: Linux has no one list
   // of every window on it to judge them by. The machine is the server's,
   // where a server shares its screen — not the one this page shows on.
@@ -447,6 +530,93 @@ export function ComputerSettingsSection() {
             )}
           </span>
         </SettingsError>
+      )}
+
+      {desktopHere && (
+        <AlertDialog open={confirmAutoShare} onOpenChange={setConfirmAutoShare}>
+          <SettingCard>
+            <SettingRow
+              icon={ScreenShare}
+              title={t("autoShareAll.label")}
+              description={t("autoShareAll.hint")}
+              htmlFor="computer-auto-share-all"
+              control={
+                <Switch
+                  id="computer-auto-share-all"
+                  checked={autoShareAll}
+                  onCheckedChange={(next) => {
+                    if (next) setConfirmAutoShare(true)
+                    else void applyAutoShareAll(false)
+                  }}
+                  disabled={!loaded || autoShareBusy}
+                />
+              }
+            >
+              {autoShareAll && !enabled && (
+                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  {t("autoShareAll.disabledMasterNotice")}
+                </p>
+              )}
+              {autoShareAll && enabled && autoSharePaused && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-tone-warning/30 bg-tone-warning/10 px-3 py-2 text-xs text-tone-warning">
+                  <span className="min-w-0 flex-1">
+                    {t("autoShareAll.pausedNotice")}
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={autoShareBusy}
+                    onClick={() => void resumeAutoShare()}
+                  >
+                    {t("autoShareAll.resume")}
+                  </Button>
+                </div>
+              )}
+              {autoShareAll && enabled && !autoSharePaused && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary-soft px-3 py-2 text-xs text-primary-text">
+                  <span className="min-w-0 flex-1">
+                    {t("autoShareAll.activeNotice")}
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={autoShareBusy}
+                    onClick={() => void stopAutoShare()}
+                  >
+                    {t("autoShareAll.stop")}
+                  </Button>
+                </div>
+              )}
+            </SettingRow>
+          </SettingCard>
+
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {t("autoShareAll.confirmTitle")}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("autoShareAll.confirmDescription")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={autoShareBusy}>
+                {t("autoShareAll.cancel")}
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={autoShareBusy}
+                onClick={(e) => {
+                  e.preventDefault()
+                  void applyAutoShareAll(true)
+                }}
+              >
+                {t("autoShareAll.confirmAction")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
 
       <SettingCard>
