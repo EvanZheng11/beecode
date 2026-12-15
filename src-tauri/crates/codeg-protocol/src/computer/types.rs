@@ -582,6 +582,61 @@ impl ActDelivery {
     }
 }
 
+/// macOS 后台输入时，每段普通文本和每个换行或制表键分别投递。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextPiece<'a> {
+    Text(&'a str),
+    Key(&'static str),
+}
+
+/// 返回需要逐段投递的输入。CRLF 只发送一次回车。
+pub fn typing_pieces(
+    text: &str,
+    platform: crate::computer::keys::Platform,
+    mode: ActDelivery,
+) -> Result<Option<Vec<TextPiece<'_>>>, String> {
+    const MAX_PIECES: usize = 256;
+    if platform != crate::computer::keys::Platform::Mac
+        || mode != ActDelivery::Background
+        || !text.contains(['\n', '\r', '\t'])
+    {
+        return Ok(None);
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let key = match bytes[i] {
+            b'\n' | b'\r' => Some("return"),
+            b'\t' => Some("tab"),
+            _ => None,
+        };
+        if let Some(key) = key {
+            if start < i {
+                out.push(TextPiece::Text(&text[start..i]));
+            }
+            out.push(TextPiece::Key(key));
+            if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                i += 1;
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        out.push(TextPiece::Text(&text[start..]));
+    }
+    if out.len() > MAX_PIECES {
+        return Err(format!(
+            "That text has too many line breaks and tabs to type in one call here: each goes \
+             as a key of its own, and at most {MAX_PIECES} runs of text and keys go in one \
+             call. Nothing was typed; send it in parts of fewer lines."
+        ));
+    }
+    Ok(Some(out))
+}
+
 /// What one action on a shared window did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

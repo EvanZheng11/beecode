@@ -63,7 +63,8 @@ use codeg_protocol::computer::protocol::{
     WindowPoint,
 };
 use codeg_protocol::computer::types::{
-    ActDelivery, ActEffect, ActRoute, PointerButton, Rect, ScrollDirection, ScrollUnit,
+    typing_pieces, ActDelivery, ActEffect, ActRoute, PointerButton, Rect, ScrollDirection, ScrollUnit,
+    TextPiece,
 };
 
 /// Everything but typing: one click, one key, one value.
@@ -691,8 +692,10 @@ pub async fn act(
             let mut key = args.clone();
             deliverable.check()?;
             keys_free(mode, held_modifiers)?;
-            let typed = if breaks_go_as_keys(platform, mode) && text.contains(BREAKS) {
-                type_in_pieces(driver, &args, text, mode, deliverable, web).await?
+            let typed = if let Some(pieces) = typing_pieces(text, platform, mode)
+                .map_err(|note| HelperError::new(HelperErrorCode::ActionFailed, note))?
+            {
+                type_in_pieces(driver, &args, pieces, mode, deliverable, web).await?
             } else {
                 args["text"] = json!(text);
                 type_text(driver, args, mode, web).await?
@@ -1112,99 +1115,19 @@ async fn type_text(
     typed(&result, mode, web)
 }
 
-/// The characters that are keys, not text: a line break and a tab.
-const BREAKS: [char; 3] = ['\n', '\r', '\t'];
-
-/// The most pieces one text is typed in ([`type_in_pieces`]): each is a call
-/// of its own, and one request to the helper must end in a few minutes.
-const MAX_PIECES: usize = 256;
-
 /// How long typing a text in pieces goes on before what is left is not sent:
 /// under the bound codeg holds a request to, with a piece's own time to spare.
 const PIECES_DEADLINE: Duration = Duration::from_secs(120);
 
-/// Whether line breaks and tabs in a text go as the return and tab keys
-/// between runs of text without them, rather than inside the text: on macOS
-/// in the background. There the driver first inserts the text through
-/// Accessibility, and when the field's value then does not hold it word for
-/// word — as no single-line field holds a line break — it types the whole
-/// text again as keys, line breaks pressed as return: the text twice, and a
-/// submit in between. Its keys, at the front and on the other platforms,
-/// press a line break as return already.
-fn breaks_go_as_keys(platform: Platform, mode: ActDelivery) -> bool {
-    platform == Platform::Mac && mode == ActDelivery::Background
-}
-
-/// One part of a text typed in pieces: a run of text, or a key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Piece<'a> {
-    Text(&'a str),
-    Key(&'static str),
-}
-
-/// `text` cut at its line breaks and tabs: the runs between them, and each
-/// one as its key — a CR LF pair is one line break.
-fn pieces(text: &str) -> Vec<Piece<'_>> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        let key = match bytes[i] {
-            b'\n' | b'\r' => Some("return"),
-            b'\t' => Some("tab"),
-            _ => None,
-        };
-        if let Some(key) = key {
-            if start < i {
-                out.push(Piece::Text(&text[start..i]));
-            }
-            out.push(Piece::Key(key));
-            if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
-                i += 1;
-            }
-            start = i + 1;
-        }
-        i += 1;
-    }
-    if start < bytes.len() {
-        out.push(Piece::Text(&text[start..]));
-    }
-    out
-}
-
-/// `text`'s [`pieces`], when there are at most [`MAX_PIECES`] of them.
-fn pieces_in_reach(text: &str) -> Result<Vec<Piece<'_>>, HelperError> {
-    let pieces = pieces(text);
-    if pieces.len() > MAX_PIECES {
-        return Err(HelperError::new(
-            HelperErrorCode::ActionFailed,
-            format!(
-                "That text has too many line breaks and tabs to type in one call here: each goes \
-                 as a key of its own, and at most {MAX_PIECES} runs of text and keys go in one \
-                 call. Nothing was typed; send it in parts of fewer lines."
-            ),
-        ));
-    }
-    Ok(pieces)
-}
-
-/// Type `text` as its [`pieces`], into the element `base` names: each run
-/// with `type_text`, each line break or tab with `press_key`, one after the
-/// other and each held to what must still hold at its own moment. What
-/// they did is as sure as the least sure of them; one that fails after
-/// others went in says so — what came before it is in the field. A text of
-/// more than [`MAX_PIECES`] is refused before any of it goes, and one still
-/// going after [`PIECES_DEADLINE`] stops there.
+/// 逐段发送已校验的输入，每一步复查授权，保留部分送达的结果。
 async fn type_in_pieces(
     driver: &DriverProc,
     base: &Value,
-    text: &str,
+    pieces: Vec<TextPiece<'_>>,
     mode: ActDelivery,
     deliverable: &Delivery,
     web: bool,
 ) -> Result<RawAct, HelperError> {
-    let pieces = pieces_in_reach(text)?;
     let started = tokio::time::Instant::now();
     let mut sent: Option<RawAct> = None;
     for piece in pieces {
@@ -1221,12 +1144,12 @@ async fn type_in_pieces(
         let step = match ready {
             Err(e) => Err(e),
             Ok(()) => match piece {
-                Piece::Text(run) => {
+                TextPiece::Text(run) => {
                     let mut args = base.clone();
                     args["text"] = json!(run);
                     type_text(driver, args, mode, web).await
                 }
-                Piece::Key(key) => {
+                TextPiece::Key(key) => {
                     let mut args = base.clone();
                     args["key"] = json!(key);
                     one(driver, "press_key", args, mode, ACT_TIMEOUT).await
@@ -2780,12 +2703,9 @@ mod tests {
     /// type it twice — a CR LF pair as one return.
     #[test]
     fn breaks_in_a_text_are_its_keys() {
-        use Piece::{Key, Text};
-        assert!(breaks_go_as_keys(Platform::Mac, ActDelivery::Background));
-        assert!(!breaks_go_as_keys(Platform::Mac, ActDelivery::Foreground));
-        for platform in [Platform::Windows, Platform::Linux] {
-            assert!(!breaks_go_as_keys(platform, ActDelivery::Background));
-        }
+        use TextPiece::{Key, Text};
+        let split = |text| typing_pieces(text, Platform::Mac, ActDelivery::Background);
+        let pieces = |text| split(text).unwrap().unwrap();
         assert_eq!(
             pieces("first\nsecond"),
             vec![Text("first"), Key("return"), Text("second")]
@@ -2808,16 +2728,18 @@ mod tests {
             pieces("中文\t—é"),
             vec![Text("中文"), Key("tab"), Text("—é")]
         );
-        assert_eq!(pieces("plain"), vec![Text("plain")]);
-        assert!(!"plain".contains(BREAKS));
-        assert!("a\tb".contains(BREAKS));
-        // As many as one call may hold, and no more: refused before any goes.
-        let most = "x\n".repeat(MAX_PIECES / 2);
-        assert_eq!(pieces_in_reach(&most).unwrap().len(), MAX_PIECES);
+        assert_eq!(split("plain"), Ok(None));
+        let most = "x\n".repeat(128);
+        assert_eq!(pieces(&most).len(), 256);
         let more = format!("{most}x");
-        let e = pieces_in_reach(&more).unwrap_err();
-        assert_eq!(e.code, HelperErrorCode::ActionFailed);
-        assert!(e.message.contains("Nothing was typed"), "{}", e.message);
+        assert!(split(&more).unwrap_err().contains("Nothing was typed"));
+        for (platform, mode) in [
+            (Platform::Mac, ActDelivery::Foreground),
+            (Platform::Windows, ActDelivery::Background),
+            (Platform::Linux, ActDelivery::Background),
+        ] {
+            assert_eq!(typing_pieces(&more, platform, mode), Ok(None));
+        }
     }
 
     /// A text field's value is not set in the Finder — on a file's name the
