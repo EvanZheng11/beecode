@@ -174,6 +174,9 @@ pub struct SharedWindow {
     /// Shared with its whole application ([`SharedApp`]), not on its own.
     #[serde(default)]
     pub whole_app: bool,
+    /// 当前生效的是长期应用授权，而非手动或全局共享。
+    #[serde(default)]
+    pub remembered: bool,
     /// The share of that application, when it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
@@ -699,15 +702,11 @@ impl TargetTable {
                     .flatten();
                 let current = entry.grant.as_ref().map(|grant| (grant.scope, grant.level));
                 if let Some(level) = remembered {
+                    if let Some(app) = AppIdentity::of(entry) {
+                        apps.remove(&app);
+                    }
                     if current != Some((GrantScope::RememberedWindow, level)) {
-                        ended.extend(Self::revoke_entry(entry, GrantChange::Revoked));
-                        ended.extend(Self::grant_with(
-                            entry,
-                            &ComputerGrant {
-                                scope: GrantScope::RememberedWindow,
-                                ..ComputerGrant::new(level, now)
-                            },
-                        ));
+                        Self::replace_grant(entry, Some(level), now, &mut ended);
                     }
                     continue;
                 }
@@ -916,6 +915,14 @@ impl TargetTable {
                 None => return Err(ShareError::NoSuchTarget),
             },
         };
+        if entries.values().any(|e| {
+            e.grant
+                .as_ref()
+                .is_some_and(|g| g.scope == GrantScope::RememberedWindow)
+                && AppIdentity::of(e).as_ref() == Some(&identity)
+        }) {
+            return Err(ShareError::AppShared);
+        }
         if level == GrantLevel::None {
             return Ok(Self::end_app(
                 entries,
@@ -952,11 +959,6 @@ impl TargetTable {
             .values_mut()
             .filter(|e| !e.gone && (e.grant.is_some() || e.worth_listing()))
             .filter(|e| AppIdentity::of(e).as_ref() == Some(&identity))
-            .filter(|e| {
-                !e.grant
-                    .as_ref()
-                    .is_some_and(|g| g.scope == GrantScope::RememberedWindow)
-            })
             .filter_map(|e| Self::grant_with(e, &share.grant))
             .collect();
         Ok(AppChange {
@@ -1170,8 +1172,62 @@ impl TargetTable {
         }
     }
 
-    /// The window is not the one that was shared any more (it closed, or its
-    /// process is gone). Ends its grant, if it had one.
+    /// 只复制候选进程，文件核验在目标表锁外进行。
+    pub fn remember_candidates(&self, key: &str) -> Vec<RawApp> {
+        self.lock()
+            .entries
+            .values()
+            .filter(|e| !e.gone && e.worth_listing() && e.app.key() == Some(key))
+            .filter(|e| {
+                e.identity.content.is_none()
+                    && e.identity.pid == e.app.pid
+                    && e.identity.started_at == e.app.started_at
+            })
+            .map(|e| e.app.clone())
+            .collect()
+    }
+
+    /// 保存时一次性取代旧单窗和整应用授权；身份失效的窗口只撤不授。
+    pub fn replace_with_remembered(
+        &self,
+        key: &str,
+        now: i64,
+        verified_level: impl Fn(&TargetEntry) -> Option<GrantLevel>,
+    ) -> AppChange {
+        let mut inner = self.lock();
+        if inner.screen.is_some() {
+            return AppChange::default();
+        }
+        let count = inner.apps.len();
+        inner.apps.retain(|app, _| app.key != key);
+        let mut changes = AppChange {
+            app_changed: count != inner.apps.len(),
+            windows: Vec::new(),
+        };
+        for entry in inner.entries.values_mut() {
+            if !entry.gone && entry.app.key() == Some(key) && entry.worth_listing() {
+                Self::replace_grant(entry, verified_level(entry), now, &mut changes.windows);
+            }
+        }
+        changes
+    }
+
+    fn replace_grant(
+        entry: &mut TargetEntry,
+        level: Option<GrantLevel>,
+        now: i64,
+        changes: &mut Vec<ComputerGrantPayload>,
+    ) {
+        changes.extend(Self::revoke_entry(entry, GrantChange::Revoked));
+        if let Some(level) = level {
+            let grant = ComputerGrant {
+                scope: GrantScope::RememberedWindow,
+                ..ComputerGrant::new(level, now)
+            };
+            changes.extend(Self::grant_with(entry, &grant));
+        }
+    }
+
     pub fn revoke_remembered(
         &self,
         change: GrantChange,
@@ -1568,6 +1624,7 @@ impl TargetTable {
                     granted_at: grant.granted_at,
                     last_used_at: grant.last_used_at,
                     whole_app: grant.scope == GrantScope::App,
+                    remembered: grant.scope == GrantScope::RememberedWindow,
                     app_id: (grant.scope == GrantScope::App)
                         .then(|| AppIdentity::of(e))
                         .flatten()
@@ -3547,6 +3604,61 @@ mod tests {
             ended.iter().map(|p| p.change).collect::<Vec<_>>(),
             vec![GrantChange::Expired]
         );
+    }
+
+    #[test]
+    fn remembered_read_never_restores_manual_control() {
+        for whole_app in [false, true] {
+            let table = TargetTable::new();
+            let windows = [window(10, 111, 1, "first"), window(10, 111, 2, "second")];
+            let listed = table.observe(&windows, None).0;
+            let id = &listed[0].target_id;
+            if whole_app {
+                share_app(&table, AppTarget::Window(id), GrantLevel::Control).unwrap();
+            } else {
+                share(&table, id, GrantLevel::Control);
+            }
+            let ticket = table
+                .begin_read(id, 2_000, None, &me(), &Blocklist::new(&[]))
+                .unwrap();
+            let key = listed[0].app.key().unwrap();
+            assert_eq!(table.remember_candidates(key).len(), 2);
+            let change = table.replace_with_remembered(key, 3_000, |_| Some(GrantLevel::Read));
+            assert_eq!(change.app_changed, whole_app);
+            assert_eq!(finish(&table, &ticket), Err(ReadRefusal::GrantRequired));
+            assert!(!table.window_controlled(id, ticket.epoch));
+            assert_eq!(table.shared().len(), 2);
+            assert!(table
+                .shared()
+                .iter()
+                .all(|w| w.remembered && !w.whole_app && w.level == GrantLevel::Read));
+            assert!(matches!(
+                share_app(&table, AppTarget::Window(id), GrantLevel::Control),
+                Err(ShareError::AppShared)
+            ));
+            assert!(table.shared_apps().is_empty());
+            table.revoke_remembered(GrantChange::Revoked, |_| true);
+            table.observe(&windows, None);
+            assert!(table.shared().is_empty());
+            assert!(table.shared_apps().is_empty());
+        }
+    }
+
+    #[test]
+    fn remembered_identity_mismatch_allows_manual_sharing() {
+        let table = TargetTable::new();
+        let windows = [window(10, 111, 1, "first")];
+        let id = &table.observe(&windows, None).0[0].target_id;
+        share_app(&table, AppTarget::Window(id), GrantLevel::Control).unwrap();
+        table.observe_with_remembered(&windows, None, None, 3_000, |_| Some(GrantLevel::Read));
+        assert!(table.shared_apps().is_empty());
+        table.observe_with_remembered(&windows, None, None, 4_000, |_| None);
+        assert!(table.shared().is_empty());
+        share(&table, id, GrantLevel::Control);
+        assert!(!table.shared()[0].remembered);
+        share_app(&table, AppTarget::Window(id), GrantLevel::Control).unwrap();
+        assert!(table.shared()[0].whole_app);
+        assert!(!table.shared()[0].remembered);
     }
 
     #[test]

@@ -110,6 +110,7 @@ use crate::web::event_bridge::{EventEmitter, WebEventBroadcaster};
 
 mod batch;
 pub(crate) mod remembered_apps;
+use remembered_apps::VerifiedImages;
 
 #[cfg(feature = "tauri-runtime")]
 pub(crate) mod window_sharing;
@@ -421,13 +422,19 @@ const AUTO_SHARE_MANUAL_NOTE: &str =
 const AUTO_SHARE_PAUSED_NOTE: &str =
     "Automatic window sharing is paused. Choose “Resume auto-share” in BeeCode settings to resume.";
 
+struct PendingGrant {
+    key: String,
+    images: VerifiedImages,
+    stop: u64,
+}
+
 /// What a share is decided by: see `ComputerService::policy`.
 struct SharingPolicy {
     enabled: bool,
     auto_share_all: bool,
     auto_share_paused: bool,
     remembered_apps: Vec<RememberedApp>,
-    remember_pending: bool,
+    remember_pending: Option<PendingGrant>,
     grant_ttl: Option<Duration>,
     switched_off: u64,
     /// The entire screen may be shared.
@@ -446,7 +453,7 @@ impl SharingPolicy {
             } else {
                 Vec::new()
             },
-            remember_pending: false,
+            remember_pending: None,
             grant_ttl: config.grant_ttl,
             switched_off: config.switched_off,
             screen_enabled: config.screen_enabled,
@@ -457,7 +464,7 @@ impl SharingPolicy {
     fn update(&mut self, config: &ComputerToolsConfig, local_desktop: bool) -> bool {
         let mut next = Self::of(config, local_desktop);
         let mode_changed = next.auto_share_all != self.auto_share_all;
-        next.remember_pending = self.remember_pending;
+        next.remember_pending = self.remember_pending.take();
         next.auto_share_paused = next.has_automatic_sharing() && self.auto_share_paused;
         let before = self.blocklist.entries();
         let after = next.blocklist.entries();
@@ -475,7 +482,7 @@ impl SharingPolicy {
     }
 
     fn has_automatic_sharing(&self) -> bool {
-        self.auto_share_all || !self.remembered_apps.is_empty() || self.remember_pending
+        self.auto_share_all || !self.remembered_apps.is_empty() || self.remember_pending.is_some()
     }
 
     fn pause_auto_share(&mut self) -> bool {
@@ -484,16 +491,38 @@ impl SharingPolicy {
         changed
     }
 
-    fn remembered_level(&self, entry: &TargetEntry, me: &SelfIdentity) -> Option<GrantLevel> {
+    fn remembered(&self, key: &str) -> Option<&RememberedApp> {
         if self.auto_share_all || self.auto_share_paused || !self.enabled {
             return None;
         }
-        let key = entry.app.key()?;
-        let remembered = self.remembered_apps.iter().find(|app| app.key == key)?;
+        self.remembered_apps.iter().find(|app| app.key == key)
+    }
+
+    fn remembered_level(
+        &self,
+        entry: &TargetEntry,
+        me: &SelfIdentity,
+        images: &VerifiedImages,
+    ) -> Option<GrantLevel> {
+        let remembered = self.remembered(entry.app.key()?)?;
         grantable(&entry.app, me, &self.blocklist).ok()?;
-        (remembered_apps::executable_identity(entry).as_ref()
-            == Some(&remembered.executable_identity))
-        .then_some(remembered.level)
+        (images.current(entry)? == remembered.executable_identity).then_some(remembered.level)
+    }
+
+    // 保存成功才替换旧授权。停止后建立的临时授权不能被迟到的写入覆盖。
+    fn apply_saved_grant(
+        &self,
+        pending: &PendingGrant,
+        stop: u64,
+        targets: &TargetTable,
+        me: &SelfIdentity,
+    ) -> AppChange {
+        if pending.stop != stop || self.remembered(&pending.key).is_none() {
+            return AppChange::default();
+        }
+        targets.replace_with_remembered(&pending.key, now_ms(), |entry| {
+            self.remembered_level(entry, me, &pending.images)
+        })
     }
 }
 
@@ -770,15 +799,22 @@ impl ComputerService {
         after: &ComputerToolsConfig,
     ) -> Option<u64> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-        let (mode_changed, remembered_changed, fence) = {
+        let (mode_changed, remembered_changed, fence, pending) = {
             let mut policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
             let was_auto = policy.auto_share_all;
-            let remembered_changed =
-                self.local_desktop && before.remembered_apps != after.remembered_apps;
             let fence = policy.update(after, self.local_desktop);
-            (was_auto != policy.auto_share_all, remembered_changed, fence)
+            let pending = policy.remember_pending.take();
+            let remembered_changed = self.local_desktop
+                && (pending.is_some() || before.remembered_apps != after.remembered_apps);
+            (
+                was_auto != policy.auto_share_all,
+                remembered_changed,
+                fence || remembered_changed,
+                pending,
+            )
         };
         let went_off = before.enabled && !after.enabled;
+        let previous_stop = self.stop_count();
         let stop = fence.then(|| self.invalidate_pending_operations());
         let ended = if went_off || mode_changed {
             #[cfg(feature = "tauri-runtime")]
@@ -795,12 +831,21 @@ impl ComputerService {
             if remembered_changed {
                 #[cfg(feature = "tauri-runtime")]
                 self.cancel_share_request();
+                if let Some(saved) = &pending {
+                    let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+                    ended.absorb(policy.apply_saved_grant(
+                        saved,
+                        previous_stop,
+                        &self.targets,
+                        &self.me,
+                    ));
+                }
                 ended
                     .windows
                     .extend(self.targets.revoke_remembered(GrantChange::Revoked, |key| {
                         let prior = before.remembered_apps.iter().find(|app| app.key == key);
                         let next = after.remembered_apps.iter().find(|app| app.key == key);
-                        prior != next
+                        prior != next && pending.as_ref().is_none_or(|saved| saved.key != key)
                     }));
             }
             if !after.screen_enabled {
@@ -1053,6 +1098,25 @@ impl ComputerService {
         self.stop_count() != stop
     }
 
+    // 核验可能读取整个文件或调用系统签名服务，不能持有授权、策略或目标表锁。
+    fn verify_target(&self, target_id: &str) -> VerifiedImages {
+        let mut images = VerifiedImages::default();
+        if let Some(entry) = self.targets.get(target_id) {
+            let needed = {
+                let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+                !entry.gone
+                    && entry
+                        .app
+                        .key()
+                        .is_some_and(|key| policy.remembered(key).is_some())
+            };
+            if needed {
+                images.verify(&entry.app);
+            }
+        }
+        images
+    }
+
     /// Share a window, unless computer use is off or the person has pressed
     /// Stop since the share began (`since`) — decided under the same lock a
     /// Stop and a settings change take to revoke, so no share lands between
@@ -1063,6 +1127,7 @@ impl ComputerService {
         level: GrantLevel,
         since: u64,
     ) -> Result<Option<ComputerGrantPayload>, AppCommandError> {
+        let images = self.verify_target(target_id);
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
         if policy.auto_share_active() {
@@ -1082,7 +1147,7 @@ impl ComputerService {
         }
         if self.targets.shared_screen().is_none()
             && self.targets.get(target_id).is_some_and(|entry| {
-                !entry.gone && policy.remembered_level(&entry, &self.me).is_some()
+                !entry.gone && policy.remembered_level(&entry, &self.me, &images).is_some()
             })
         {
             return Err(AppCommandError::configuration_invalid(
@@ -1377,7 +1442,9 @@ impl ComputerService {
                 });
             }
         };
-        self.check_identity(&ticket.target_id, &ticket.identity)?;
+        let images = self.verify_target(target_id);
+        let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+        self.check_ticket(target_id, &ticket.identity, ticket.epoch, stop, &images)?;
         Ok(Admitted {
             ticket,
             switched_off: config.switched_off,
@@ -1401,20 +1468,7 @@ impl ComputerService {
         let content_changed = identity
             .content
             .is_some_and(|run| process_start(run.pid) != Some(run.started_at));
-        let executable_changed = self.targets.get(target_id).is_some_and(|entry| {
-            entry
-                .grant
-                .as_ref()
-                .is_some_and(|g| g.scope == GrantScope::RememberedWindow)
-                && self
-                    .policy
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remembered_level(&entry, &self.me)
-                    .is_none()
-        });
-        if process_start(identity.pid) != Some(started_at) || content_changed || executable_changed
-        {
+        if process_start(identity.pid) != Some(started_at) || content_changed {
             let ended: Vec<_> = self.targets.target_changed(target_id).into_iter().collect();
             self.announce(&ended);
             return Err(Refusal::failed(
@@ -1423,6 +1477,41 @@ impl ComputerService {
             ));
         }
         Ok(started_at)
+    }
+
+    // 调用方持有 grant_gate。迟到的核验不应撤掉换发后的新授权。
+    fn check_ticket(
+        &self,
+        target_id: &str,
+        identity: &WindowIdentity,
+        epoch: u64,
+        stop: u64,
+        images: &VerifiedImages,
+    ) -> Result<u64, Refusal> {
+        if self.stopped_since(stop) {
+            return Err(stopped());
+        }
+        let refused = || Refusal::refused(ERROR_GRANT_REQUIRED, grant_required_note(target_id));
+        let entry = self
+            .targets
+            .get(target_id)
+            .filter(|e| !e.gone && e.identity == *identity && e.epoch == epoch)
+            .ok_or_else(refused)?;
+        let grant = entry.grant.as_ref().ok_or_else(refused)?;
+        let started = self.check_identity(target_id, identity)?;
+        if grant.scope == GrantScope::RememberedWindow {
+            let level = self
+                .policy
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .remembered_level(&entry, &self.me, images);
+            if level != Some(grant.level) {
+                let ended: Vec<_> = self.targets.target_changed(target_id).into_iter().collect();
+                self.announce(&ended);
+                return Err(refused());
+            }
+        }
+        Ok(started)
     }
 
     /// Step 4's second half: steps 1–3 again, against what the read began
@@ -1435,17 +1524,18 @@ impl ComputerService {
             return Err(stopped());
         }
         let config = self.usable().await?;
+        let images = self.verify_target(&ticket.target_id);
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-        if self.stopped_since(admitted.stop) {
-            return Err(stopped());
-        }
+        self.check_ticket(
+            &ticket.target_id,
+            &ticket.identity,
+            ticket.epoch,
+            admitted.stop,
+            &images,
+        )?;
         if config.switched_off != admitted.switched_off {
             return Err(refused());
         }
-        // Whatever process holds the pid now is the one the helper just read:
-        // if it is not the one the window was shared from, neither is what
-        // was read.
-        self.check_identity(&ticket.target_id, &ticket.identity)?;
         let blocklist = blocklist_of(&config);
         match self.targets.finish_read(ticket, &self.me, &blocklist, mark) {
             Ok(generation) => Ok(generation),
@@ -1518,6 +1608,27 @@ impl ComputerService {
         stop: u64,
         switched_off: u64,
     ) -> Result<(Vec<TargetEntry>, Blocklist), Refusal> {
+        let candidates: Vec<_> = {
+            let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+            windows
+                .iter()
+                .filter(|w| {
+                    w.content.is_none()
+                        && w.pid == w.app.pid
+                        && w.app
+                            .key()
+                            .is_some_and(|key| policy.remembered(key).is_some())
+                        && grantable(&w.app, &self.me, &policy.blocklist).is_ok()
+                })
+                .collect()
+        };
+        let mut images = VerifiedImages::default();
+        for window in candidates {
+            if self.stopped_since(stop) {
+                return Err(stopped());
+            }
+            images.verify(&window.app);
+        }
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
         if self.stopped_since(stop) {
@@ -1536,7 +1647,7 @@ impl ComputerService {
         let (entries, changes) =
             self.targets
                 .observe_with_remembered(windows, pid, auto, now, |entry| {
-                    policy.remembered_level(entry, &self.me)
+                    policy.remembered_level(entry, &self.me, &images)
                 });
         self.announce(&changes);
         Ok((entries, policy.blocklist.clone()))
@@ -1921,25 +2032,24 @@ impl ComputerService {
                 reshared_note(target_id),
             ));
         }
-        let started_at = self.check_identity(target_id, &ticket.identity)?;
+        let images = self.verify_target(target_id);
         let aim = ticket.aim;
         // Against the settings as they are now: the front turned off since
         // the last press stops the next.
         let delivery = delivery_for(request, requested, &config)?;
         // The grant was looked at after `stop` was counted, so a Stop in
         // between either revoked it above or shows here.
-        {
+        let started_at = {
             let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-            if self.stopped_since(stop) {
-                return Err(stopped());
-            }
+            let started = self.check_ticket(target_id, &ticket.identity, epoch, stop, &images)?;
             if !self.targets.window_controlled(target_id, epoch) {
                 return Err(Refusal::refused(
                     ERROR_GRANT_REQUIRED,
                     reshared_note(target_id),
                 ));
             }
-        }
+            started
+        };
         let clipboard = ClipboardUse {
             track: copies(request),
             // Only for what could paste: the helper reads the clipboard's
@@ -2591,6 +2701,7 @@ pub struct PickerWindow {
     pub level: GrantLevel,
     /// Shared with its whole application, not on its own.
     pub whole_app: bool,
+    pub remembered: bool,
     /// That application's share, when it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
@@ -2773,6 +2884,10 @@ pub async fn computer_list_shareable_windows_core(
             (e, whole_app)
         })
         .map(|(e, whole_app)| PickerWindow {
+            remembered: e
+                .grant
+                .as_ref()
+                .is_some_and(|g| g.scope == GrantScope::RememberedWindow),
             whole_screen: e
                 .grant
                 .as_ref()
@@ -3142,6 +3257,81 @@ pub async fn computer_indicator_fit(app: AppHandle, width: f64, height: f64) {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn saved_read_replaces_control_only_in_the_confirmed_stop_epoch() {
+        use crate::computer::protocol::RawApp;
+
+        let pid = std::process::id();
+        let key = std::env::current_exe()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let app = RawApp {
+            pid,
+            name: "Test".into(),
+            path: Some(key.clone()),
+            bundle_id: None,
+            started_at: process_start(pid),
+            active: true,
+        };
+        let mut images = VerifiedImages::default();
+        images.verify(&app);
+        let targets = TargetTable::new();
+        let window = RawWindow {
+            pid,
+            app,
+            window_id: 1,
+            title: "Test".into(),
+            bounds: Default::default(),
+            on_screen: true,
+            minimized: None,
+            hidden: None,
+            on_current_space: None,
+            z_index: None,
+            content: None,
+        };
+        let entry = targets.observe(&[window], None).0.remove(0);
+        let me = SelfIdentity {
+            pid: 0,
+            exe: None,
+            bundle: None,
+        };
+        let settings = ComputerToolsConfig {
+            enabled: true,
+            remembered_apps: vec![RememberedApp {
+                key: key.clone(),
+                name: "Test".into(),
+                level: GrantLevel::Read,
+                executable_identity: images.current(&entry).unwrap().to_owned(),
+            }],
+            ..Default::default()
+        };
+        let policy = SharingPolicy::of(&settings, true);
+        targets
+            .share_app(
+                AppTarget::Window(&entry.target_id),
+                GrantLevel::Control,
+                now_ms(),
+                &me,
+                &policy.blocklist,
+            )
+            .unwrap();
+        let mut saved = PendingGrant {
+            key,
+            images,
+            stop: 1,
+        };
+        policy.apply_saved_grant(&saved, 2, &targets, &me);
+        assert_eq!(targets.shared()[0].level, GrantLevel::Control);
+        saved.stop = 2;
+        policy.apply_saved_grant(&saved, 2, &targets, &me);
+        assert!(targets.shared_apps().is_empty());
+        assert!(targets.shared()[0].remembered);
+        assert_eq!(targets.shared()[0].level, GrantLevel::Read);
+    }
+
     #[test]
     fn stopping_during_first_remember_keeps_the_saved_grant_paused() {
         let mut config = ComputerToolsConfig {
@@ -3149,7 +3339,11 @@ mod tests {
             ..Default::default()
         };
         let mut desktop = SharingPolicy::of(&config, true);
-        desktop.remember_pending = true;
+        desktop.remember_pending = Some(PendingGrant {
+            key: "test.app".into(),
+            images: VerifiedImages::default(),
+            stop: 0,
+        });
         assert!(desktop.pause_auto_share());
         config.remembered_apps.push(RememberedApp {
             key: "test.app".into(),
@@ -3165,7 +3359,7 @@ mod tests {
         assert!(!server.has_automatic_sharing());
         assert!(!server.pause_auto_share());
 
-        desktop.remember_pending = false;
+        desktop.remember_pending = None;
         config.remembered_apps.clear();
         assert!(desktop.update(&config, true));
         assert!(!desktop.auto_share_paused);

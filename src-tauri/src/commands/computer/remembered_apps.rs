@@ -1,22 +1,92 @@
 use super::TargetEntry;
+use crate::computer::protocol::RawApp;
+use std::collections::HashMap;
+
+/// 同一轮列窗中，同一进程映像只核验一次（包括核验失败）。
+#[derive(PartialEq, Eq, Hash)]
+struct Image {
+    pid: u32,
+    started: u64,
+    path: String,
+    bundle_id: Option<String>,
+}
+
+impl Image {
+    fn of(app: &RawApp) -> Option<Self> {
+        Some(Self {
+            pid: app.pid,
+            started: app.started_at?,
+            path: app.path.clone()?,
+            bundle_id: app.bundle_id.clone(),
+        })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct VerifiedImages(HashMap<Image, Option<String>>);
+
+impl VerifiedImages {
+    pub(super) fn verify(&mut self, app: &RawApp) {
+        if let Some(image) = Image::of(app) {
+            self.0.entry(image).or_insert_with_key(executable_identity);
+        }
+    }
+
+    // 持锁提交时只接受本轮核验过、仍属于同一进程的映像。
+    pub(super) fn current(&self, entry: &TargetEntry) -> Option<&str> {
+        let image = Image::of(&entry.app)?;
+        let identity = self.0.get(&image)?.as_deref()?;
+        if entry.identity.content.is_some()
+            || entry.identity.pid != image.pid
+            || entry.identity.started_at != Some(image.started)
+            || super::process_start(image.pid) != Some(image.started)
+        {
+            return None;
+        }
+        // Linux 的 exec 不改变进程启动时间；再核对内核记录的映像和文件时间戳。
+        #[cfg(target_os = "linux")]
+        if running_identity(image.pid)? != identity {
+            return None;
+        }
+        Some(identity)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn running_identity(pid: u32) -> Option<String> {
+    let exe = format!("/proc/{pid}/exe");
+    let file = std::fs::metadata(&exe).ok()?;
+    linux_identity(&file, &std::fs::read_link(exe).ok()?)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_identity(file: &std::fs::Metadata, path: &std::path::Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    Some(format!(
+        "linux:{}:{}:{}:{}:{}:{}:{}:{}",
+        file.dev(),
+        file.ino(),
+        file.ctime(),
+        file.ctime_nsec(),
+        file.mtime(),
+        file.mtime_nsec(),
+        file.len(),
+        path.to_str()?
+    ))
+}
 
 /// 文件身份来自正在运行的程序，并与磁盘上当前路径指向的文件核对。
 #[cfg(target_os = "linux")]
-pub(super) fn executable_identity(entry: &TargetEntry) -> Option<String> {
+fn executable_identity(app: &Image) -> Option<String> {
     use std::fs;
-    use std::os::unix::fs::MetadataExt;
     use std::path::Path;
 
-    let app = &entry.app;
-    let started = entry.identity.started_at?;
-    if entry.identity.content.is_some()
-        || entry.identity.pid != app.pid
-        || super::process_start(app.pid) != Some(started)
-    {
+    let started = app.started;
+    if super::process_start(app.pid) != Some(started) {
         return None;
     }
     let proc_exe = format!("/proc/{}/exe", app.pid);
-    let reported = Path::new(app.path.as_deref()?);
+    let reported = Path::new(&app.path);
     if !reported.is_absolute() {
         return None;
     }
@@ -24,47 +94,29 @@ pub(super) fn executable_identity(entry: &TargetEntry) -> Option<String> {
     let exe = fs::File::open(&proc_exe).ok()?;
     let running = exe.metadata().ok()?;
     let installed = fs::metadata(&path).ok()?;
-    let stamp = |m: &fs::Metadata| {
-        (
-            m.dev(),
-            m.ino(),
-            m.ctime(),
-            m.ctime_nsec(),
-            m.mtime(),
-            m.mtime_nsec(),
-            m.len(),
-        )
-    };
+    let identity = linux_identity(&running, &path)?;
     if !running.is_file()
-        || stamp(&running) != stamp(&installed)
+        || identity != linux_identity(&installed, &path)?
         || fs::read_link(&proc_exe).ok()? != path
         || super::process_start(app.pid) != Some(started)
     {
         return None;
     }
-    let (dev, ino, ctime, ctime_ns, mtime, mtime_ns, len) = stamp(&running);
-    Some(format!(
-        "linux:{dev}:{ino}:{ctime}:{ctime_ns}:{mtime}:{mtime_ns}:{len}:{}",
-        path.to_str()?
-    ))
+    Some(identity)
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn executable_identity(entry: &TargetEntry) -> Option<String> {
+fn executable_identity(app: &Image) -> Option<String> {
     use crate::computer::{appident, codesign};
 
-    let app = &entry.app;
-    let started = entry.identity.started_at?;
-    if entry.identity.content.is_some()
-        || entry.identity.pid != app.pid
-        || super::process_start(app.pid) != Some(started)
-    {
+    let started = app.started;
+    if super::process_start(app.pid) != Some(started) {
         return None;
     }
     let observed = appident::identify(app.pid)?;
     if observed.nested
         || app.bundle_id.as_deref() != Some(&observed.bundle_id)
-        || app.path.as_deref() != Some(&observed.path)
+        || app.path != observed.path
     {
         return None;
     }
@@ -94,7 +146,7 @@ pub(super) fn executable_identity(entry: &TargetEntry) -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(super) fn executable_identity(entry: &TargetEntry) -> Option<String> {
+fn executable_identity(app: &Image) -> Option<String> {
     use crate::computer::{appident, procinfo};
     use sha2::{Digest, Sha256};
     use std::os::windows::fs::OpenOptionsExt;
@@ -105,13 +157,9 @@ pub(super) fn executable_identity(entry: &TargetEntry) -> Option<String> {
         OpenProcess, WaitForSingleObject, PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE,
     };
 
-    let app = &entry.app;
-    let started = entry.identity.started_at?;
-    let path = app.path.as_deref()?;
+    let started = app.started;
+    let path = app.path.as_str();
     if started == 0
-        || app.started_at != Some(started)
-        || entry.identity.pid != app.pid
-        || entry.identity.content.is_some()
         || app.bundle_id.is_some()
         || !std::path::Path::new(path).is_absolute()
         || !appident::is_windows_application(path)
@@ -256,16 +304,16 @@ mod windows_image {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(super) fn executable_identity(_entry: &TargetEntry) -> Option<String> {
+fn executable_identity(_app: &Image) -> Option<String> {
     None
 }
 
 #[cfg(feature = "tauri-runtime")]
 pub(crate) mod desktop {
-    use super::executable_identity;
+    use super::VerifiedImages;
     use crate::acp::computer_tools::ComputerToolsRuntimeConfig;
     use crate::app_error::AppCommandError;
-    use crate::commands::computer::{service, ComputerService};
+    use crate::commands::computer::{service, ComputerService, PendingGrant};
     use crate::commands::computer_tools::{update_remembered_apps, ComputerToolsSettings};
     use crate::computer::agent::{grantable, GrantLevel, RememberedApp};
     use crate::db::AppDatabase;
@@ -276,7 +324,7 @@ pub(crate) mod desktop {
     impl Drop for PendingRemember<'_> {
         fn drop(&mut self) {
             let mut policy = self.0.policy.lock().unwrap_or_else(|p| p.into_inner());
-            policy.remember_pending = false;
+            policy.remember_pending = None;
             policy.auto_share_paused &= policy.has_automatic_sharing();
         }
     }
@@ -309,6 +357,18 @@ pub(crate) mod desktop {
                 "长期授权仅支持读取或控制",
             ));
         }
+        let selected = service
+            .targets
+            .get(&target_id)
+            .filter(|entry| !entry.gone && entry.worth_listing())
+            .ok_or_else(|| AppCommandError::configuration_invalid("窗口已失效，请重新选择窗口"))?;
+        let key = selected.app.key().ok_or_else(|| {
+            AppCommandError::configuration_invalid("无法验证应用的可执行文件身份")
+        })?;
+        let mut images = VerifiedImages::default();
+        for candidate in service.targets.remember_candidates(key) {
+            images.verify(&candidate);
+        }
         update_remembered_apps(
             &db.conn,
             &config,
@@ -320,6 +380,7 @@ pub(crate) mod desktop {
                     || !policy.enabled
                     || policy.auto_share_all
                     || policy.auto_share_paused
+                    || service.targets.shared_screen().is_some()
                     || service.stopped_since(stop)
                 {
                     return Err(AppCommandError::configuration_invalid(
@@ -329,14 +390,20 @@ pub(crate) mod desktop {
                 let entry = service
                     .targets
                     .get(&target_id)
-                    .filter(|entry| !entry.gone && entry.worth_listing())
+                    .filter(|entry| {
+                        !entry.gone
+                            && entry.worth_listing()
+                            && entry.identity == selected.identity
+                            && entry.epoch == selected.epoch
+                            && entry.app.key() == Some(key)
+                            && entry.app.path == selected.app.path
+                    })
                     .ok_or_else(|| {
                         AppCommandError::configuration_invalid("窗口已失效，请重新选择窗口")
                     })?;
                 grantable(&entry.app, &service.me, &policy.blocklist)
                     .map_err(|why| AppCommandError::configuration_invalid(why.note()))?;
-                let (Some(key), Some(identity)) = (entry.app.key(), executable_identity(&entry))
-                else {
+                let Some(identity) = images.current(&entry) else {
                     return Err(AppCommandError::configuration_invalid(
                         "无法验证应用的可执行文件身份",
                     ));
@@ -346,10 +413,14 @@ pub(crate) mod desktop {
                     key: key.to_owned(),
                     name: entry.app.name,
                     level,
-                    executable_identity: identity,
+                    executable_identity: identity.to_owned(),
                 });
                 // 保存期间按下停止也会暂停这笔授权，包括第一次记住应用。
-                policy.remember_pending = true;
+                policy.remember_pending = Some(PendingGrant {
+                    key: key.to_owned(),
+                    images,
+                    stop,
+                });
                 Ok(PendingRemember(&service))
             },
         )
@@ -380,13 +451,19 @@ pub(crate) mod desktop {
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
-    use super::executable_identity;
+    use super::VerifiedImages;
     use crate::computer::protocol::{RawApp, RawWindow};
     use crate::computer::targets::TargetTable;
     use std::path::Path;
     use std::process::{Child, Command};
 
     struct Running(Child);
+
+    fn executable_identity(entry: &super::TargetEntry) -> Option<String> {
+        let mut images = VerifiedImages::default();
+        images.verify(&entry.app);
+        images.current(entry).map(str::to_owned)
+    }
 
     impl Drop for Running {
         fn drop(&mut self) {
@@ -470,16 +547,28 @@ mod tests {
         let table = TargetTable::new();
         let (first, mut entry) = launch(&path, &table);
         let identity = executable_identity(&entry).unwrap();
+        let mut verified = VerifiedImages::default();
+        verified.verify(&entry.app);
+        entry.app.active = !entry.app.active;
+        entry.identity.window_id += 1;
+        verified.verify(&entry.app);
+        assert_eq!(verified.0.len(), 1);
+        assert_eq!(verified.current(&entry), Some(identity.as_str()));
         entry.identity.started_at = Some(entry.identity.started_at.unwrap().wrapping_add(1));
         entry.app.started_at = entry.identity.started_at;
+        assert_eq!(verified.current(&entry), None);
         assert_eq!(executable_identity(&entry), None);
         drop(first);
         let (second, mut entry) = launch(&path, &table);
+        assert_eq!(verified.current(&entry), None);
         assert_eq!(executable_identity(&entry), Some(identity.clone()));
+        let mut images = VerifiedImages::default();
+        images.verify(&entry.app);
 
         let replacement = dir.path().join("replacement");
         std::fs::copy(&path, &replacement).unwrap();
         let original = entry.app.path.replace(replacement.to_str().unwrap().into());
+        assert_eq!(images.current(&entry), None);
         assert_eq!(executable_identity(&entry), None);
         entry.app.path = original;
         // Windows 不允许覆盖正在运行的程序，先单独核对不同文件的映射。
@@ -492,6 +581,7 @@ mod tests {
             drop(second);
         }
         std::fs::rename(&replacement, &path).unwrap();
+        assert!(images.current(&entry).is_none());
         assert_eq!(executable_identity(&entry), None);
         #[cfg(target_os = "linux")]
         drop(second);
