@@ -488,20 +488,45 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn remembered_image_fixture() {
+        let Some(ready) = std::env::var_os("BEECODE_TEST_IMAGE_READY") else {
+            return;
+        };
+        std::fs::write(ready, b"ready").unwrap();
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).unwrap();
+    }
+
+    #[cfg(windows)]
     fn start(path: &Path) -> Running {
         use std::os::windows::process::CommandExt;
         use std::process::Stdio;
         use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-        Running(
+        // 复制改名后的 cmd.exe 可能因找不到系统资源提前退出。使用自身的
+        // 测试入口，等到子进程完成初始化后再检查映像。
+        let ready = path.with_extension("ready");
+        let mut child = Running(
             Command::new(path)
-                .args(["/d", "/q"])
+                .arg("::remembered_image_fixture")
+                .env("BEECODE_TEST_IMAGE_READY", &ready)
                 .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap(),
-        )
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !ready.is_file() {
+            if let Some(status) = child.0.try_wait().unwrap() {
+                panic!("测试进程在映像核验前退出：{status}");
+            }
+            assert!(std::time::Instant::now() < deadline, "测试进程未就绪");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::remove_file(ready).unwrap();
+        child
     }
 
     fn launch(path: &Path, table: &TargetTable) -> (Running, super::TargetEntry) {
@@ -540,13 +565,22 @@ mod tests {
         #[cfg(target_os = "linux")]
         let source = Path::new("/usr/bin/sleep");
         #[cfg(windows)]
-        let source = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
-            .join(r"System32\cmd.exe");
+        let source = std::env::current_exe().unwrap();
         let path = dir.path().join("app.exe");
         std::fs::copy(source, &path).unwrap();
         let table = TargetTable::new();
         let (first, mut entry) = launch(&path, &table);
-        let identity = executable_identity(&entry).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsHandle;
+            let process = first.0.as_handle().try_clone_to_owned().unwrap();
+            let file = std::fs::File::open(&path).unwrap();
+            super::windows_image::file_id(&file, entry.app.path.as_deref().unwrap())
+                .expect("无法核对测试进程的路径和磁盘文件 ID");
+            super::windows_image::verify_mapping(&process, &file)
+                .expect("测试进程映像没有匹配原始文件");
+        }
+        let identity = executable_identity(&entry).expect("运行中的初始映像身份校验失败");
         let mut verified = VerifiedImages::default();
         verified.verify(&entry.app);
         entry.app.active = !entry.app.active;
