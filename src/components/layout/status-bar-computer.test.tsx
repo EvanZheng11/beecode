@@ -597,12 +597,19 @@ describe("StatusBarComputer", () => {
     const resumeBtn = await screen.findByRole("button", {
       name: "Resume auto-share",
     })
+    // 弹层未关闭时再次按下停止快捷键，不能拿旧的暂停编号去恢复。
+    api.computerStatus.mockResolvedValue(
+      status({ autoShareAll: true, autoSharePaused: true, autoShareEpoch: 8 })
+    )
+    await act(async () => {
+      handlers.get("computer://state")?.({ shared: [] })
+    })
     api.computerStatus.mockResolvedValue(
       status({ autoShareAll: true, autoSharePaused: false })
     )
     fireEvent.click(resumeBtn)
     await waitFor(() =>
-      expect(api.computerResumeAutoShare).toHaveBeenCalledWith(7)
+      expect(api.computerResumeAutoShare).toHaveBeenCalledWith(8)
     )
   })
 })
