@@ -18,6 +18,8 @@ use crate::computer::types::ActDelivery;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComputerToolsConfig {
     pub enabled: bool,
+    /// 本机桌面是否在列窗时自动共享符合条件的窗口。
+    pub auto_share_all: bool,
     /// How long a shared window may go unread before its sharing ends. `None`
     /// is "until the user takes it back".
     pub grant_ttl: Option<Duration>,
@@ -61,6 +63,7 @@ impl Default for ComputerToolsConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            auto_share_all: false,
             grant_ttl: None,
             blocklist: Vec::new(),
             blocklist_removed: Vec::new(),

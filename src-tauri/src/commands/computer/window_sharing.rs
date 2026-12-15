@@ -1,4 +1,6 @@
-use super::{now_ms, service, ComputerService, DesktopUi};
+use super::{
+    now_ms, service, ComputerService, DesktopUi, AUTO_SHARE_MANUAL_NOTE, AUTO_SHARE_PAUSED_NOTE,
+};
 use crate::acp::computer_tools::{
     ComputerShareOutcome, ERROR_ACTION_FAILED, ERROR_NO_SUCH_TARGET, ERROR_STOPPED,
     ERROR_UNAVAILABLE, STOPPED_NOTE,
@@ -94,12 +96,31 @@ impl ComputerService {
             if !policy.enabled {
                 return ComputerShareOutcome::refused(ERROR_UNAVAILABLE, MANUAL);
             }
+            if policy.auto_share_paused {
+                return ComputerShareOutcome::refused(ERROR_STOPPED, AUTO_SHARE_PAUSED_NOTE);
+            }
             let entries: Vec<_> = ids
                 .iter()
                 .filter_map(|target_id| self.targets.get(target_id))
                 .filter(|e| !e.gone && e.worth_listing())
                 .filter(|e| grantable(&e.app, &self.me, &policy.blocklist).is_ok())
                 .collect();
+            if policy.auto_share_all {
+                if entries.len() == ids.len()
+                    && entries
+                        .iter()
+                        .all(|entry| level_of(entry.grant.as_ref()).allows(level))
+                {
+                    return ComputerShareOutcome {
+                        note: Some("The requested windows are already shared automatically.".into()),
+                        ..Default::default()
+                    };
+                }
+                return ComputerShareOutcome::refused(
+                    ERROR_NO_SUCH_TARGET,
+                    "Some requested windows cannot be shared automatically. Check computer_list_windows for the current grants.",
+                );
+            }
             let screen_shared = self.targets.shared_screen().is_some();
             let offered: Vec<_> = entries
                 .iter()
@@ -182,6 +203,9 @@ impl ComputerService {
             if !policy.enabled {
                 return ComputerShareOutcome::refused(ERROR_UNAVAILABLE, MANUAL);
             }
+            if policy.auto_share_all {
+                return ComputerShareOutcome::refused(ERROR_UNAVAILABLE, AUTO_SHARE_MANUAL_NOTE);
+            }
             offered
                 .iter()
                 .filter(|e| selected.contains(&e.target_id))
@@ -215,20 +239,18 @@ impl ComputerService {
         if self.stopped_since(stop) {
             return Err(ComputerShareOutcome::refused(ERROR_STOPPED, STOPPED_NOTE));
         }
-        self.usable()
+        let config = self
+            .usable()
             .await
             .map_err(|r| ComputerShareOutcome::refused(r.slug, r.note))?;
         let windows = self.backend.list_windows(None).await.map_err(|err| {
             let refusal = self.backend_read_refusal(None, err, stop);
             ComputerShareOutcome::refused(refusal.slug, refusal.note)
         })?;
-        self.sweep().await;
-        if self.stopped_since(stop) {
-            return Err(ComputerShareOutcome::refused(ERROR_STOPPED, STOPPED_NOTE));
-        }
-        let (_, changes) = self.targets.observe(&windows, None);
-        self.announce(&changes);
-        Ok(())
+        self.sweep();
+        self.observe_windows(&windows, None, stop, config.switched_off)
+            .map(|_| ())
+            .map_err(|r| ComputerShareOutcome::refused(r.slug, r.note))
     }
 }
 

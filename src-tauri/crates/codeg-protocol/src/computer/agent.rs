@@ -60,11 +60,19 @@ pub struct ComputerGrant {
 pub enum GrantScope {
     #[default]
     Window,
+    /// 自动共享的单窗口，权限与手动单窗相同，独立于闲置超时。
+    AutoWindow,
     App,
     /// Shared with the entire screen: every window the rules allow, and the
     /// desktop's own shortcuts too — but never the keys that lock the screen
     /// or log out.
     Screen,
+}
+
+impl GrantScope {
+    pub fn is_window(self) -> bool {
+        matches!(self, Self::Window | Self::AutoWindow)
+    }
 }
 
 impl ComputerGrant {
@@ -111,6 +119,9 @@ impl ComputerGrant {
     /// has been idle can no longer be told, and the answer that is safe is
     /// "too long".
     pub fn lapsed(&self, now: i64, ttl: Option<Duration>) -> bool {
+        if self.scope == GrantScope::AutoWindow {
+            return false;
+        }
         let Some(ttl) = ttl else {
             return false;
         };
