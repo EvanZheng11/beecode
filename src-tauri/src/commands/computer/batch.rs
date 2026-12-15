@@ -1,6 +1,7 @@
 use super::*;
 use crate::acp::computer_tools::{ComputerBatchOutcome, ComputerBatchRequest};
-use crate::computer::types::ActEffect;
+use crate::computer::keys::Platform;
+use crate::computer::types::{typing_pieces, ActEffect};
 
 impl ComputerService {
     pub(super) async fn agent_batch(
@@ -43,10 +44,26 @@ impl ComputerService {
 
         // 与单动作共用 turn，停止路径不取这把锁。禁止在锁内调用会再次取锁的入口。
         let turn = self.turn.lock().await;
+        let platform = Platform::current();
+        let typing_delivery = if platform == Platform::Mac {
+            let config = self.config.snapshot().await;
+            match preflight_typing(&request, &config, platform) {
+                Ok(mode) => mode,
+                Err(r) => return ComputerBatchOutcome::refused(target_id, r.slug, r.note),
+            }
+        } else {
+            request.delivery
+        };
         for action in request.actions {
+            // 输入沿用整批预检时的模式；act_once 仍按当前设置逐步检查授权。
+            let delivery = if matches!(action, ComputerActRequest::Type { .. }) {
+                typing_delivery
+            } else {
+                request.delivery
+            };
             let kind = ComputerAction::of(&action);
             let result = match self
-                .act_once(&turn, target_id, &action, request.delivery, Some(guard))
+                .act_once(&turn, target_id, &action, delivery, Some(guard))
                 .await
             {
                 Ok(press) => {
@@ -77,6 +94,24 @@ impl ComputerService {
     }
 }
 
+fn preflight_typing(
+    request: &ComputerBatchRequest,
+    config: &ComputerToolsConfig,
+    platform: Platform,
+) -> Result<Option<ActDelivery>, Refusal> {
+    let mut typing_delivery = request.delivery;
+    for (index, action) in request.actions.iter().enumerate() {
+        if let ComputerActRequest::Type { text, .. } = action {
+            let mode = delivery_on(action, request.delivery, config, platform)?;
+            typing_pieces(text, platform, mode).map_err(|note| {
+                Refusal::refused(ERROR_ACTION_FAILED, format!("Action {}: {note}", index + 1))
+            })?;
+            typing_delivery = Some(mode);
+        }
+    }
+    Ok(typing_delivery)
+}
+
 fn confirmed_action(report: &ActReport) -> bool {
     report.effect == ActEffect::Confirmed && report.submitted != Some(false)
 }
@@ -84,6 +119,62 @@ fn confirmed_action(report: &ActReport) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_preflights_macos_typing_with_effective_delivery() {
+        use ActDelivery::{Background, Foreground};
+        let check = |platform,
+                     requested: Option<ActDelivery>,
+                     default_delivery,
+                     allow_foreground,
+                     text: String| {
+            let target = serde_json::json!({ "generation": "3.8", "ref": 15 });
+            let mut input = serde_json::json!({
+                "actions": [
+                    { "kind": "setValue", "target": target, "value": "first" },
+                    { "kind": "type", "target": target, "text": text }
+                ]
+            });
+            if let Some(mode) = requested {
+                input["delivery"] = serde_json::json!(mode);
+            }
+            let request: ComputerBatchRequest = serde_json::from_value(input).unwrap();
+            request.validate("w12").unwrap();
+            let config = ComputerToolsConfig {
+                default_delivery,
+                allow_foreground,
+                ..Default::default()
+            };
+            preflight_typing(&request, &config, platform).map_err(|r| r.note)
+        };
+        // 每组包含两段文字、一个 CRLF 回车和一个 Tab。
+        let limit = "字\r\n文\t".repeat(64);
+        let over = format!("{limit}末");
+        assert_eq!(
+            check(Platform::Mac, None, Background, true, limit),
+            Ok(Some(Background))
+        );
+        for (requested, default, allowed) in [
+            (Some(Background), Foreground, true),
+            (None, Background, true),
+            (None, Foreground, false),
+        ] {
+            assert!(check(Platform::Mac, requested, default, allowed, over.clone())
+                .unwrap_err()
+                .starts_with("Action 2:"));
+        }
+        for (platform, requested, default, effective) in [
+            (Platform::Mac, Some(Foreground), Background, Foreground),
+            (Platform::Mac, None, Foreground, Foreground),
+            (Platform::Linux, None, Background, Background),
+            (Platform::Windows, None, Background, Background),
+        ] {
+            assert_eq!(
+                check(platform, requested, default, true, over.clone()),
+                Ok(Some(effective))
+            );
+        }
+    }
 
     #[test]
     fn partial_or_unverified_input_cannot_advance_to_the_next_action() {
