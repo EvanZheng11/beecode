@@ -1166,7 +1166,7 @@ fn is_whole_window(width: u32, height: u32, bounds: &Rect, scale: f64) -> bool {
 }
 
 /// The `get_window_state` of a snapshot: the tree walked for up to
-/// [`WALK_BUDGET_MS`], with the window captured at its own size, and the
+/// [`WALK_BUDGET_MS`], without requesting an image, and the
 /// answer in full (`full_output`) — as the driver gave it before it learnt to
 /// trim one. A trimmed answer carries the tree's text alone, without the
 /// structured `elements` that every ref is checked against (see
@@ -1182,9 +1182,8 @@ fn snapshot_args(
     let mut args = json!({
         "pid": pid,
         "window_id": window_id,
-        "include_screenshot": true,
+        "include_screenshot": false,
         "include_accessibility_tree": true,
-        "max_image_dimension": 0,
         "timeout_ms": WALK_BUDGET_MS,
         "full_output": true,
     });
@@ -1204,12 +1203,8 @@ fn snapshot_args(
 /// a secret taken out — and, for the helper to hold on to, what it knows of
 /// each element that can be acted on (see [`SnapshotFacts`]).
 ///
-/// It becomes the window's snapshot in the driver, which aims a point only
-/// for a window whose snapshot holds a capture of it: so the window is
-/// captured too, at its own size, and the picture thrown away. Where it
-/// cannot be captured (no Screen Recording, or out of sight) the tree comes
-/// back all the same. The walk has [`WALK_BUDGET_MS`]; past it the tree comes
-/// back cut short, and says so.
+/// 只读控件树。坐标操作仍须来自实际截图；驱动没有图像时，Helper 在
+/// `screenshot_context_missing` 后补取并重新检查窗口尺寸。
 pub async fn snapshot(
     driver: &DriverProc,
     pid: u32,
@@ -1581,8 +1576,8 @@ mod tests {
         let args = snapshot_args(7, 70, None, None, None);
         assert_eq!(args["full_output"], true);
         assert_eq!(args["include_accessibility_tree"], true);
-        assert_eq!(args["include_screenshot"], true);
-        assert_eq!(args["max_image_dimension"], 0);
+        assert_eq!(args["include_screenshot"], false);
+        assert!(args.get("max_image_dimension").is_none());
         assert_eq!(args["timeout_ms"], WALK_BUDGET_MS);
         assert!(args.get("tree_format").is_none() && args.get("since").is_none());
         for absent in ["max_depth", "max_elements", "query"] {

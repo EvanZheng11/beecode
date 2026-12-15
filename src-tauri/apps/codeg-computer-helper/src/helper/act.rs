@@ -37,9 +37,8 @@
 //!   full-size capture of it at a certain size. The window is measured again
 //!   now; at another size its contents are laid out elsewhere, and the point
 //!   would land on something the agent never saw. The driver aims a point
-//!   only for a window whose latest snapshot holds a capture of it: every
-//!   snapshot the helper takes captures one (and keeps nothing of it), and
-//!   where the driver has none ([`needs_capture`]) the helper gives it a
+//!   only for a window whose latest snapshot holds a capture of it. Where
+//!   the driver has none ([`needs_capture`]) the helper gives it a
 //!   capture and sends the action once more — nothing went out the first
 //!   time.
 //!

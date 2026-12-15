@@ -574,6 +574,7 @@ mod group_13 {
         crate::commands::computer_tools::get_computer_tools_settings,
         crate::commands::computer_tools::set_computer_tools_settings,
         crate::commands::computer_tools::set_computer_tools_enabled,
+        crate::commands::computer_tools::set_computer_auto_share_all,
         crate::commands::computer_tools::set_computer_tools_preferences,
         crate::commands::computer::computer_status,
         crate::commands::computer::computer_request_permission,

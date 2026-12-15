@@ -107,6 +107,8 @@ use crate::computer::types::{
 };
 use crate::web::event_bridge::{EventEmitter, WebEventBroadcaster};
 
+mod batch;
+
 #[cfg(feature = "tauri-runtime")]
 pub(crate) mod window_sharing;
 
@@ -1529,6 +1531,7 @@ impl ComputerService {
         &self,
         target_id: &str,
         request: SnapshotRequest,
+        batch: Option<LaterPress>,
     ) -> Result<WindowSnapshot, Refusal> {
         if target_id == SCREEN_TARGET_ID {
             return Err(Refusal::failed(
@@ -1536,9 +1539,16 @@ impl ComputerService {
                 SCREEN_POINTER_ONLY_NOTE.to_string(),
             ));
         }
-        let _turn = self.turn.lock().await;
         let admitted = self.begin(target_id).await?;
         let ticket = &admitted.ticket;
+        if let Some(guard) = batch {
+            if guard.stop != admitted.stop {
+                return Err(stopped());
+            }
+            if guard.epoch != ticket.epoch {
+                return Err(Refusal::refused(ERROR_GRANT_REQUIRED, reshared_note(target_id)));
+            }
+        }
         let raw = self
             .backend
             .snapshot(
@@ -1598,7 +1608,18 @@ impl ComputerService {
         target_id: &str,
         request: SnapshotRequest,
     ) -> ComputerSnapshotOutcome {
-        match self.snapshot_inner(target_id, request).await {
+        let turn = self.turn.lock().await;
+        self.snapshot_locked(&turn, target_id, request, None).await
+    }
+
+    async fn snapshot_locked(
+        &self,
+        _turn: &tokio::sync::MutexGuard<'_, ()>,
+        target_id: &str,
+        request: SnapshotRequest,
+        batch: Option<LaterPress>,
+    ) -> ComputerSnapshotOutcome {
+        match self.snapshot_inner(target_id, request, batch).await {
             Ok(snapshot) => {
                 self.record(target_id, ComputerAction::Snapshot, ActivityOutcome::Done);
                 ComputerSnapshotOutcome::tree(target_id, snapshot)
@@ -2087,15 +2108,6 @@ impl ComputerService {
             };
         }
         let presses = Presses::of(&request);
-        let mark = |press: &Press| {
-            #[cfg(feature = "tauri-runtime")]
-            if let (Some(desktop), Some(at)) = (&self.desktop, press.aim.landing(&press.raw)) {
-                desktop.marker.mark(at, action);
-            }
-            // No marker in codeg-server: nothing on its screen of codeg's.
-            #[cfg(not(feature = "tauri-runtime"))]
-            let _ = (press.aim, action);
-        };
         let first = {
             let turn = self.turn.lock().await;
             self.act_once(&turn, target_id, &request, delivery, None)
@@ -2108,7 +2120,7 @@ impl ComputerService {
                 return ComputerActOutcome::refused(target_id, r.slug, r.note);
             }
         };
-        mark(&first);
+        self.mark_press(&first, action);
         let later = LaterPress {
             stop: first.stop,
             epoch: first.epoch,
@@ -2148,7 +2160,7 @@ impl ComputerService {
             };
             match press {
                 Ok(press) => {
-                    mark(&press);
+                    self.mark_press(&press, action);
                     pressed += 1;
                     done = press;
                 }
@@ -2160,18 +2172,16 @@ impl ComputerService {
             }
         }
         self.record(target_id, action, ActivityOutcome::Done);
-        ComputerActOutcome::done(
-            target_id,
-            ActReport {
-                target_id: target_id.to_string(),
-                effect: done.raw.effect,
-                route: done.raw.route,
-                delivery: done.delivery,
-                presses: presses.reported(pressed),
-                submitted: done.raw.submitted,
-                submit_note: done.raw.submit_note,
-            },
-        )
+        ComputerActOutcome::done(target_id, done.report(target_id, presses.reported(pressed)))
+    }
+
+    fn mark_press(&self, press: &Press, action: ComputerAction) {
+        #[cfg(feature = "tauri-runtime")]
+        if let (Some(desktop), Some(at)) = (&self.desktop, press.aim.landing(&press.raw)) {
+            desktop.marker.mark(at, action);
+        }
+        #[cfg(not(feature = "tauri-runtime"))]
+        let _ = (press.aim, action);
     }
 }
 
@@ -2186,6 +2196,20 @@ struct Press {
     stop: u64,
     /// The sharing it went out under (see `TargetEntry::epoch`).
     epoch: u64,
+}
+
+impl Press {
+    fn report(self, target_id: &str, presses: Option<u32>) -> ActReport {
+        ActReport {
+            target_id: target_id.to_string(),
+            effect: self.raw.effect,
+            route: self.raw.route,
+            delivery: self.delivery,
+            presses,
+            submitted: self.raw.submitted,
+            submit_note: self.raw.submit_note,
+        }
+    }
 }
 
 /// What a press after the first of one key is held to: the Stop count and
@@ -2272,6 +2296,14 @@ impl McpComputerTools {
 
 #[async_trait::async_trait]
 impl ComputerToolAccess for McpComputerTools {
+    async fn batch(
+        &self,
+        target_id: &str,
+        request: crate::acp::computer_tools::ComputerBatchRequest,
+    ) -> crate::acp::computer_tools::ComputerBatchOutcome {
+        self.service.agent_batch(target_id, request).await
+    }
+
     async fn list_apps(&self) -> ComputerAppsOutcome {
         self.service.agent_list_apps().await
     }

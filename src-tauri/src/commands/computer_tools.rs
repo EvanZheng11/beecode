@@ -34,6 +34,8 @@ use crate::web::event_bridge::{emit_event, EventEmitter, COMPUTER_TOOLS_SETTINGS
 
 pub const KEY_COMPUTER_TOOLS_ENABLED: &str = "computer_tools.enabled";
 
+const KEY_AUTO_SHARE_ALL: &str = "computer_tools.auto_share_all";
+
 /// Minutes a shared window may go unread before its sharing ends; `0` is
 /// "until the user takes it back".
 pub const KEY_COMPUTER_TOOLS_GRANT_TTL_MINUTES: &str = "computer_tools.grant_ttl_minutes";
@@ -88,6 +90,9 @@ pub const DEFAULT_GRANT_TTL_MINUTES: u32 = 30;
 #[serde(rename_all = "camelCase")]
 pub struct ComputerToolsSettings {
     pub enabled: bool,
+    /// 只允许本机设置页写入，旧版整表保存和 Web 请求不能授予权限。
+    #[serde(default, skip_deserializing)]
+    pub auto_share_all: bool,
     #[serde(default = "default_ttl")]
     pub grant_ttl_minutes: u32,
     #[serde(default)]
@@ -146,6 +151,7 @@ impl Default for ComputerToolsSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            auto_share_all: false,
             grant_ttl_minutes: DEFAULT_GRANT_TTL_MINUTES,
             blocklist: Vec::new(),
             blocklist_removed: Vec::new(),
@@ -165,6 +171,7 @@ impl ComputerToolsSettings {
     fn into_runtime_config(self) -> ComputerToolsConfig {
         ComputerToolsConfig {
             enabled: self.enabled,
+            auto_share_all: self.auto_share_all,
             grant_ttl: (self.grant_ttl_minutes > 0)
                 .then(|| Duration::from_secs(u64::from(self.grant_ttl_minutes) * 60)),
             blocklist: normalize_blocklist(self.blocklist),
@@ -252,6 +259,7 @@ pub async fn load_computer_tools_settings(conn: &DatabaseConnection) -> Computer
     {
         settings.enabled = v;
     }
+    settings.auto_share_all = get(KEY_AUTO_SHARE_ALL).await.as_deref() == Some("true");
     if let Some(v) = get(KEY_COMPUTER_TOOLS_GRANT_TTL_MINUTES)
         .await
         .and_then(|r| r.parse().ok())
@@ -328,6 +336,27 @@ pub async fn apply_persisted_computer_tools_config(
 /// writers one click apart.
 static COMPUTER_TOOLS_WRITE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+#[cfg(any(feature = "tauri-runtime", test))]
+async fn set_auto_share_all(
+    conn: &DatabaseConnection,
+    config: &ComputerToolsRuntimeConfig,
+    emitter: &EventEmitter,
+    enabled: bool,
+) -> Result<ComputerToolsSettings, AppCommandError> {
+    let _guard = COMPUTER_TOOLS_WRITE_LOCK.lock().await;
+    let mut settings = load_computer_tools_settings(conn).await;
+    if enabled && !settings.enabled {
+        return Err(AppCommandError::configuration_invalid("请先启用电脑操作"));
+    }
+    app_metadata_service::upsert_value(conn, KEY_AUTO_SHARE_ALL, &enabled.to_string())
+        .await
+        .map_err(AppCommandError::from)?;
+    settings.auto_share_all = enabled;
+    config.set(settings.clone().into_runtime_config()).await;
+    emit_event(emitter, COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT, &settings);
+    Ok(settings)
+}
 
 /// Move only the group switch, leaving the rest at whatever the database says
 /// at the moment of the write. For the status popover.
@@ -506,12 +535,31 @@ pub async fn set_computer_tools_settings_core(
             .await
             .map_err(AppCommandError::from)?;
     }
-    config.set(desired.clone().into_runtime_config()).await;
-    emit_event(emitter, COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT, &desired);
-    Ok(desired)
+    // 以写锁内的实际记录为准，不能用客户端传入的全量表单覆盖本机授权。
+    let saved = load_computer_tools_settings(conn).await;
+    config.set(saved.clone().into_runtime_config()).await;
+    emit_event(emitter, COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT, &saved);
+    Ok(saved)
 }
 
 // -------- Tauri commands -----------------------------------------------------
+
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub async fn set_computer_auto_share_all(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    db: tauri::State<'_, crate::db::AppDatabase>,
+    config: tauri::State<'_, ComputerToolsRuntimeConfig>,
+    enabled: bool,
+) -> Result<ComputerToolsSettings, AppCommandError> {
+    if !matches!(window.label(), "settings" | "main") {
+        return Err(AppCommandError::configuration_invalid(
+            "请在本机设置中修改自动共享",
+        ));
+    }
+    set_auto_share_all(&db.conn, &config, &EventEmitter::from_app(&app), enabled).await
+}
 
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn get_computer_tools_settings(
@@ -636,6 +684,7 @@ mod tests {
     fn the_runtime_config_reads_the_record() {
         let cfg = ComputerToolsSettings {
             enabled: true,
+            auto_share_all: false,
             grant_ttl_minutes: 0,
             blocklist: vec![
                 " com.example.Vault ".into(),
@@ -676,6 +725,45 @@ mod tests {
         assert!(cfg.show_indicator);
         assert!(cfg.allow_foreground);
         assert_eq!(cfg.default_delivery_in_force(), ActDelivery::Background);
+    }
+
+    #[tokio::test]
+    async fn automatic_sharing_requires_local_consent_and_survives_other_writers() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let conn = &db.conn;
+        let config = ComputerToolsRuntimeConfig::new();
+        let emitter = EventEmitter::Noop;
+        assert!(set_auto_share_all(conn, &config, &emitter, true)
+            .await
+            .is_err());
+        let form: ComputerToolsSettings = serde_json::from_value(serde_json::json!({
+            "enabled": true, "autoShareAll": true
+        }))
+        .unwrap();
+        let saved = set_computer_tools_settings_core(conn, &config, &emitter, form.clone())
+            .await
+            .unwrap();
+        assert!(!saved.auto_share_all);
+        set_auto_share_all(conn, &config, &emitter, true)
+            .await
+            .unwrap();
+        let saved = set_computer_tools_settings_core(conn, &config, &emitter, form)
+            .await
+            .unwrap();
+        assert!(saved.auto_share_all && config.snapshot().await.auto_share_all);
+        assert!(!saved.screen_enabled && !saved.clipboard_enabled);
+        let restarted = ComputerToolsRuntimeConfig::new();
+        apply_persisted_computer_tools_config(conn, &restarted).await;
+        assert!(restarted.snapshot().await.auto_share_all);
+        set_auto_share_all(conn, &restarted, &emitter, false)
+            .await
+            .unwrap();
+        assert!(!restarted.snapshot().await.auto_share_all);
+        app_metadata_service::upsert_value(conn, KEY_AUTO_SHARE_ALL, "invalid")
+            .await
+            .unwrap();
+        apply_persisted_computer_tools_config(conn, &config).await;
+        assert!(!config.snapshot().await.auto_share_all);
     }
 
     /// Saving one preference leaves the other as another writer left it — a
