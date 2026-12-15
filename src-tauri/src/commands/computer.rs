@@ -92,14 +92,14 @@ use crate::computer::local::LocalBackend;
 use crate::computer::marker::Marker;
 use crate::computer::procinfo::process_start;
 use crate::computer::protocol::{
-    ClipboardUse, OsPermission, PermissionAsked, PermissionReport, RawAct, ScreenRules,
+    ClipboardUse, OsPermission, PermissionAsked, PermissionReport, RawAct, RawWindow, ScreenRules,
 };
 #[cfg(feature = "tauri-runtime")]
 use crate::computer::stop_key::StopKey;
 use crate::computer::stop_shortcut::StopKeyStatus;
 use crate::computer::targets::{
     ActDenied, Aim, AppChange, AppTarget, ReadMark, ReadRefusal, ReadTicket, ShareError, SharedApp,
-    SharedScreen, SharedWindow, Staleness, TargetTable, WindowIdentity, SCREEN_TARGET_ID,
+    SharedScreen, SharedWindow, Staleness, TargetEntry, TargetTable, WindowIdentity, SCREEN_TARGET_ID,
 };
 use crate::computer::types::{
     ActDelivery, ActReport, AgentAppRef, AgentAppSummary, AgentScreen, ComputerActRequest, Rect,
@@ -413,21 +413,53 @@ fn blocklist_of(config: &ComputerToolsConfig) -> Blocklist {
     Blocklist::configured(&config.blocklist, &config.blocklist_removed)
 }
 
+const AUTO_SHARE_MANUAL_NOTE: &str =
+    "Turn off automatic window sharing in BeeCode settings before sharing manually.";
+#[cfg(feature = "tauri-runtime")]
+const AUTO_SHARE_PAUSED_NOTE: &str =
+    "Automatic window sharing is paused. The user can turn it off and on again in BeeCode settings.";
+
 /// What a share is decided by: see `ComputerService::policy`.
 struct SharingPolicy {
     enabled: bool,
+    auto_share_all: bool,
+    auto_share_paused: bool,
+    grant_ttl: Option<Duration>,
+    switched_off: u64,
     /// The entire screen may be shared.
     screen_enabled: bool,
     blocklist: Blocklist,
 }
 
 impl SharingPolicy {
-    fn of(config: &ComputerToolsConfig) -> Self {
+    fn of(config: &ComputerToolsConfig, local_desktop: bool) -> Self {
         Self {
             enabled: config.enabled,
+            auto_share_all: local_desktop && config.auto_share_all,
+            auto_share_paused: false,
+            grant_ttl: config.grant_ttl,
+            switched_off: config.switched_off,
             screen_enabled: config.screen_enabled,
             blocklist: blocklist_of(config),
         }
+    }
+
+    fn update(&mut self, config: &ComputerToolsConfig, local_desktop: bool) -> bool {
+        let mut next = Self::of(config, local_desktop);
+        let mode_changed = next.auto_share_all != self.auto_share_all;
+        next.auto_share_paused = next.auto_share_all && self.auto_share_paused;
+        let fence = mode_changed
+            || (self.auto_share_all
+                && ((self.enabled && !next.enabled)
+                    || self.blocklist.entries() != next.blocklist.entries()));
+        *self = next;
+        fence
+    }
+
+    fn pause_auto_share(&mut self) -> bool {
+        let changed = self.auto_share_all && !self.auto_share_paused;
+        self.auto_share_paused |= self.auto_share_all;
+        changed
     }
 }
 
@@ -452,15 +484,14 @@ pub struct ComputerService {
     /// What only the desktop app has; `None` in codeg-server.
     #[cfg(feature = "tauri-runtime")]
     desktop: Option<DesktopUi>,
+    local_desktop: bool,
     backend: Arc<LocalBackend>,
     targets: TargetTable,
     config: ComputerToolsRuntimeConfig,
     me: SelfIdentity,
     /// Held for every call that reaches the driver. See the module note.
     turn: tokio::sync::Mutex<()>,
-    /// How many times the person has pressed Stop. Whatever began before
-    /// the latest one — a share, a read, an action — is refused when it
-    /// finds the count moved; whatever begins after it goes on as usual.
+    /// 停止以及撤回自动共享权限时递增，让列窗、读写和授权请求失效。
     stops: AtomicU64,
     /// Held across "has a Stop come since this share began?" and the share
     /// that follows, and across a Stop's count and the revocation that
@@ -594,6 +625,10 @@ impl ComputerService {
                 emitter,
             } => (ComputerEvents::Web(broadcaster.clone()), emitter.clone()),
         };
+        #[cfg(feature = "tauri-runtime")]
+        let local_desktop = matches!(&host, ComputerHost::Desktop(_));
+        #[cfg(not(feature = "tauri-runtime"))]
+        let local_desktop = false;
         let status_events = events.clone();
         let drivers = Arc::new(DriverAdmin::new(events.clone()));
         let status_drivers = drivers.clone();
@@ -618,7 +653,7 @@ impl ComputerService {
         let (policy, strip_wanted) = {
             let settings = config.subscribe();
             let settings = settings.borrow();
-            (SharingPolicy::of(&settings), settings.show_indicator)
+            (SharingPolicy::of(&settings, local_desktop), settings.show_indicator)
         };
         config.mark_served();
         let service = Arc::new(Self {
@@ -626,6 +661,7 @@ impl ComputerService {
             settings_events,
             #[cfg(feature = "tauri-runtime")]
             desktop,
+            local_desktop,
             backend,
             targets: TargetTable::new(),
             config: config.clone(),
@@ -679,7 +715,7 @@ impl ComputerService {
                 let Some(service) = sweeper.upgrade() else {
                     break;
                 };
-                service.sweep().await;
+                service.sweep();
             }
         });
         service
@@ -691,25 +727,39 @@ impl ComputerService {
     /// ended the grants it named, and no read admitted after the write can
     /// use a grant the write ended.
     fn policy_changed(&self, before: &ComputerToolsConfig, after: &ComputerToolsConfig) {
-        let ended = {
-            let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-            *self.policy.lock().unwrap_or_else(|p| p.into_inner()) = SharingPolicy::of(after);
-            if before.enabled && !after.enabled {
-                #[cfg(feature = "tauri-runtime")]
-                self.cancel_share_request();
-                self.targets.revoke_all(GrantChange::Disabled)
-            } else {
-                let mut ended =
-                    self.targets
-                        .sweep(now_ms(), after.grant_ttl, &self.me, &blocklist_of(after));
-                // The entire screen is shared only while its switch is on.
-                if !after.screen_enabled {
-                    ended.absorb(self.targets.end_screen_share(GrantChange::Disabled));
-                }
-                ended
-            }
+        let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+        let (mode_changed, fence) = {
+            let mut policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+            let was_auto = policy.auto_share_all;
+            let fence = policy.update(after, self.local_desktop);
+            (was_auto != policy.auto_share_all, fence)
         };
-        self.announce_change(ended);
+        if fence {
+            self.invalidate_pending_operations();
+        }
+        let went_off = before.enabled && !after.enabled;
+        let ended = if went_off || mode_changed {
+            #[cfg(feature = "tauri-runtime")]
+            self.cancel_share_request();
+            self.targets.revoke_all(if went_off {
+                GrantChange::Disabled
+            } else {
+                GrantChange::Revoked
+            })
+        } else {
+            let mut ended =
+                self.targets
+                    .sweep(now_ms(), after.grant_ttl, &self.me, &blocklist_of(after));
+            if !after.screen_enabled {
+                ended.absorb(self.targets.end_screen_share(GrantChange::Disabled));
+            }
+            ended
+        };
+        if mode_changed && ended.windows.is_empty() && !ended.app_changed {
+            self.emit_state();
+        } else {
+            self.announce_change(ended);
+        }
     }
 
     /// Bring the helper and the stop shortcut in line with `config`.
@@ -829,18 +879,17 @@ impl ComputerService {
 
     /// End the grants the settings as they are now no longer allow: lapsed,
     /// or on an application that has joined the blocklist.
-    async fn sweep(&self) {
-        let config = self.config.snapshot().await;
-        let ended =
+    fn sweep(&self) {
+        let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+        let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+        let mut ended =
             self.targets
-                .sweep(now_ms(), config.grant_ttl, &self.me, &blocklist_of(&config));
+                .sweep(now_ms(), policy.grant_ttl, &self.me, &policy.blocklist);
+        ended.absorb(
+            self.targets
+                .prune_apps(|pid, started_at| process_start(pid) == Some(started_at)),
+        );
         self.announce_change(ended);
-        // An application that quit takes its share with it, though its
-        // windows — gone with it — cannot say so.
-        let quit = self
-            .targets
-            .prune_apps(|pid, started_at| process_start(pid) == Some(started_at));
-        self.announce_change(quit);
     }
 
     /// Tell the panel about grant changes: each transition, then the state.
@@ -893,34 +942,46 @@ impl ComputerService {
     /// on, so nothing let through before this Stop goes out after it; and
     /// nothing is held after it: sharing a window again is the next step.
     pub async fn stop(&self) {
-        let (ended, stop) = {
+        let stop = {
             let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-            let stop = self.stops.fetch_add(1, Ordering::AcqRel) + 1;
+            self.pause_auto_share();
+            let stop = self.invalidate_pending_operations();
             #[cfg(feature = "tauri-runtime")]
             self.cancel_share_request();
-            // The backend holds actions to it from this moment, not from
-            // when its `Halt` goes out below.
-            self.backend.note_stop(stop);
-            // Nothing an agent copied before a Stop is pasted after it.
-            *self.clipboard.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            (self.targets.revoke_all(GrantChange::Stopped), stop)
+            let ended = self.targets.revoke_all(GrantChange::Stopped);
+            for change in &ended.windows {
+                self.events.grant(change);
+            }
+            self.emit_state();
+            stop
         };
-        for change in &ended.windows {
-            self.events.grant(change);
-        }
-        self.emit_state();
         if let Err(e) = self.backend.halt(stop).await {
             tracing::warn!("[computer] the helper did not confirm the stop: {e}");
         }
     }
 
-    /// How many times the person has pressed Stop, for whatever begins now
-    /// to be held to.
+    // 调用方持有 grant_gate。先阻止向后端投递旧动作，再公布新计数。
+    fn invalidate_pending_operations(&self) -> u64 {
+        let stop = self.stop_count() + 1;
+        self.backend.note_stop(stop);
+        self.stops.store(stop, Ordering::Release);
+        *self.clipboard.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        stop
+    }
+
+    fn pause_auto_share(&self) -> bool {
+        self.policy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .pause_auto_share()
+    }
+
+    /// 当前操作代次。
     fn stop_count(&self) -> u64 {
         self.stops.load(Ordering::Acquire)
     }
 
-    /// Whether a Stop has come since `stop` was counted.
+    /// 操作开始后是否发生停止或相应的撤权。
     fn stopped_since(&self, stop: u64) -> bool {
         self.stop_count() != stop
     }
@@ -937,6 +998,9 @@ impl ComputerService {
     ) -> Result<Option<ComputerGrantPayload>, AppCommandError> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+        if policy.auto_share_all {
+            return Err(AppCommandError::configuration_invalid(AUTO_SHARE_MANUAL_NOTE));
+        }
         if level != GrantLevel::None {
             if !policy.enabled {
                 return Err(AppCommandError::configuration_invalid(
@@ -979,6 +1043,9 @@ impl ComputerService {
     ) -> Result<AppChange, AppCommandError> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+        if policy.auto_share_all {
+            return Err(AppCommandError::configuration_invalid(AUTO_SHARE_MANUAL_NOTE));
+        }
         if level != GrantLevel::None {
             if !policy.enabled {
                 return Err(AppCommandError::configuration_invalid(
@@ -1015,6 +1082,9 @@ impl ComputerService {
     ) -> Result<AppChange, AppCommandError> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+        if policy.auto_share_all {
+            return Err(AppCommandError::configuration_invalid(AUTO_SHARE_MANUAL_NOTE));
+        }
         if level != GrantLevel::None {
             if !cfg!(any(target_os = "macos", windows)) {
                 return Err(AppCommandError::configuration_invalid(
@@ -1047,11 +1117,8 @@ impl ComputerService {
     /// and no Stop since.
     fn sharing_open(&self, since: u64) -> bool {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-        self.policy
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .enabled
-            && !self.stopped_since(since)
+        let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+        policy.enabled && !policy.auto_share_all && !self.stopped_since(since)
     }
 
     /// Remove cua-driver, as the person asked from Settings: switch computer
@@ -1279,6 +1346,10 @@ impl ComputerService {
             return Err(stopped());
         }
         let config = self.usable().await?;
+        let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+        if self.stopped_since(admitted.stop) {
+            return Err(stopped());
+        }
         if config.switched_off != admitted.switched_off {
             return Err(refused());
         }
@@ -1350,6 +1421,32 @@ impl ComputerService {
         }
     }
 
+    // 列窗结果与撤权、设置更新使用同一把锁。迟到的结果不能恢复共享。
+    fn observe_windows(
+        &self,
+        windows: &[RawWindow],
+        pid: Option<u32>,
+        stop: u64,
+        switched_off: u64,
+    ) -> Result<(Vec<TargetEntry>, Blocklist), Refusal> {
+        let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+        let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+        if self.stopped_since(stop) {
+            return Err(stopped());
+        }
+        if !policy.enabled || policy.switched_off != switched_off {
+            return Err(Refusal::refused(
+                ERROR_UNAVAILABLE,
+                NO_DESKTOP_NOTE.to_string(),
+            ));
+        }
+        let auto = (policy.auto_share_all && !policy.auto_share_paused)
+            .then(|| (now_ms(), &self.me, &policy.blocklist));
+        let (entries, changes) = self.targets.observe_with_policy(windows, pid, auto);
+        self.announce(&changes);
+        Ok((entries, policy.blocklist.clone()))
+    }
+
     pub async fn agent_list_windows(&self, pid: Option<u32>) -> ComputerWindowsOutcome {
         let _turn = self.turn.lock().await;
         let stop = self.stop_count();
@@ -1357,39 +1454,32 @@ impl ComputerService {
             Ok(config) => config,
             Err(r) => return ComputerWindowsOutcome::refused(r.slug, r.note),
         };
-        let blocklist = blocklist_of(&config);
-        let listed = self.backend.list_windows(pid).await;
-        // Grants that have already ended by the rules as they are now must
-        // not show — neither as a level nor as a title.
-        self.sweep().await;
-        // A Stop that came while the helper was listing, or since, cuts this
-        // off too; nothing below waits on anything.
-        if self.stopped_since(stop) {
-            return ComputerWindowsOutcome::refused(ERROR_STOPPED, STOPPED_NOTE);
-        }
-        match listed {
-            Ok(windows) => {
-                let (entries, ended) = self.targets.observe(&windows, pid);
-                self.announce(&ended);
-                ComputerWindowsOutcome {
-                    windows: entries
-                        .iter()
-                        .filter(|e| e.worth_listing())
-                        .map(|e| e.agent_summary(&self.me, &blocklist))
-                        .collect(),
-                    screen: self.targets.shared_screen().map(|screen| AgentScreen {
-                        target_id: SCREEN_TARGET_ID.to_string(),
-                        level: screen.level,
-                    }),
-                    input: Some(config.input_policy()),
-                    error: None,
-                    note: None,
-                }
-            }
+        let windows = match self.backend.list_windows(pid).await {
+            Ok(windows) => windows,
             Err(e) => {
                 let r = self.backend_read_refusal(None, e, stop);
-                ComputerWindowsOutcome::refused(r.slug, r.note)
+                return ComputerWindowsOutcome::refused(r.slug, r.note);
             }
+        };
+        self.sweep();
+        let (entries, blocklist) =
+            match self.observe_windows(&windows, pid, stop, config.switched_off) {
+                Ok(listed) => listed,
+                Err(r) => return ComputerWindowsOutcome::refused(r.slug, r.note),
+            };
+        ComputerWindowsOutcome {
+            windows: entries
+                .iter()
+                .filter(|e| e.worth_listing())
+                .map(|e| e.agent_summary(&self.me, &blocklist))
+                .collect(),
+            screen: self.targets.shared_screen().map(|screen| AgentScreen {
+                target_id: SCREEN_TARGET_ID.to_string(),
+                level: screen.level,
+            }),
+            input: Some(config.input_policy()),
+            error: None,
+            note: None,
         }
     }
 
@@ -1558,7 +1648,7 @@ impl ComputerService {
                     max_depth: request.max_depth,
                     max_elements: request.max_elements,
                     query: request.query,
-                    app_menus: ticket.scope != GrantScope::Window,
+                    app_menus: !ticket.scope.is_window(),
                 },
             )
             .await
@@ -1743,8 +1833,17 @@ impl ComputerService {
         let delivery = delivery_for(request, requested, &config)?;
         // The grant was looked at after `stop` was counted, so a Stop in
         // between either revoked it above or shows here.
-        if self.stopped_since(stop) {
-            return Err(stopped());
+        {
+            let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+            if self.stopped_since(stop) {
+                return Err(stopped());
+            }
+            if !self.targets.window_controlled(target_id, epoch) {
+                return Err(Refusal::refused(
+                    ERROR_GRANT_REQUIRED,
+                    reshared_note(target_id),
+                ));
+            }
         }
         let clipboard = ClipboardUse {
             track: copies(request),
@@ -2358,6 +2457,8 @@ impl ComputerToolAccess for McpComputerTools {
 #[serde(rename_all = "camelCase")]
 pub struct ComputerStatus {
     pub enabled: bool,
+    pub auto_share_all: bool,
+    pub auto_share_paused: bool,
     /// `macos` / `windows` / `linux`.
     pub platform: &'static str,
     /// Whether this platform's driver has passed codeg's release matrix.
@@ -2444,15 +2545,21 @@ pub async fn computer_status_core(
     } else {
         None
     };
+    let backend = service.backend.status().await;
+    let policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
     Ok(ComputerStatus {
-        enabled: config.enabled,
+        enabled: policy.enabled,
+        auto_share_all: policy.auto_share_all,
+        auto_share_paused: policy.auto_share_paused,
         platform: platform_name(),
         verified_platform: false,
-        backend: service.backend.status().await,
+        backend,
         permissions,
         codeg: codeg_tcc(),
         shared: service.targets.shared(),
-        screen_offered: cfg!(any(target_os = "macos", windows)) && config.screen_enabled,
+        screen_offered: cfg!(any(target_os = "macos", windows))
+            && policy.screen_enabled
+            && !policy.auto_share_all,
     })
 }
 
@@ -2545,20 +2652,21 @@ pub async fn computer_reveal_helper() -> Result<(), AppCommandError> {
 pub async fn computer_list_shareable_windows_core(
     service: &ComputerService,
 ) -> Result<Vec<PickerWindow>, AppCommandError> {
+    let _turn = service.turn.lock().await;
+    let stop = service.stop_count();
     let config = service.config.snapshot().await;
     if !config.enabled {
         return Ok(Vec::new());
     }
-    let blocklist = blocklist_of(&config);
-    let _turn = service.turn.lock().await;
     let windows = service
         .backend
         .list_windows(None)
         .await
         .map_err(backend_error)?;
-    service.sweep().await;
-    let (entries, ended) = service.targets.observe(&windows, None);
-    service.announce(&ended);
+    service.sweep();
+    let (entries, blocklist) = service
+        .observe_windows(&windows, None, stop, config.switched_off)
+        .map_err(|r| AppCommandError::configuration_invalid(r.note))?;
     Ok(entries
         .into_iter()
         .filter(|e| e.worth_listing())
@@ -2694,9 +2802,7 @@ pub async fn computer_share_windows_core(
             // Told as it happens, so a Stop's revocations are never told
             // before a share they undid.
             Ok(change) => service.announce(&change.into_iter().collect::<Vec<_>>()),
-            Err(e) if i == 0 && level != GrantLevel::None && !service.sharing_open(since) => {
-                return Err(e)
-            }
+            Err(e) if i == 0 && !service.sharing_open(since) => return Err(e),
             Err(_) => skipped += 1,
         }
     }
@@ -2804,13 +2910,19 @@ pub async fn computer_share_app(
 
 /// Stop sharing every window.
 pub fn computer_revoke_all_core(service: &ComputerService) {
-    let ended = {
-        let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-        #[cfg(feature = "tauri-runtime")]
-        service.cancel_share_request();
-        service.targets.revoke_all(GrantChange::Revoked)
-    };
-    service.announce_change(ended);
+    let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+    let paused = service.pause_auto_share();
+    if paused {
+        service.invalidate_pending_operations();
+    }
+    #[cfg(feature = "tauri-runtime")]
+    service.cancel_share_request();
+    let ended = service.targets.revoke_all(GrantChange::Revoked);
+    if paused && ended.windows.is_empty() && !ended.app_changed {
+        service.emit_state();
+    } else {
+        service.announce_change(ended);
+    }
 }
 
 #[cfg(feature = "tauri-runtime")]
@@ -2904,6 +3016,33 @@ pub async fn computer_indicator_fit(app: AppHandle, width: f64, height: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_sharing_pause_requires_an_explicit_mode_cycle() {
+        let mut config = ComputerToolsConfig {
+            enabled: true,
+            auto_share_all: true,
+            ..Default::default()
+        };
+        let mut desktop = SharingPolicy::of(&config, true);
+        let mut server = SharingPolicy::of(&config, false);
+        assert!(desktop.pause_auto_share());
+        assert!(!server.pause_auto_share());
+        assert!(!server.auto_share_all);
+
+        config.enabled = false;
+        assert!(desktop.update(&config, true));
+        config.enabled = true;
+        assert!(!desktop.update(&config, true));
+        assert!(desktop.auto_share_paused);
+
+        config.auto_share_all = false;
+        assert!(desktop.update(&config, true));
+        assert!(!desktop.auto_share_paused);
+        config.auto_share_all = true;
+        assert!(desktop.update(&config, true));
+        assert!(desktop.auto_share_all && !desktop.auto_share_paused);
+    }
 
     /// A tree is cut on a line boundary, never mid-line, and a cap of 0 or
     /// one the tree fits under leaves it whole.

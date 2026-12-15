@@ -577,10 +577,27 @@ impl TargetTable {
         windows: &[RawWindow],
         scope_pid: Option<u32>,
     ) -> (Vec<TargetEntry>, Vec<ComputerGrantPayload>) {
+        self.observe_with_policy(windows, scope_pid, None)
+    }
+
+    /// 在同一次目标表更新中识别新窗口并应用自动共享策略。
+    pub fn observe_with_policy(
+        &self,
+        windows: &[RawWindow],
+        scope_pid: Option<u32>,
+        automatic: Option<(i64, &SelfIdentity, &Blocklist)>,
+    ) -> (Vec<TargetEntry>, Vec<ComputerGrantPayload>) {
         let mut inner = self.lock();
         let mut seen: Vec<String> = Vec::with_capacity(windows.len());
+        let mut ended = Vec::new();
         for window in windows {
             let identity = WindowIdentity::of(window);
+            // 窗口号重新归属到另一应用，旧目标 ID 不可沿用。
+            if let Some(id) = inner.by_identity.get(&identity).cloned() {
+                if inner.entries[&id].app.key() != window.app.key() {
+                    ended.extend(Self::retire(&mut inner, &id, GrantChange::TargetChanged));
+                }
+            }
             let target_id = match inner.by_identity.get(&identity) {
                 Some(id) => id.clone(),
                 None => {
@@ -634,7 +651,6 @@ impl TargetTable {
             .filter(|e| !e.gone && in_scope(e) && !seen.contains(&e.target_id))
             .map(|e| e.target_id.clone())
             .collect();
-        let mut ended = Vec::new();
         for id in missing {
             if let Some(payload) = Self::retire(&mut inner, &id, GrantChange::TargetChanged) {
                 ended.push(payload);
@@ -654,6 +670,18 @@ impl TargetTable {
                 let Some(entry) = entries.get_mut(id) else {
                     continue;
                 };
+                if let Some((now, me, blocklist)) = automatic {
+                    if grantable(&entry.app, me, blocklist).is_err() {
+                        ended.extend(Self::revoke_entry(entry, GrantChange::Revoked));
+                    } else if entry.grant.is_none() && !entry.gone && entry.worth_listing() {
+                        let grant = ComputerGrant {
+                            scope: GrantScope::AutoWindow,
+                            ..ComputerGrant::new(GrantLevel::Control, now)
+                        };
+                        ended.extend(Self::grant_with(entry, &grant));
+                    }
+                    continue;
+                }
                 if entry.grant.is_some() || entry.gone || !entry.worth_listing() {
                     continue;
                 }
@@ -1255,7 +1283,7 @@ impl TargetTable {
                     share.grant.last_used_at = now;
                 }
             }
-            GrantScope::Window => {}
+            GrantScope::Window | GrantScope::AutoWindow => {}
         }
     }
 
@@ -1671,6 +1699,13 @@ impl TargetTable {
         })
     }
 
+    /// 在投递动作前核对控制许可和该动作使用的授权代次。
+    pub fn window_controlled(&self, target_id: &str, epoch: u64) -> bool {
+        self.lock().entries.get(target_id).is_some_and(|entry| {
+            entry.epoch == epoch && level_of(entry.grant.as_ref()) == GrantLevel::Control
+        })
+    }
+
     /// Whether the sharing of the entire screen an action was let through
     /// under (`epoch`) is still in force, for control.
     pub fn screen_controlled(&self, epoch: u64) -> bool {
@@ -1818,7 +1853,7 @@ fn resolve(
         },
         ComputerActRequest::Restore => WindowAction::Restore,
         ComputerActRequest::InvokeMenu { path } => {
-            if scope == GrantScope::Window {
+            if scope.is_window() {
                 return Err(ActDenied::AppGrantRequired);
             }
             if Platform::current() == Platform::Windows {
@@ -1949,13 +1984,15 @@ fn check_pointer_modifiers(
 ) -> Result<(), ActDenied> {
     let platform = Platform::current();
     let allowed = match scope {
-        GrantScope::Window => super::keys::pointer_modifiers_allowed(modifiers, platform),
+        GrantScope::Window | GrantScope::AutoWindow => {
+            super::keys::pointer_modifiers_allowed(modifiers, platform)
+        }
         GrantScope::App => super::keys::pointer_modifiers_allowed_for_app(modifiers, platform),
         GrantScope::Screen => true,
     };
     match (allowed, scope) {
         (true, _) => Ok(()),
-        (false, GrantScope::Window) => Err(ActDenied::ChordBeyond),
+        (false, GrantScope::Window | GrantScope::AutoWindow) => Err(ActDenied::ChordBeyond),
         (false, _) => Err(ActDenied::DesktopChord),
     }
 }
@@ -1971,12 +2008,12 @@ fn check_chord(
 ) -> Result<(), ActDenied> {
     let platform = Platform::current();
     let class = match scope {
-        GrantScope::Window => classify(chord, platform),
+        GrantScope::Window | GrantScope::AutoWindow => classify(chord, platform),
         GrantScope::App => classify_for_app(chord, platform),
         GrantScope::Screen => classify_for_screen(chord, platform),
     };
     match class {
-        ChordClass::Beyond if scope == GrantScope::Window => Err(ActDenied::ChordBeyond),
+        ChordClass::Beyond if scope.is_window() => Err(ActDenied::ChordBeyond),
         ChordClass::Beyond if scope == GrantScope::App => Err(ActDenied::DesktopChord),
         ChordClass::Beyond => Err(ActDenied::SessionChord),
         ChordClass::Paste if paste_ok => Ok(()),
@@ -3446,6 +3483,60 @@ mod tests {
             ended.iter().map(|p| p.change).collect::<Vec<_>>(),
             vec![GrantChange::Expired]
         );
+    }
+
+    #[test]
+    fn automatic_window_grants_use_window_permissions_and_ignore_idle_timeout() {
+        let table = TargetTable::new();
+        let me = me();
+        let blocklist = Blocklist::new(&[]);
+        let mut vault = window(30, 333, 9, "Vault");
+        vault.app = raw_app(30, 333, "com.1password.1password");
+        let mut unknown = window(40, 444, 10, "Unknown");
+        unknown.app.started_at = None;
+        let windows = [window(10, 111, 5, "One"), vault, unknown];
+        let (entries, changes) =
+            table.observe_with_policy(&windows, None, Some((1_000, &me, &blocklist)));
+        assert_eq!(changes.len(), 1);
+        assert!(entries[1..].iter().all(|entry| entry.grant.is_none()));
+        let first = &entries[0];
+        let id = &first.target_id;
+        assert_eq!(first.grant.as_ref().unwrap().scope, GrantScope::AutoWindow);
+        assert!(table.shared_screen().is_none());
+        assert!(table.shared_apps().is_empty());
+
+        let ttl = Some(Duration::from_secs(1));
+        assert!(table.sweep(5_000, ttl, &me, &blocklist).windows.is_empty());
+        let ticket = table.begin_read(id, 5_000, ttl, &me, &blocklist).unwrap();
+        assert!(ticket.scope.is_window());
+        let (entries, changes) =
+            table.observe_with_policy(&windows, None, Some((5_000, &me, &blocklist)));
+        assert!(changes.is_empty());
+        assert_eq!(entries[0].epoch, first.epoch);
+        assert_eq!(entries[0].grant.as_ref().unwrap().granted_at, 1_000);
+        assert_eq!(
+            act(
+                &table,
+                id,
+                &ComputerActRequest::InvokeMenu {
+                    path: vec!["File".into()],
+                },
+            ),
+            Err(ActDenied::AppGrantRequired)
+        );
+
+        let mut reopened = window(10, 111, 5, "Reopened");
+        reopened.app = raw_app(10, 111, "com.example.Other");
+        let (entries, changes) =
+            table.observe_with_policy(&[reopened], Some(10), Some((6_000, &me, &blocklist)));
+        assert_eq!(changes.len(), 2);
+        assert_ne!(&entries[0].target_id, id);
+        assert!(table.finish_read(&ticket, &me, &blocklist, None).is_err());
+
+        table.revoke_all(GrantChange::Stopped);
+        let (entries, changes) = table.observe(&windows, None);
+        assert!(changes.is_empty());
+        assert!(entries.iter().all(|entry| entry.grant.is_none()));
     }
 
     // ── the entire screen ──────────────────────────────────────────────────
