@@ -235,7 +235,7 @@ pub async fn computer_share_screen(
 pub async fn computer_revoke_all(
     Extension(state): Extension<Arc<AppState>>,
 ) -> Result<Json<()>, AppCommandError> {
-    computer_revoke_all_core(served(&state)?);
+    computer_revoke_all_core(served(&state)?).await;
     Ok(Json(()))
 }
 
