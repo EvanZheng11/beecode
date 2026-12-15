@@ -97,4 +97,10 @@
 
 参考 cc-haha 的授权边界与短批次设计：[历史 MIT 配置](https://github.com/NanmiCoder/cc-haha/blob/755a18edb7e7519a12f5c7ee4265c9eb4f2ed508/desktop/src/lib/computerUseEnable.ts)、[连续操作规则](https://github.com/NanmiCoder/cc-haha/blob/34e79af4036fe6c433a342b66017fdcacaafdd37/src/vendor/computer-use-mcp/instructions.ts)、[当前许可](https://github.com/NanmiCoder/cc-haha/blob/34e79af4036fe6c433a342b66017fdcacaafdd37/LICENSE)。BeeCode 使用现有 Rust 与前端接口独立实现。
 
-2026-12-15：设计归档。以上为设计与验收目标，尚未验证实现。
+2026-12-15：设计先行归档于 `5f6581ffd`。首批 P0/P1 实现于 `ebd2e4154` 通过独立复审。P2 仍为后续方案。关键实现和验证边界如下：
+
+- 本机 `set_computer_auto_share_all` 单独保存授权。`computer_resume_auto_share({epoch})` 使用状态中的 `autoShareEpoch`，拒绝旧恢复请求；恢复与停止全部都会作废原有授权并等待 Helper 停止。暂停时用户仍可手动共享。导入含数据库的备份时重置自动授权，不从源设备继承。
+- `computer_batch` 接受 `click`、`type`、`set_value`、`press_key`（一次）和 `scroll`。共用窗口、投递设置及相应引用的代次。省略 `returnState` 时不读末尾状态。动作未确认时停止，结果不代表界面一定符合用户意图。工具实现见 `src-tauri/apps/codeg-mcp/src/companion.rs`，执行见 `src-tauri/src/commands/computer/batch.rs`。
+- 20 个新窗口的授权、停止后重新列窗、旧暂停编号、订阅期间停止、无效末步和 macOS 输入分段有协议或组件回归覆盖。20 个窗口为模拟列表，macOS 规则在 Linux 上验证。前端 7 个测试文件覆盖设置、状态栏、选择器及传输层，十种语言键对齐。
+- 隔离 X11 会话在 `cua-driver 0.36.0` 上用两个测试对话框验证：后台输入框直接赋值后读回成功，前台焦点未变。预热后交替各 10 次，带图与无图响应长度分别约 13988 和 2904 个字符，耗时中位数 70.1 / 67.2 ms，P95 87.4 / 85.7 ms。该样本只覆盖小窗口原生驱动，不代表真实应用或整个模型任务的提速。
+- 待真机核对：发布包经设置授权后重启系统、跨平台真实应用焦点、微信和 Chromium、批次端到端耗时。无需为试验打开用户真实桌面权限。第 5 节的 50% 和 40% 为验收目标，未作达标声明。
