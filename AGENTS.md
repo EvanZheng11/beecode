@@ -31,6 +31,8 @@ This file provides guidance to coding agents when working with code in this repo
 | 本地桌面输入框 → `@` → 远程 | 从连接逐层进入项目、资源类型和资源，并插入所选引用 | `src/components/chat/composer/suggestion/suggestion-popup.test.tsx` |
 | Cockpit Tools 切换 Antigravity 账号 → BeeCode 的 Antigravity 聊天 | 等回合和后台工作结束，按原会话 ID 自动恢复，待发消息等恢复后再发送，失败可重试 | `src/contexts/acp-connections-context.test.tsx`。用两个真实账号切换，核对原聊天的新请求使用新账号且保留上下文 |
 | 设置 → 智能体 → Antigravity → 当前账号 | 登录和切号后更新账号，退出时清空。点击「刷新额度」读取当前账号的剩余额度和重置时间 | `src/components/settings/antigravity-config-panel.test.tsx`。保持设置页打开，在 Cockpit Tools 切换账号后检查邮箱，再点「刷新额度」核对新账号的额度 |
+| 本机设置 → 电脑操作 → 自动共享所有可用窗口 | 确认后新窗口自动可操作，排除名单仍生效；停止后重新列窗不恢复，明确恢复后才继续 | `src/components/settings/computer-settings.test.tsx`、`src-tauri/crates/codeg-protocol/src/computer/targets.rs`；按 `docs/design/computer-use-2026-12-15.md` 第 5 节验证重启和后台焦点 |
+| 电脑操作 → `computer_batch`、`computer_snapshot` | 同一窗口连续执行，部分成功、未确认或撤权即停；文字快照不附图，坐标仍取自截图 | `src-tauri/apps/codeg-mcp/src/companion.rs`、`src-tauri/src/commands/computer/batch.rs`、`src-tauri/apps/codeg-computer-helper/src/helper/ops.rs` |
 
 ## 项目概述
 
