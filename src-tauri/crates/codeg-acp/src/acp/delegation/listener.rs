@@ -8,6 +8,7 @@
 //! the broker, plus the place where the per-launch token policy is enforced.
 
 use std::collections::HashMap;
+use std::future::{poll_fn, Future};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ use async_trait::async_trait;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::RwLock;
 
+use super::computer_lease::{ComputerCaller, ComputerLease, BUSY};
 use crate::acp::delegation::broker::{not_steered_report, SteerTarget, PARENT_STEER_HEAD};
 use crate::acp::browser_tools::{
     BrowserActOutcome, BrowserCaptureOutcome, BrowserConsoleOutcome, BrowserEvalOutcome,
@@ -22,9 +24,10 @@ use crate::acp::browser_tools::{
     ERROR_NO_SUCH_TAB,
 };
 use crate::acp::computer_tools::{
-    ComputerActOutcome, ComputerAppsOutcome, ComputerBatchOutcome, ComputerCaptureOutcome,
-    ComputerShareOutcome, ComputerSnapshotOutcome, ComputerToolAccess, ComputerVerifyOutcome,
-    ComputerWindowsOutcome, ERROR_NO_SUCH_TARGET, ERROR_UNAVAILABLE, NO_DESKTOP_NOTE,
+    no_such_target_note, ComputerActOutcome, ComputerAppsOutcome, ComputerBatchOutcome,
+    ComputerCaptureOutcome, ComputerClipboardOutcome, ComputerLaunchOutcome, ComputerShareOutcome,
+    ComputerSnapshotOutcome, ComputerToolAccess, ComputerVerifyOutcome, ComputerWindowsOutcome,
+    ERROR_NO_SUCH_TARGET, ERROR_UNAVAILABLE, NO_DESKTOP_NOTE,
 };
 use crate::acp::delegation::assistants::assistant_not_found_message;
 use crate::acp::delegation::broker::{DelegationBroker, StatusWait};
@@ -35,9 +38,10 @@ use crate::acp::delegation::transport::{
     BrokerBrowserTabOpRequest, BrokerBrowserTabsRequest, BrokerCancelRequest,
     BrokerCancelTaskRequest, BrokerCommitFeedbackRequest, BrokerComputerActRequest,
     BrokerComputerAppsRequest, BrokerComputerBatchRequest, BrokerComputerCaptureRequest,
-    BrokerComputerLaunchRequest, BrokerComputerShareRequest, BrokerComputerSnapshotRequest, BrokerComputerVerifyRequest,
-    BrokerComputerWindowsRequest, BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest,
-    BrokerFeedbackRequest, BrokerListAssistantsRequest, BrokerMessage, BrokerRequest,
+    BrokerComputerClipboardRequest, BrokerComputerLaunchRequest, BrokerComputerShareRequest,
+    BrokerComputerSnapshotRequest, BrokerComputerVerifyRequest, BrokerComputerWindowsRequest,
+    BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest, BrokerFeedbackRequest,
+    BrokerListAssistantsRequest, BrokerMessage, BrokerRequest,
     BrokerResponse, BrokerResultSchemaRequest, BrokerResumeTaskRequest, BrokerSessionRequest,
     BrokerStatusRequest, BrokerSteerTaskRequest, BrokerSubmitResultRequest,
     BrokerTaskCompleteRequest, BrokerTaskProgressRequest,
@@ -108,12 +112,29 @@ pub struct TokenEntry {
 
 #[derive(Default)]
 pub struct TokenRegistry {
-    inner: RwLock<HashMap<String, TokenEntry>>,
+    inner: RwLock<HashMap<String, RegisteredToken>>,
+}
+
+struct RegisteredToken {
+    entry: TokenEntry,
+    computer_caller: Arc<ComputerCaller>,
+}
+
+impl Drop for RegisteredToken {
+    fn drop(&mut self) {
+        self.computer_caller.revoke();
+    }
 }
 
 impl TokenRegistry {
     pub async fn register(&self, token: String, entry: TokenEntry) {
-        self.inner.write().await.insert(token, entry);
+        self.inner.write().await.insert(
+            token,
+            RegisteredToken {
+                entry,
+                computer_caller: Arc::default(),
+            },
+        );
     }
 
     pub async fn revoke(&self, token: &str) {
@@ -121,14 +142,26 @@ impl TokenRegistry {
     }
 
     pub async fn lookup(&self, token: &str) -> Option<TokenEntry> {
-        self.inner.read().await.get(token).cloned()
+        self.inner
+            .read()
+            .await
+            .get(token)
+            .map(|registered| registered.entry.clone())
+    }
+
+    async fn computer_caller(&self, token: &str) -> Option<Arc<ComputerCaller>> {
+        self.inner
+            .read()
+            .await
+            .get(token)
+            .map(|registered| registered.computer_caller.clone())
     }
 
     /// Drop every token whose `parent_connection_id` matches. Used on parent
     /// connection teardown so a leaked token can't be reused.
     pub async fn revoke_by_parent(&self, parent_connection_id: &str) {
         let mut map = self.inner.write().await;
-        map.retain(|_, entry| entry.parent_connection_id != parent_connection_id);
+        map.retain(|_, registered| registered.entry.parent_connection_id != parent_connection_id);
     }
 
     /// How many companions are currently reachable, and across how many
@@ -141,7 +174,7 @@ impl TokenRegistry {
         let map = self.inner.read().await;
         let parents: std::collections::HashSet<&str> = map
             .values()
-            .map(|entry| entry.parent_connection_id.as_str())
+            .map(|registered| registered.entry.parent_connection_id.as_str())
             .collect();
         TokenStats {
             companions: map.len(),
@@ -193,6 +226,7 @@ pub struct DelegationListener {
     /// (`computer_*`). Desktop-only like the browser — server mode gets
     /// `NoComputerDesktop` — and like it, re-checks its switch at call time.
     pub computer: Arc<dyn ComputerToolAccess>,
+    computer_lease: ComputerLease,
     /// The schema `submit_result` takes, and the results handed in with it,
     /// on the root connection of a `codeg-cli` run given `--output-schema`.
     /// Same token → parent-connection scoping as the delegation arms.
@@ -227,6 +261,7 @@ impl DelegationListener {
             authoring,
             browser,
             computer,
+            computer_lease: ComputerLease::default(),
             results,
         })
     }
@@ -839,34 +874,26 @@ impl DelegationListener {
                 computer_response(&outcome)?
             }
             BrokerMessage::ComputerCapture(req) => {
-                // Like the browser capture: the read runs to its own end, so
-                // the activity line it writes on the codeg side is never
-                // skipped because the caller walked away.
-                computer_capture_response(self.process_computer_capture(req).await)?
+                let outcome = self.process_computer_capture(conn, req).await;
+                computer_capture_response(outcome)?
             }
             BrokerMessage::ComputerSnapshot(req) => {
-                computer_response(&self.process_computer_snapshot(req).await)?
+                computer_response(&self.process_computer_snapshot(conn, req).await)?
             }
             BrokerMessage::ComputerVerify(req) => {
-                computer_response(&self.process_computer_verify(req).await)?
+                computer_response(&self.process_computer_verify(conn, req).await)?
             }
             BrokerMessage::ComputerAct(req) => {
-                // Runs to its end like a read: an action cannot be recalled
-                // halfway, and the line it leaves on the panel's activity
-                // list must not depend on whether the caller is still there.
-                computer_response(&self.process_computer_act(req).await)?
+                computer_response(&self.process_computer_act(conn, req).await)?
             }
             BrokerMessage::ComputerBatch(req) => {
-                computer_response(&self.process_computer_batch(req).await)?
+                computer_response(&self.process_computer_batch(conn, req).await)?
             }
             BrokerMessage::ComputerLaunch(req) => {
-                // To its end, as an action: a started application cannot be
-                // recalled either.
-                computer_response(&self.process_computer_launch(req).await)?
+                computer_response(&self.process_computer_launch(conn, req).await)?
             }
             BrokerMessage::ComputerClipboard(req) => {
-                // To its end: a write cannot be recalled.
-                computer_response(&self.process_computer_clipboard(req).await)?
+                computer_response(&self.process_computer_clipboard(conn, req).await)?
             }
             BrokerMessage::Cancel(cancel) => {
                 self.process_cancel(cancel).await;
@@ -1413,108 +1440,216 @@ impl DelegationListener {
             .await
     }
 
-    /// An invalid token is told the window does not exist — the answer a
-    /// wrong id gets — so the refusal codes cannot be used from outside to
-    /// probe which windows exist or which are shared.
+    /// 竞争时立即回执，避免将基于旧界面的动作留待稍后投递。
+    async fn computer_operation<T>(
+        &self,
+        conn: &mut (impl AsyncReadExt + Unpin),
+        token: &str,
+        unauthenticated: impl FnOnce() -> T,
+        busy: impl FnOnce() -> T,
+        operation: impl Future<Output = T>,
+        reserve: impl FnOnce(&T) -> bool,
+    ) -> T {
+        let mut probe = [0u8; 1];
+        let caller = tokio::select! {
+            biased;
+            _ = conn.read(&mut probe) => return unauthenticated(),
+            caller = self.tokens.computer_caller(token) => caller,
+        };
+        let Some(caller) = caller else {
+            return unauthenticated();
+        };
+        let lease = self.computer_lease.try_enter(caller.clone());
+        if caller.is_revoked() {
+            return unauthenticated();
+        }
+        let Some(lease) = lease else {
+            return busy();
+        };
+
+        // 已投递的动作由桌面服务收尾。调用端失联后不续租，也不重放。
+        tokio::pin!(operation);
+        let mut started = false;
+        let outcome = tokio::select! {
+            biased;
+            _ = conn.read(&mut probe) => None,
+            outcome = poll_fn(|cx| {
+                started = true;
+                operation.as_mut().poll(cx)
+            }) => Some(outcome),
+        };
+        match outcome {
+            Some(outcome) => {
+                lease.finish(true, reserve(&outcome));
+                outcome
+            }
+            None if started => {
+                let outcome = operation.await;
+                lease.finish(false, false);
+                outcome
+            }
+            None => {
+                lease.finish(false, false);
+                unauthenticated()
+            }
+        }
+    }
+
     async fn process_computer_capture(
         &self,
+        conn: &mut (impl AsyncReadExt + Unpin),
         req: BrokerComputerCaptureRequest,
     ) -> ComputerCaptureOutcome {
-        if self.tokens.lookup(&req.token).await.is_none() {
-            return ComputerCaptureOutcome::refused(
-                &req.target_id,
-                ERROR_NO_SUCH_TARGET,
-                crate::acp::computer_tools::no_such_target_note(&req.target_id),
-            );
-        }
-        self.computer.capture(&req.target_id, req.max_dimension).await
+        self.computer_operation(
+            conn,
+            &req.token,
+            || {
+                ComputerCaptureOutcome::refused(
+                    &req.target_id,
+                    ERROR_NO_SUCH_TARGET,
+                    no_such_target_note(&req.target_id),
+                )
+            },
+            || ComputerCaptureOutcome::refused(&req.target_id, BUSY.0, BUSY.1),
+            self.computer.capture(&req.target_id, req.max_dimension),
+            |out| out.capture.is_some(),
+        )
+        .await
     }
 
     async fn process_computer_snapshot(
         &self,
+        conn: &mut (impl AsyncReadExt + Unpin),
         req: BrokerComputerSnapshotRequest,
     ) -> ComputerSnapshotOutcome {
-        if self.tokens.lookup(&req.token).await.is_none() {
-            return ComputerSnapshotOutcome::refused(
-                &req.target_id,
-                ERROR_NO_SUCH_TARGET,
-                crate::acp::computer_tools::no_such_target_note(&req.target_id),
-            );
-        }
-        self.computer.snapshot(&req.target_id, req.request).await
+        self.computer_operation(
+            conn,
+            &req.token,
+            || {
+                ComputerSnapshotOutcome::refused(
+                    &req.target_id,
+                    ERROR_NO_SUCH_TARGET,
+                    no_such_target_note(&req.target_id),
+                )
+            },
+            || ComputerSnapshotOutcome::refused(&req.target_id, BUSY.0, BUSY.1),
+            self.computer.snapshot(&req.target_id, req.request),
+            |out| out.snapshot.is_some(),
+        )
+        .await
     }
 
     async fn process_computer_verify(
         &self,
+        conn: &mut (impl AsyncReadExt + Unpin),
         req: BrokerComputerVerifyRequest,
     ) -> ComputerVerifyOutcome {
-        if self.tokens.lookup(&req.token).await.is_none() {
-            return ComputerVerifyOutcome::refused(
-                &req.target_id,
-                ERROR_NO_SUCH_TARGET,
-                crate::acp::computer_tools::no_such_target_note(&req.target_id),
-            );
-        }
-        self.computer.verify(&req.target_id, req.request).await
+        self.computer_operation(
+            conn,
+            &req.token,
+            || {
+                ComputerVerifyOutcome::refused(
+                    &req.target_id,
+                    ERROR_NO_SUCH_TARGET,
+                    no_such_target_note(&req.target_id),
+                )
+            },
+            || ComputerVerifyOutcome::refused(&req.target_id, BUSY.0, BUSY.1),
+            self.computer.verify(&req.target_id, req.request),
+            |out| out.verify.is_some(),
+        )
+        .await
     }
 
-    /// Same unauthenticated answer as a read: an invalid token is told the
-    /// window does not exist, and nothing is done.
-    async fn process_computer_act(&self, req: BrokerComputerActRequest) -> ComputerActOutcome {
-        if self.tokens.lookup(&req.token).await.is_none() {
-            return ComputerActOutcome::refused(
-                &req.target_id,
-                ERROR_NO_SUCH_TARGET,
-                crate::acp::computer_tools::no_such_target_note(&req.target_id),
-            );
-        }
-        self.computer
-            .act(&req.target_id, req.request, req.delivery)
-            .await
+    async fn process_computer_act(
+        &self,
+        conn: &mut (impl AsyncReadExt + Unpin),
+        req: BrokerComputerActRequest,
+    ) -> ComputerActOutcome {
+        self.computer_operation(
+            conn,
+            &req.token,
+            || {
+                ComputerActOutcome::refused(
+                    &req.target_id,
+                    ERROR_NO_SUCH_TARGET,
+                    no_such_target_note(&req.target_id),
+                )
+            },
+            || ComputerActOutcome::refused(&req.target_id, BUSY.0, BUSY.1),
+            self.computer.act(&req.target_id, req.request, req.delivery),
+            |out| out.action.is_some(),
+        )
+        .await
     }
 
-    async fn process_computer_batch(&self, req: BrokerComputerBatchRequest) -> ComputerBatchOutcome {
-        if self.tokens.lookup(&req.token).await.is_none() {
-            return ComputerBatchOutcome::refused(
-                &req.target_id,
-                ERROR_NO_SUCH_TARGET,
-                crate::acp::computer_tools::no_such_target_note(&req.target_id),
-            );
-        }
-        if let Err(note) = req.request.validate(&req.target_id) {
-            return ComputerBatchOutcome::refused(&req.target_id, "computer_invalid_batch", note);
-        }
-        self.computer.batch(&req.target_id, req.request).await
+    async fn process_computer_batch(
+        &self,
+        conn: &mut (impl AsyncReadExt + Unpin),
+        req: BrokerComputerBatchRequest,
+    ) -> ComputerBatchOutcome {
+        self.computer_operation(
+            conn,
+            &req.token,
+            || {
+                ComputerBatchOutcome::refused(
+                    &req.target_id,
+                    ERROR_NO_SUCH_TARGET,
+                    no_such_target_note(&req.target_id),
+                )
+            },
+            || ComputerBatchOutcome::refused(&req.target_id, BUSY.0, BUSY.1),
+            async {
+                if let Err(note) = req.request.validate(&req.target_id) {
+                    return ComputerBatchOutcome::refused(
+                        &req.target_id,
+                        "computer_invalid_batch",
+                        note,
+                    );
+                }
+                self.computer.batch(&req.target_id, req.request).await
+            },
+            |out| {
+                out.results.iter().any(|step| step.action.is_some())
+                    || out
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|out| out.snapshot.is_some())
+            },
+        )
+        .await
     }
 
-    /// Validate the token and start the application. An invalid token hears
-    /// what a runtime with no desktop hears, and nothing is started.
     async fn process_computer_launch(
         &self,
+        conn: &mut (impl AsyncReadExt + Unpin),
         req: BrokerComputerLaunchRequest,
-    ) -> crate::acp::computer_tools::ComputerLaunchOutcome {
-        if self.tokens.lookup(&req.token).await.is_none() {
-            return crate::acp::computer_tools::ComputerLaunchOutcome::refused(
-                crate::acp::computer_tools::ERROR_UNAVAILABLE,
-                crate::acp::computer_tools::NO_DESKTOP_NOTE,
-            );
-        }
-        self.computer.launch_app(req.name, req.key).await
+    ) -> ComputerLaunchOutcome {
+        self.computer_operation(
+            conn,
+            &req.token,
+            || ComputerLaunchOutcome::refused(ERROR_UNAVAILABLE, NO_DESKTOP_NOTE),
+            || ComputerLaunchOutcome::refused(BUSY.0, BUSY.1),
+            self.computer.launch_app(req.name, req.key),
+            |out| out.app.is_some(),
+        )
+        .await
     }
 
-    /// Validate the token and read or write the clipboard. An invalid token
-    /// hears what a runtime with no desktop hears, and nothing is done.
     async fn process_computer_clipboard(
         &self,
-        req: crate::acp::delegation::transport::BrokerComputerClipboardRequest,
-    ) -> crate::acp::computer_tools::ComputerClipboardOutcome {
-        if self.tokens.lookup(&req.token).await.is_none() {
-            return crate::acp::computer_tools::ComputerClipboardOutcome::refused(
-                crate::acp::computer_tools::ERROR_UNAVAILABLE,
-                crate::acp::computer_tools::NO_DESKTOP_NOTE,
-            );
-        }
-        self.computer.clipboard(req.op).await
+        conn: &mut (impl AsyncReadExt + Unpin),
+        req: BrokerComputerClipboardRequest,
+    ) -> ComputerClipboardOutcome {
+        self.computer_operation(
+            conn,
+            &req.token,
+            || ComputerClipboardOutcome::refused(ERROR_UNAVAILABLE, NO_DESKTOP_NOTE),
+            || ComputerClipboardOutcome::refused(BUSY.0, BUSY.1),
+            self.computer.clipboard(req.op),
+            |out| out.written || out.text.is_some(),
+        )
+        .await
     }
 
     /// Validate the token and hand the progress report to the task engine,
@@ -5744,6 +5879,8 @@ mod tests {
     struct StubComputer {
         calls: tokio::sync::Mutex<Vec<String>>,
         share_waiting: tokio::sync::Notify,
+        batch_started: tokio::sync::Notify,
+        batch_finish: tokio::sync::Notify,
     }
 
     #[async_trait]
@@ -5795,6 +5932,21 @@ mod tests {
                 .lock()
                 .await
                 .push(format!("snapshot {target_id} {:?}", request.max_chars));
+            if target_id == "w8" {
+                return ComputerSnapshotOutcome::tree(
+                    target_id,
+                    crate::computer::types::WindowSnapshot {
+                        target_id: target_id.into(),
+                        generation: "1.2".into(),
+                        title: None,
+                        window_bounds: None,
+                        tree: String::new(),
+                        element_count: 0,
+                        truncated: false,
+                        degraded: None,
+                    },
+                );
+            }
             ComputerSnapshotOutcome::refused(
                 target_id,
                 crate::acp::computer_tools::ERROR_GRANT_REQUIRED,
@@ -5845,6 +5997,10 @@ mod tests {
                 request.delivery,
                 request.return_state
             ));
+            if target_id == "w8" {
+                self.batch_started.notify_one();
+                self.batch_finish.notified().await;
+            }
             ComputerBatchOutcome::refused(target_id, ERROR_UNAVAILABLE, "stub")
         }
 
@@ -5964,6 +6120,116 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
+    }
+
+    fn lease_snapshot(token: &str) -> BrokerMessage {
+        BrokerMessage::ComputerSnapshot(BrokerComputerSnapshotRequest {
+            token: token.into(),
+            target_id: "w8".into(),
+            request: Default::default(),
+        })
+    }
+
+    fn lease_act(token: &str) -> BrokerMessage {
+        BrokerMessage::ComputerAct(BrokerComputerActRequest {
+            token: token.into(),
+            target_id: "w9".into(),
+            request: crate::computer::types::ComputerActRequest::Restore,
+            delivery: None,
+        })
+    }
+
+    async fn lease_tokens() -> Arc<TokenRegistry> {
+        let tokens = browser_tokens().await;
+        tokens
+            .register(
+                "other".into(),
+                TokenEntry {
+                    parent_connection_id: "conn-2".into(),
+                    working_dir: PathBuf::from("/tmp"),
+                    agent_hosts_tools: false,
+                },
+            )
+            .await;
+        tokens
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn computer_lease_observation_blocks_other_sessions_until_idle() {
+        let computer = Arc::new(StubComputer::default());
+        let listener = make_computer_listener(lease_tokens().await, computer.clone());
+        let observe = browser_round_trip(listener.clone(), lease_snapshot("tok")).await;
+        assert_eq!(observe.outcome["snapshot"]["generation"], "1.2");
+        let blocked = browser_round_trip(listener.clone(), lease_act("other")).await;
+        assert_eq!(blocked.outcome["error"], "computer_busy");
+        let owner = browser_round_trip(listener.clone(), lease_act("tok")).await;
+        assert_eq!(owner.outcome["error"], "computer_control_required");
+        assert_eq!(computer.calls.lock().await.len(), 2);
+
+        tokio::time::advance(Duration::from_secs(8)).await;
+        let after_idle = browser_round_trip(listener, lease_act("other")).await;
+        assert_eq!(after_idle.outcome["error"], "computer_control_required");
+        assert_eq!(computer.calls.lock().await.len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn computer_lease_has_a_hard_deadline_and_releases_revoked_owner() {
+        let tokens = lease_tokens().await;
+        let listener = make_computer_listener(tokens.clone(), Arc::new(StubComputer::default()));
+        for _ in 0..5 {
+            let observe = browser_round_trip(listener.clone(), lease_snapshot("tok")).await;
+            assert_eq!(observe.outcome["snapshot"]["generation"], "1.2");
+            tokio::time::advance(Duration::from_secs(6)).await;
+        }
+        let observe = browser_round_trip(listener.clone(), lease_snapshot("other")).await;
+        assert_eq!(observe.outcome["snapshot"]["generation"], "1.2");
+        tokens.revoke_by_parent("conn-2").await;
+        let revoked = browser_round_trip(listener.clone(), lease_act("other")).await;
+        assert_eq!(revoked.outcome["error"], ERROR_NO_SUCH_TARGET);
+        let released = browser_round_trip(listener, lease_act("tok")).await;
+        assert_eq!(released.outcome["error"], "computer_control_required");
+    }
+
+    #[tokio::test]
+    async fn computer_lease_disconnected_batch_settles_without_dispatching_waiters() {
+        let computer = Arc::new(StubComputer::default());
+        let tokens = lease_tokens().await;
+        let listener = make_computer_listener(tokens.clone(), computer.clone());
+        let observe = browser_round_trip(listener.clone(), lease_snapshot("tok")).await;
+        assert_eq!(observe.outcome["snapshot"]["generation"], "1.2");
+
+        let request: BrokerMessage = serde_json::from_value(serde_json::json!({
+            "kind": "computer_batch", "token": "tok", "target_id": "w8",
+            "request": {"actions": [
+                {"kind": "key", "chord": {"key": "tab"}, "repeat": 1}
+            ]}
+        }))
+        .unwrap();
+        let (mut client, mut server) = duplex(4096);
+        let serving = {
+            let listener = listener.clone();
+            tokio::spawn(async move { listener.serve_one(&mut server).await })
+        };
+        write_frame(&mut client, &request).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), computer.batch_started.notified())
+            .await
+            .unwrap();
+
+        drop(client);
+        for token in ["tok", "other"] {
+            let busy = browser_round_trip(listener.clone(), lease_act(token)).await;
+            assert_eq!(busy.outcome["error"], "computer_busy");
+        }
+        assert_eq!(computer.calls.lock().await.len(), 2);
+        computer.batch_finish.notify_one();
+        let disconnect = tokio::time::timeout(Duration::from_secs(2), serving)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(disconnect.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
+        let released = browser_round_trip(listener, lease_act("other")).await;
+        assert_eq!(released.outcome["error"], "computer_control_required");
+        assert_eq!(computer.calls.lock().await.len(), 3);
     }
 
     #[tokio::test]

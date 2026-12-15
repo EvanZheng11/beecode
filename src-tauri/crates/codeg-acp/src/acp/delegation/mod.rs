@@ -38,6 +38,7 @@
 
 pub mod assistants;
 pub mod broker;
+mod computer_lease;
 pub mod depth;
 pub mod event_emitter;
 pub use codeg_core::acp::delegation::link;
