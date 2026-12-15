@@ -3486,6 +3486,26 @@ mod tests {
     }
 
     #[test]
+    fn newly_opened_windows_are_granted_once_until_stopped() {
+        let table = TargetTable::new();
+        let me = me();
+        let blocklist = Blocklist::new(&[]);
+        let mut windows = Vec::new();
+        for id in 1..=20 {
+            windows.push(window(10, 111, id, "Document"));
+            let (listed, changes) =
+                table.observe_with_policy(&windows, None, Some((1_000, &me, &blocklist)));
+            assert_eq!(changes.len(), 1);
+            assert_eq!(listed.len(), windows.len());
+            assert!(listed.iter().all(|entry| table.window_controlled(&entry.target_id, entry.epoch)));
+        }
+        assert_eq!(table.revoke_all(GrantChange::Stopped).windows.len(), 20);
+        let (listed, changes) = table.observe(&windows, None);
+        assert!(changes.is_empty());
+        assert!(listed.iter().all(|entry| entry.grant.is_none()));
+    }
+
+    #[test]
     fn automatic_window_grants_use_window_permissions_and_ignore_idle_timeout() {
         let table = TargetTable::new();
         let me = me();
