@@ -1053,10 +1053,13 @@ mod tests {
         fs::write(layout.secret_key_index_file(), b"{\"cleanup\":[]}").expect("index");
     }
 
-    /// An archive of a database stand-in plus the extensions' part.
+    /// An archive of a legacy database plus the extensions' part.
     fn pack_archive(zip: &Path, backup: &dyn ExtensionsBackup) -> BackupManifest {
         let db = zip.with_extension("db");
-        fs::write(&db, b"DB").expect("db");
+        rusqlite::Connection::open(&db)
+            .expect("db")
+            .execute_batch("CREATE TABLE old_data (id INTEGER)")
+            .expect("legacy schema");
         let cancel = CancellationToken::new();
         let mut prog = archive::null_progress();
         let mut builder = ArchiveBuilder::create(zip).expect("archive");

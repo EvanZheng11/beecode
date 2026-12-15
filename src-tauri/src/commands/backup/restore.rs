@@ -48,6 +48,7 @@ pub const DB_STAGING_DIR: &str = "db";
 /// (`codeg-dev.db` on debug desktop builds), so the two are mapped explicitly
 /// at swap time rather than assumed equal.
 pub const DB_STAGING_NAME: &str = "codeg.db";
+const AUTO_SHARE_ALL_KEY: &str = "computer_tools.auto_share_all";
 /// Per-unit swap progress, written inside the staging dir so a crashed swap
 /// can be resumed exactly once per unit.
 const SWAP_STATE_DIR: &str = ".codeg-swap-state";
@@ -691,6 +692,17 @@ pub(crate) fn apply_pending_restore_with(
         pending.app_version, pending.latest_migration
     );
 
+    // 归档不能携带本机授予的窗口权限。本机安全快照用于回滚，保留原授权。
+    // 在移动任何文件前清理，因此写入失败时原数据库仍在，重试也不会发布旧授权。
+    let staged_db = staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME);
+    if staging.parent() != Some(data_dir.join(SAFETY_DIR).as_path()) && staged_db.try_exists()? {
+        reset_restored_auto_share(&staged_db).map_err(|err| {
+            std::io::Error::other(format!(
+                "could not clear automatic window sharing in the staged database: {err}"
+            ))
+        })?;
+    }
+
     // The snapshot directory is DERIVED from the marker, so every retry of the
     // same restore reuses it. A fresh directory per attempt used to scatter one
     // pre-restore state across several snapshots (boot 1 swapped the DB and
@@ -1080,6 +1092,29 @@ fn store_extensions_off_if_unset(db: &Path) -> rusqlite::Result<()> {
             now
         ],
     )?;
+    Ok(())
+}
+
+fn reset_restored_auto_share(db: &Path) -> rusqlite::Result<()> {
+    use rusqlite::OpenFlags;
+
+    let conn = rusqlite::Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let has_metadata: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema \
+         WHERE type IN ('table', 'view') AND name = 'app_metadata' COLLATE NOCASE)",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_metadata {
+        conn.execute(
+            "UPDATE app_metadata SET value = 'false' \
+             WHERE key = ?1 AND deleted_at IS NULL AND value <> 'false'",
+            [AUTO_SHARE_ALL_KEY],
+        )?;
+    }
     Ok(())
 }
 
@@ -1544,7 +1579,14 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// Build a plaintext archive with exactly `files` and the given section
+    fn legacy_db(path: &Path) {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute_batch("CREATE TABLE old_data (id INTEGER)")
+            .unwrap();
+    }
+
+    /// Build a plaintext archive with a database and the given section
     /// declaration — `None` reproduces a pre-`managedSections` archive.
     fn write_archive(dest: &Path, managed: Option<Vec<String>>, files: &[(&str, &[u8])]) {
         use super::super::manifest::{BACKUP_FORMAT_VERSION, BACKUP_KIND};
@@ -1556,6 +1598,11 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         let mut b = archive::ArchiveBuilder::create(dest).unwrap();
         let mut prog = archive::null_progress();
+        if !files.iter().any(|(name, _)| *name == "db/codeg.db") {
+            let db = scratch.join("db");
+            legacy_db(&db);
+            b.add_file("db/codeg.db", &db, &cancel, &mut prog).unwrap();
+        }
         for (i, (name, bytes)) in files.iter().enumerate() {
             let p = scratch.join(format!("f{i}"));
             std::fs::write(&p, bytes).unwrap();
@@ -1589,7 +1636,7 @@ mod tests {
         write_archive(
             &src,
             None,
-            &[("db/codeg.db", b"NEW-DB"), ("uploads/a.txt", b"A")],
+            &[("uploads/a.txt", b"A")],
         );
 
         let live_base = dir.path().join("live");
@@ -1631,7 +1678,7 @@ mod tests {
         let data_dir = dir.path();
         let staging = data_dir.join(STAGING_DIR).join("op1");
         std::fs::create_dir_all(staging.join(DB_STAGING_DIR)).unwrap();
-        std::fs::write(staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME), b"NEW-DB").unwrap();
+        legacy_db(&staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME));
         std::fs::create_dir_all(staging.join("uploads")).unwrap();
         std::fs::write(staging.join("uploads").join("a.txt"), b"A").unwrap();
         std::fs::create_dir_all(staging.join("acp-transcripts")).unwrap();
@@ -1675,7 +1722,7 @@ mod tests {
         let data_dir = dir.path();
         let staging = data_dir.join(STAGING_DIR).join("op1");
         std::fs::create_dir_all(staging.join(DB_STAGING_DIR)).unwrap();
-        std::fs::write(staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME), b"NEW-DB").unwrap();
+        legacy_db(&staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME));
         std::fs::create_dir_all(staging.join("pets")).unwrap();
         std::fs::write(staging.join("pets").join("evil.png"), b"SMUGGLED").unwrap();
 
@@ -1759,6 +1806,121 @@ mod tests {
                  updated_at TEXT NOT NULL, deleted_at TEXT NULL)",
             )
             .unwrap();
+    }
+
+    fn enable_auto_share(db: &Path) -> rusqlite::Connection {
+        metadata_db(db, Some("true"));
+        let conn = rusqlite::Connection::open(db).unwrap();
+        conn.execute(
+            "INSERT INTO app_metadata (key, value, created_at, updated_at) \
+             VALUES (?1, 'true', 'x', 'x')",
+            [AUTO_SHARE_ALL_KEY],
+        )
+        .unwrap();
+        conn
+    }
+
+    fn read_auto_share(db: &Path) -> String {
+        rusqlite::Connection::open(db)
+            .unwrap()
+            .query_row(
+                "SELECT value FROM app_metadata WHERE key = ?1",
+                [AUTO_SHARE_ALL_KEY],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn backup_restore_resets_only_the_imported_auto_share_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.db");
+        drop(enable_auto_share(&source));
+        let destination = dir.path().join("backup.zip");
+        write_archive(
+            &destination,
+            Some(vec![]),
+            &[("db/codeg.db", &std::fs::read(&source).unwrap())],
+        );
+
+        let data_dir = dir.path().join("data");
+        let live_db = data_dir.join(crate::db::database_file_name());
+        drop(enable_auto_share(&live_db));
+        stage_restore_core(
+            &destination,
+            &data_dir,
+            &EventEmitter::Noop,
+            "auto-share",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let roots = LiveRoots::rooted_at(&dir.path().join("live"));
+        let RestoreApplied::Applied {
+            safety_snapshot: Some(snapshot),
+        } = apply_pending_restore_with_paths(&data_dir, &roots).unwrap()
+        else {
+            panic!("expected a safety snapshot");
+        };
+        assert_eq!(read_auto_share(&live_db), "false");
+        assert_eq!(
+            read_extensions_switch(&live_db).unwrap().as_deref(),
+            Some("true")
+        );
+        assert_eq!(read_auto_share(&source), "true");
+        assert_eq!(
+            read_auto_share(&snapshot.join(DB_STAGING_DIR).join(DB_STAGING_NAME)),
+            "true"
+        );
+    }
+
+    #[test]
+    fn backup_restore_without_database_keeps_local_auto_share() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path();
+        let live_db = data_dir.join(crate::db::database_file_name());
+        drop(enable_auto_share(&live_db));
+        let staging = data_dir.join(STAGING_DIR).join("op1");
+        std::fs::create_dir_all(staging.join("uploads")).unwrap();
+        write_marker(data_dir, &staging, &["uploads"]);
+
+        let roots = LiveRoots::rooted_at(&dir.path().join("live"));
+        apply_pending_restore_with_paths(data_dir, &roots).unwrap();
+        assert_eq!(read_auto_share(&live_db), "true");
+    }
+
+    #[test]
+    fn backup_restore_retries_auto_share_reset_before_publishing_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path();
+        let live_db = data_dir.join(crate::db::database_file_name());
+        legacy_db(&live_db);
+        let staging = data_dir.join(STAGING_DIR).join("op1");
+        let staged_db = staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME);
+        let original = std::fs::read(&live_db).unwrap();
+        let conn = enable_auto_share(&staged_db);
+        conn.execute_batch(
+            "CREATE TRIGGER deny_update BEFORE UPDATE ON app_metadata \
+             BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;",
+        )
+        .unwrap();
+        drop(conn);
+        write_marker(data_dir, &staging, &[]);
+        let roots = LiveRoots::rooted_at(&dir.path().join("live"));
+
+        let error = apply_pending_restore_with_paths(data_dir, &roots).unwrap_err();
+        assert!(error.to_string().contains("simulated write failure"));
+        assert!(data_dir.join(PENDING_MARKER).is_file());
+        assert_eq!(std::fs::read(&live_db).unwrap(), original);
+        assert_eq!(read_auto_share(&staged_db), "true");
+
+        rusqlite::Connection::open(&staged_db)
+            .unwrap()
+            .execute_batch("DROP TRIGGER deny_update")
+            .unwrap();
+        apply_pending_restore_with_paths(data_dir, &roots).unwrap();
+        assert_eq!(read_auto_share(&live_db), "false");
+        assert!(!data_dir.join(PENDING_MARKER).exists());
     }
 
     /// Restores a backup without the extensions' part (one made before
@@ -1864,7 +2026,7 @@ mod tests {
 
         let staging = data_dir.join(STAGING_DIR).join("op1");
         std::fs::create_dir_all(staging.join(DB_STAGING_DIR)).unwrap();
-        std::fs::write(staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME), b"NEW-DB").unwrap();
+        legacy_db(&staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME));
         std::fs::create_dir_all(staging.join("uploads")).unwrap();
         std::fs::write(staging.join("uploads").join("new.png"), b"NEW").unwrap();
         write_marker(data_dir, &staging, &["uploads"]);
@@ -1899,7 +2061,10 @@ mod tests {
             std::fs::read(snap.join("uploads").join("old.png")).unwrap(),
             b"ORIGINAL"
         );
-        assert_eq!(std::fs::read(data_dir.join(db_name)).unwrap(), b"NEW-DB");
+        assert!(rusqlite::Connection::open(data_dir.join(db_name))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM old_data", [], |row| row.get::<_, i64>(0))
+            .is_ok());
     }
 
     /// The regression that made a "deterministic snapshot directory" alone
@@ -1914,7 +2079,7 @@ mod tests {
         let data_dir = dir.path();
         let staging = data_dir.join(STAGING_DIR).join("op1");
         std::fs::create_dir_all(staging.join(DB_STAGING_DIR)).unwrap();
-        std::fs::write(staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME), b"NEW-DB").unwrap();
+        legacy_db(&staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME));
         // Staged uploads still present: the copy into live succeeded, the
         // source removal did not.
         std::fs::create_dir_all(staging.join("uploads")).unwrap();
@@ -2322,7 +2487,7 @@ mod tests {
         std::fs::write(data_dir.join(format!("{db_name}-wal")), b"OLD-WAL").unwrap();
         let staging = data_dir.join(STAGING_DIR).join("op1");
         std::fs::create_dir_all(staging.join(DB_STAGING_DIR)).unwrap();
-        std::fs::write(staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME), b"NEW-DB").unwrap();
+        legacy_db(&staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME));
 
         let marker = PendingRestore {
             staging_dir: staging.to_string_lossy().into_owned(),
@@ -2359,9 +2524,12 @@ mod tests {
             }
             RestoreApplied::None => panic!("expected a restore to be applied"),
         }
-        assert_eq!(std::fs::read(data_dir.join(db_name)).unwrap(), b"NEW-DB");
         // The stale WAL must be gone: replaying it onto the new DB corrupts it.
         assert!(!data_dir.join(format!("{db_name}-wal")).exists());
+        assert!(rusqlite::Connection::open(data_dir.join(db_name))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM old_data", [], |row| row.get::<_, i64>(0))
+            .is_ok());
         assert!(!data_dir.join(PENDING_MARKER).exists());
         assert!(!staging.exists());
 
@@ -2429,7 +2597,6 @@ mod tests {
             dir.path(),
             Some(sections::all_section_ids()),
             &[
-                ("db/codeg.db", b"NEW-DB"),
                 ("harness-plugins.json", &record),
                 ("plugins/superpowers/1/index.js", b"export default {}\n"),
             ],
@@ -2469,7 +2636,7 @@ mod tests {
         restore(
             dir.path(),
             None,
-            &[("db/codeg.db", b"NEW-DB"), ("uploads/a.txt", b"A")],
+            &[("uploads/a.txt", b"A")],
             &live,
         );
         assert_eq!(hosts_of(&record_path)["claude_code"]["state"], "active");
@@ -2478,7 +2645,7 @@ mod tests {
         restore(
             again.path(),
             Some(vec!["skills".to_string()]),
-            &[("db/codeg.db", b"NEW-DB"), ("skills/mine/SKILL.md", b"x")],
+            &[("skills/mine/SKILL.md", b"x")],
             &live,
         );
         assert_eq!(
@@ -2499,10 +2666,7 @@ mod tests {
         restore(
             dir.path(),
             Some(sections::all_section_ids()),
-            &[
-                ("db/codeg.db", b"NEW-DB"),
-                ("harness-plugins.json", b"{ not json"),
-            ],
+            &[("harness-plugins.json", b"{ not json")],
             &live,
         );
         assert_eq!(
@@ -2568,7 +2732,6 @@ mod tests {
             dir.path(),
             Some(sections::all_section_ids()),
             &[
-                ("db/codeg.db", b"NEW-DB"),
                 ("harness-plugins.json", &restored),
                 ("plugins/.ops/op-9.json", &journal),
             ],
@@ -2608,7 +2771,6 @@ mod tests {
             dir.path(),
             Some(sections::all_section_ids()),
             &[
-                ("db/codeg.db", b"NEW-DB"),
                 ("harness-plugins.json", &restored),
                 ("plugins/.ops/op-7.json", b"{ not json"),
             ],
