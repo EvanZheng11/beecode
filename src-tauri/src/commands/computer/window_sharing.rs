@@ -206,13 +206,15 @@ impl ComputerService {
             if policy.auto_share_all {
                 return ComputerShareOutcome::refused(ERROR_UNAVAILABLE, AUTO_SHARE_MANUAL_NOTE);
             }
+            let blocklist = policy.blocklist.clone();
+            drop(policy);
             offered
                 .iter()
                 .filter(|e| selected.contains(&e.target_id))
                 .filter(|e| self.check_identity(&e.target_id, &e.identity).is_ok())
                 .filter_map(|e| {
                     self.targets
-                        .share_confirmed(e, level, now_ms(), &self.me, &policy.blocklist)
+                        .share_confirmed(e, level, now_ms(), &self.me, &blocklist)
                         .ok()
                         .flatten()
                 })

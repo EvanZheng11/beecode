@@ -587,6 +587,18 @@ impl TargetTable {
         scope_pid: Option<u32>,
         automatic: Option<(i64, &SelfIdentity, &Blocklist)>,
     ) -> (Vec<TargetEntry>, Vec<ComputerGrantPayload>) {
+        self.observe_with_remembered(windows, scope_pid, automatic, 0, |_| None)
+    }
+
+    /// 长期授权仅给经过桌面端重新验证的窗口。
+    pub fn observe_with_remembered(
+        &self,
+        windows: &[RawWindow],
+        scope_pid: Option<u32>,
+        automatic: Option<(i64, &SelfIdentity, &Blocklist)>,
+        now: i64,
+        remembered_level: impl Fn(&TargetEntry) -> Option<GrantLevel>,
+    ) -> (Vec<TargetEntry>, Vec<ComputerGrantPayload>) {
         let mut inner = self.lock();
         let mut seen: Vec<String> = Vec::with_capacity(windows.len());
         let mut ended = Vec::new();
@@ -681,6 +693,26 @@ impl TargetTable {
                         ended.extend(Self::grant_with(entry, &grant));
                     }
                     continue;
+                }
+                let remembered = (screen.is_none() && entry.worth_listing())
+                    .then(|| remembered_level(entry))
+                    .flatten();
+                let current = entry.grant.as_ref().map(|grant| (grant.scope, grant.level));
+                if let Some(level) = remembered {
+                    if current != Some((GrantScope::RememberedWindow, level)) {
+                        ended.extend(Self::revoke_entry(entry, GrantChange::Revoked));
+                        ended.extend(Self::grant_with(
+                            entry,
+                            &ComputerGrant {
+                                scope: GrantScope::RememberedWindow,
+                                ..ComputerGrant::new(level, now)
+                            },
+                        ));
+                    }
+                    continue;
+                }
+                if current.is_some_and(|(scope, _)| scope == GrantScope::RememberedWindow) {
+                    ended.extend(Self::revoke_entry(entry, GrantChange::TargetChanged));
                 }
                 if entry.grant.is_some() || entry.gone || !entry.worth_listing() {
                     continue;
@@ -807,7 +839,7 @@ impl TargetTable {
         let with_app = entry
             .grant
             .as_ref()
-            .is_some_and(|g| g.scope == GrantScope::App)
+            .is_some_and(|g| matches!(g.scope, GrantScope::App | GrantScope::RememberedWindow))
             || (!entry.gone && AppIdentity::of(entry).is_some_and(|app| apps.contains_key(&app)));
         if with_app {
             return Err(ShareError::AppShared);
@@ -920,6 +952,11 @@ impl TargetTable {
             .values_mut()
             .filter(|e| !e.gone && (e.grant.is_some() || e.worth_listing()))
             .filter(|e| AppIdentity::of(e).as_ref() == Some(&identity))
+            .filter(|e| {
+                !e.grant
+                    .as_ref()
+                    .is_some_and(|g| g.scope == GrantScope::RememberedWindow)
+            })
             .filter_map(|e| Self::grant_with(e, &share.grant))
             .collect();
         Ok(AppChange {
@@ -1135,6 +1172,25 @@ impl TargetTable {
 
     /// The window is not the one that was shared any more (it closed, or its
     /// process is gone). Ends its grant, if it had one.
+    pub fn revoke_remembered(
+        &self,
+        change: GrantChange,
+        changed: impl Fn(&str) -> bool,
+    ) -> Vec<ComputerGrantPayload> {
+        self.lock()
+            .entries
+            .values_mut()
+            .filter(|entry| {
+                entry
+                    .grant
+                    .as_ref()
+                    .is_some_and(|g| g.scope == GrantScope::RememberedWindow)
+            })
+            .filter(|entry| entry.app.key().is_some_and(&changed))
+            .filter_map(|entry| Self::revoke_entry(entry, change))
+            .collect()
+    }
+
     pub fn target_changed(&self, target_id: &str) -> Option<ComputerGrantPayload> {
         let mut inner = self.lock();
         Self::retire(&mut inner, target_id, GrantChange::TargetChanged)
@@ -1283,7 +1339,7 @@ impl TargetTable {
                     share.grant.last_used_at = now;
                 }
             }
-            GrantScope::Window | GrantScope::AutoWindow => {}
+            GrantScope::Window | GrantScope::AutoWindow | GrantScope::RememberedWindow => {}
         }
     }
 
@@ -1988,7 +2044,7 @@ fn check_pointer_modifiers(
 ) -> Result<(), ActDenied> {
     let platform = Platform::current();
     let allowed = match scope {
-        GrantScope::Window | GrantScope::AutoWindow => {
+        GrantScope::Window | GrantScope::AutoWindow | GrantScope::RememberedWindow => {
             super::keys::pointer_modifiers_allowed(modifiers, platform)
         }
         GrantScope::App => super::keys::pointer_modifiers_allowed_for_app(modifiers, platform),
@@ -1996,7 +2052,9 @@ fn check_pointer_modifiers(
     };
     match (allowed, scope) {
         (true, _) => Ok(()),
-        (false, GrantScope::Window | GrantScope::AutoWindow) => Err(ActDenied::ChordBeyond),
+        (false, GrantScope::Window | GrantScope::AutoWindow | GrantScope::RememberedWindow) => {
+            Err(ActDenied::ChordBeyond)
+        }
         (false, _) => Err(ActDenied::DesktopChord),
     }
 }
@@ -2012,7 +2070,9 @@ fn check_chord(
 ) -> Result<(), ActDenied> {
     let platform = Platform::current();
     let class = match scope {
-        GrantScope::Window | GrantScope::AutoWindow => classify(chord, platform),
+        GrantScope::Window | GrantScope::AutoWindow | GrantScope::RememberedWindow => {
+            classify(chord, platform)
+        }
         GrantScope::App => classify_for_app(chord, platform),
         GrantScope::Screen => classify_for_screen(chord, platform),
     };
@@ -3486,6 +3546,49 @@ mod tests {
         assert_eq!(
             ended.iter().map(|p| p.change).collect::<Vec<_>>(),
             vec![GrantChange::Expired]
+        );
+    }
+
+    #[test]
+    fn remembered_windows_keep_their_level_and_drop_invalidated_tickets() {
+        let table = TargetTable::new();
+        let windows = [window(10, 111, 1, "first"), window(10, 111, 2, "second")];
+        let (listed, changes) =
+            table.observe_with_remembered(&windows, None, None, 1, |_| Some(GrantLevel::Read));
+        assert_eq!(changes.len(), 2);
+        let first = &listed[0];
+        assert!(matches!(
+            table.share(
+                &first.target_id,
+                GrantLevel::None,
+                2,
+                &me(),
+                &Blocklist::new(&[])
+            ),
+            Err(ShareError::AppShared)
+        ));
+        assert!(listed.iter().all(|entry| {
+            let grant = entry.grant.as_ref().unwrap();
+            grant.scope == GrantScope::RememberedWindow && grant.level == GrantLevel::Read
+        }));
+        let (listed, changes) = table.observe_with_remembered(&windows, None, None, 2, |entry| {
+            (entry.identity.window_id == 2).then_some(GrantLevel::Control)
+        });
+        assert_eq!(changes.len(), 3);
+        assert_eq!(listed[0].grant, None);
+        assert!(listed[0].epoch > first.epoch);
+        assert!(table.window_controlled(&listed[1].target_id, listed[1].epoch));
+        assert_eq!(
+            table
+                .revoke_remembered(GrantChange::Revoked, |_| false)
+                .len(),
+            0
+        );
+        assert_eq!(
+            table
+                .revoke_remembered(GrantChange::Revoked, |_| true)
+                .len(),
+            1
         );
     }
 

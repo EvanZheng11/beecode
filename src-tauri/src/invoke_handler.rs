@@ -588,6 +588,8 @@ mod group_13 {
         crate::commands::computer::computer_share_screen,
         crate::commands::computer::computer_revoke_all,
         crate::commands::computer::computer_resume_auto_share,
+        crate::commands::computer::remembered_apps::desktop::computer_remember_app,
+        crate::commands::computer::remembered_apps::desktop::computer_forget_app,
         crate::commands::computer::computer_stop,
         crate::commands::computer::computer_shared_state,
         crate::commands::computer::computer_stop_key_status,

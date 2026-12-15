@@ -52,6 +52,16 @@ pub struct ComputerGrant {
     pub scope: GrantScope,
 }
 
+/// 本机保存的应用授权，文件身份由桌面端校验。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RememberedApp {
+    pub key: String,
+    pub name: String,
+    pub level: GrantLevel,
+    pub executable_identity: String,
+}
+
 /// What a person shared when they shared a window: the window, or its whole
 /// application — every window of it, the ones it opens later included, its
 /// menus and its own shortcuts.
@@ -62,6 +72,8 @@ pub enum GrantScope {
     Window,
     /// 自动共享的单窗口，权限与手动单窗相同，独立于闲置超时。
     AutoWindow,
+    /// 按已验证的应用身份自动授予的单窗权限。
+    RememberedWindow,
     App,
     /// Shared with the entire screen: every window the rules allow, and the
     /// desktop's own shortcuts too — but never the keys that lock the screen
@@ -71,7 +83,10 @@ pub enum GrantScope {
 
 impl GrantScope {
     pub fn is_window(self) -> bool {
-        matches!(self, Self::Window | Self::AutoWindow)
+        matches!(
+            self,
+            Self::Window | Self::AutoWindow | Self::RememberedWindow
+        )
     }
 }
 
@@ -119,7 +134,10 @@ impl ComputerGrant {
     /// has been idle can no longer be told, and the answer that is safe is
     /// "too long".
     pub fn lapsed(&self, now: i64, ttl: Option<Duration>) -> bool {
-        if self.scope == GrantScope::AutoWindow {
+        if matches!(
+            self.scope,
+            GrantScope::AutoWindow | GrantScope::RememberedWindow
+        ) {
             return false;
         }
         let Some(ttl) = ttl else {

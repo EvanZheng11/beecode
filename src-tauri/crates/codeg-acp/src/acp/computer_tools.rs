@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinHandle;
 
+use crate::computer::agent::RememberedApp;
 use crate::computer::types::ActDelivery;
 
 /// The computer-use settings as the tool surface reads them, at injection and
@@ -21,6 +22,7 @@ pub struct ComputerToolsConfig {
     pub enabled: bool,
     /// 本机桌面是否在列窗时自动共享符合条件的窗口。
     pub auto_share_all: bool,
+    pub remembered_apps: Vec<RememberedApp>,
     /// How long a shared window may go unread before its sharing ends. `None`
     /// is "until the user takes it back".
     pub grant_ttl: Option<Duration>,
@@ -65,6 +67,7 @@ impl Default for ComputerToolsConfig {
         Self {
             enabled: false,
             auto_share_all: false,
+            remembered_apps: Vec::new(),
             grant_ttl: None,
             blocklist: Vec::new(),
             blocklist_removed: Vec::new(),
@@ -383,6 +386,7 @@ mod tests {
         let on = ComputerToolsConfig {
             enabled: true,
             auto_share_all: false,
+            remembered_apps: Vec::new(),
             grant_ttl: Some(Duration::from_secs(1800)),
             blocklist: vec!["com.example.vault".into()],
             blocklist_removed: vec!["1password".into()],
