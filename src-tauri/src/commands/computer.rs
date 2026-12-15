@@ -448,10 +448,12 @@ impl SharingPolicy {
         let mut next = Self::of(config, local_desktop);
         let mode_changed = next.auto_share_all != self.auto_share_all;
         next.auto_share_paused = next.auto_share_all && self.auto_share_paused;
+        let before = self.blocklist.entries();
+        let after = next.blocklist.entries();
         let fence = mode_changed
-            || (self.auto_share_all
-                && ((self.enabled && !next.enabled)
-                    || self.blocklist.entries() != next.blocklist.entries()));
+            || (self.enabled && !next.enabled)
+            || (self.auto_share_all && before != after)
+            || after.iter().any(|entry| !before.contains(entry));
         *self = next;
         fence
     }
@@ -684,9 +686,13 @@ impl ComputerService {
         // returns (see `ComputerToolsRuntimeConfig::on_change`).
         let hook = Arc::downgrade(&service);
         config.on_change(move |before, after| {
-            if let Some(service) = hook.upgrade() {
-                service.policy_changed(before, after);
-            }
+            let service = hook.upgrade()?;
+            let stop = service.policy_changed(before, after)?;
+            Some(Box::pin(async move {
+                if let Err(e) = service.backend.halt(stop).await {
+                    tracing::warn!("[computer] the helper did not confirm policy revocation: {e}");
+                }
+            }))
         });
 
         let watcher = Arc::downgrade(&service);
@@ -730,7 +736,11 @@ impl ComputerService {
     /// entry added to the blocklist and taken off again straight after still
     /// ended the grants it named, and no read admitted after the write can
     /// use a grant the write ended.
-    fn policy_changed(&self, before: &ComputerToolsConfig, after: &ComputerToolsConfig) {
+    fn policy_changed(
+        &self,
+        before: &ComputerToolsConfig,
+        after: &ComputerToolsConfig,
+    ) -> Option<u64> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let (mode_changed, fence) = {
             let mut policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
@@ -738,10 +748,8 @@ impl ComputerService {
             let fence = policy.update(after, self.local_desktop);
             (was_auto != policy.auto_share_all, fence)
         };
-        if fence {
-            self.invalidate_pending_operations();
-        }
         let went_off = before.enabled && !after.enabled;
+        let stop = fence.then(|| self.invalidate_pending_operations());
         let ended = if went_off || mode_changed {
             #[cfg(feature = "tauri-runtime")]
             self.cancel_share_request();
@@ -764,6 +772,7 @@ impl ComputerService {
         } else {
             self.announce_change(ended);
         }
+        stop
     }
 
     /// Bring the helper and the stop shortcut in line with `config`.
@@ -3048,6 +3057,21 @@ pub async fn computer_indicator_fit(app: AppHandle, width: f64, height: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adding_a_blocklist_entry_fences_pending_operations() {
+        for auto_share_all in [false, true] {
+            let mut config = ComputerToolsConfig {
+                enabled: true,
+                auto_share_all,
+                ..Default::default()
+            };
+            let mut policy = SharingPolicy::of(&config, true);
+            config.blocklist.push("com.example.vault".into());
+            assert!(policy.update(&config, true));
+            assert!(!policy.update(&config, true));
+        }
+    }
 
     #[test]
     fn automatic_sharing_pause_requires_an_explicit_mode_cycle() {

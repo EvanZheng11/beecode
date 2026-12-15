@@ -759,7 +759,7 @@ impl HelperState {
             return;
         }
         let driver = slot.take();
-        drop(slot);
+        // 等旧驱动退出后再释放槽位，避免并发 Halt 提前确认。
         self.snapshots().clear();
         self.forget_driver_saw();
         if let Some(driver) = driver {

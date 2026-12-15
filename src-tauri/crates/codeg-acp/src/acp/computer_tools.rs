@@ -8,7 +8,8 @@ pub use codeg_protocol::acp::computer_tools::*;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
+use tokio::task::JoinHandle;
 
 use crate::computer::types::ActDelivery;
 
@@ -112,22 +113,24 @@ impl ComputerToolsConfig {
 /// Two ways to learn of it, for two kinds of consequence. What a change takes
 /// away — grants — goes through [`on_change`](Self::on_change): run inside
 /// [`set`](Self::set), once per change, with the settings before and after,
-/// so it is done before the write returns and no change is ever merged into
-/// the next. What can wait for a task to be scheduled — stopping and starting
-/// the helper — goes through [`subscribe`](Self::subscribe), which sees only
-/// the latest value (hence `switched_off`).
+/// so revocation takes effect before the write returns and no change is
+/// merged into the next. Starting and closing the helper when the main
+/// switch changes goes through [`subscribe`](Self::subscribe).
 #[derive(Clone)]
 pub struct ComputerToolsRuntimeConfig {
     inner: Arc<RwLock<ComputerToolsConfig>>,
     changes: Arc<tokio::sync::watch::Sender<ComputerToolsConfig>>,
     hook: Arc<std::sync::RwLock<Option<ChangeHook>>>,
+    pending_change: Arc<Mutex<Option<JoinHandle<()>>>>,
     /// Whether this process serves computer use at all (see
     /// [`mark_served`](Self::mark_served)).
     served: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// See [`ComputerToolsRuntimeConfig::on_change`].
-type ChangeHook = Box<dyn Fn(&ComputerToolsConfig, &ComputerToolsConfig) + Send + Sync>;
+pub type ChangeCompletion = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+type ChangeHook =
+    Box<dyn Fn(&ComputerToolsConfig, &ComputerToolsConfig) -> Option<ChangeCompletion> + Send + Sync>;
 
 impl Default for ComputerToolsRuntimeConfig {
     fn default() -> Self {
@@ -135,6 +138,7 @@ impl Default for ComputerToolsRuntimeConfig {
             inner: Arc::new(RwLock::new(ComputerToolsConfig::default())),
             changes: Arc::new(tokio::sync::watch::channel(ComputerToolsConfig::default()).0),
             hook: Arc::new(std::sync::RwLock::new(None)),
+            pending_change: Arc::new(Mutex::new(None)),
             served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
@@ -150,28 +154,50 @@ impl ComputerToolsRuntimeConfig {
     }
 
     pub async fn set(&self, mut cfg: ComputerToolsConfig) {
+        let mut pending = self.pending_change.lock().await;
+        // 调用者取消等待后，下一次写入仍须等上一轮撤权结束。
+        if let Some(task) = pending.as_mut() {
+            task.await.expect("computer settings change task failed");
+            *pending = None;
+        }
         let mut inner = self.inner.write().await;
         cfg.switched_off = inner.switched_off + u64::from(inner.enabled && !cfg.enabled);
         let before = std::mem::replace(&mut *inner, cfg.clone());
         // Under the write lock: no reader sees the new settings before the
         // hook has acted on them.
-        if let Some(hook) = self.hook.read().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            hook(&before, &cfg);
-        }
-        // Published under the write lock, so watchers see changes in the order
-        // they were made.
-        self.changes.send_replace(cfg);
+        let completion = self
+            .hook
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(|hook| hook(&before, &cfg));
+        let Some(completion) = completion else {
+            self.changes.send_replace(cfg);
+            return;
+        };
+        // Helper 启动可能正在读取配置，等待 Halt 前须释放配置锁。
+        drop(inner);
+        let changes = self.changes.clone();
+        let task = pending.insert(tokio::spawn(async move {
+            completion.await;
+            changes.send_replace(cfg);
+        }));
+        task.await.expect("computer settings change task failed");
+        *pending = None;
     }
 
     /// Run `hook` on every change, inside [`set`](Self::set) and before it
     /// returns, with the settings before and after. For what a change takes
     /// away, which must not wait for a watcher to be scheduled — nor be merged
     /// away when a second change follows before it is. It runs under the
-    /// settings' write lock: it must not read them back through this handle.
-    /// One hook; a second replaces the first.
+    /// settings' write lock. An optional completion runs after releasing
+    /// that lock, before publishing and acknowledging the change.
     pub fn on_change(
         &self,
-        hook: impl Fn(&ComputerToolsConfig, &ComputerToolsConfig) + Send + Sync + 'static,
+        hook: impl Fn(&ComputerToolsConfig, &ComputerToolsConfig) -> Option<ChangeCompletion>
+            + Send
+            + Sync
+            + 'static,
     ) {
         *self.hook.write().unwrap_or_else(|p| p.into_inner()) = Some(Box::new(hook));
     }
@@ -356,6 +382,7 @@ mod tests {
         assert!(!cfg.is_enabled().await);
         let on = ComputerToolsConfig {
             enabled: true,
+            auto_share_all: false,
             grant_ttl: Some(Duration::from_secs(1800)),
             blocklist: vec!["com.example.vault".into()],
             blocklist_removed: vec!["1password".into()],
@@ -412,6 +439,7 @@ mod tests {
             log.lock()
                 .unwrap()
                 .push((before.blocklist.clone(), after.blocklist.clone()));
+            None
         });
         let with = |blocklist: Vec<String>| ComputerToolsConfig {
             enabled: true,
@@ -428,5 +456,53 @@ mod tests {
                 (vec!["com.example.vault".to_string()], vec![]),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_writer_still_waits_for_policy_revocation_before_the_next_write() {
+        let config = ComputerToolsRuntimeConfig::new();
+        let changes = config.subscribe();
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (confirm, confirmed) = tokio::sync::oneshot::channel();
+        let completion = std::sync::Mutex::new(Some((started, confirmed)));
+        let settings = config.inner.clone();
+        config.on_change(move |_, after| {
+            if after.blocklist.is_empty() {
+                return None;
+            }
+            let (started, confirmed) = completion.lock().unwrap().take().unwrap();
+            let settings = settings.clone();
+            Some(Box::pin(async move {
+                // 模拟 Helper 在回复前读取配置，重现锁顺序的约束。
+                assert!(!settings.read().await.blocklist.is_empty());
+                started.send(()).unwrap();
+                confirmed.await.unwrap();
+            }))
+        });
+        let first_config = config.clone();
+        let first = tokio::spawn(async move {
+            first_config
+                .set(ComputerToolsConfig {
+                    blocklist: vec!["com.example.vault".into()],
+                    ..Default::default()
+                })
+                .await;
+        });
+        tokio::time::timeout(Duration::from_secs(2), running)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!first.is_finished());
+        assert!(!changes.has_changed().unwrap());
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+
+        let mut next = std::pin::pin!(config.set(ComputerToolsConfig::default()));
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        assert!(!changes.has_changed().unwrap());
+        confirm.send(()).unwrap();
+        next.await;
+        assert!(changes.has_changed().unwrap());
+        assert!(config.snapshot().await.blocklist.is_empty());
     }
 }
