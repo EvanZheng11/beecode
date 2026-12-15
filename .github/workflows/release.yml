@@ -627,6 +627,13 @@ jobs:
           cargo test --locked --features test-utils --test delegation_startup
           cargo test --locked --no-default-features --features test-utils --test delegation_startup
 
+      - name: 验证 Windows 应用长期授权与可执行文件替换
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        working-directory: src-tauri
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+        run: cargo test --locked --no-default-features --features server-bin,test-utils --lib executable_identity_survives_restart_but_rejects_path_replacement
+
       - name: 诊断 Windows Tauri 构建环境
         if: contains(matrix.target, 'windows')
         shell: pwsh

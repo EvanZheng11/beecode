@@ -1,0 +1,149 @@
+//! 只通过 scripts/test-computer-x11.sh 在隔离显示器中运行。
+#![cfg(target_os = "linux")]
+
+use codeg_lib::acp::computer_tools::{
+    ComputerBatchRequest, ComputerToolAccess, ComputerToolsConfig, ComputerToolsRuntimeConfig,
+    SnapshotRequest,
+};
+use codeg_lib::acp::InternalEventBus;
+use codeg_lib::commands::computer::{
+    computer_share_window_core, ComputerHost, ComputerService, McpComputerTools,
+};
+use codeg_lib::computer::agent::GrantLevel;
+use codeg_lib::computer::types::{ActDelivery, ActEffect, ComputerActRequest, ElementTarget};
+use codeg_lib::web::event_bridge::{EventEmitter, WebEventBroadcaster};
+use std::{process::Command, sync::Arc, time::Instant};
+
+fn active_window() -> String {
+    let result = Command::new("xdotool")
+        .arg("getactivewindow")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+#[tokio::test]
+#[ignore = "需要独立 Xvfb、测试输入框及已构建的 Helper"]
+async fn real_background_batch() {
+    let pid: u32 = std::env::var("BEECODE_TEST_TARGET_PID")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let front = std::env::var("BEECODE_TEST_FRONT_ID").unwrap();
+    assert_eq!(active_window(), front);
+    let mut samples = [[0_u128; 10]; 2];
+    let mut cold = samples;
+    for round in 0..10 {
+        for batch in [round % 2, 1 - round % 2] {
+            let start = Instant::now();
+            let config = ComputerToolsRuntimeConfig::new();
+            config
+                .set(ComputerToolsConfig {
+                    enabled: true,
+                    allow_foreground: false,
+                    ..Default::default()
+                })
+                .await;
+            let broadcaster = Arc::new(WebEventBroadcaster::new());
+            let bus = Arc::new(InternalEventBus::new(Default::default()));
+            let emitter = EventEmitter::web_only(broadcaster.clone(), bus);
+            let service = ComputerService::start(
+                ComputerHost::Server {
+                    broadcaster,
+                    emitter,
+                },
+                config.clone(),
+            );
+            let tools = McpComputerTools::new(service.clone());
+            let list = tools.list_windows(Some(pid)).await;
+            let id = &list
+                .windows
+                .iter()
+                .find(|w| w.app.pid == pid && w.on_screen)
+                .unwrap_or_else(|| panic!("测试窗口不可用：{:?}", list.note))
+                .target_id;
+            computer_share_window_core(&service, id, GrantLevel::Control)
+                .await
+                .unwrap();
+            let first = tools.snapshot(id, SnapshotRequest::default()).await;
+            let snapshot = first.snapshot.unwrap_or_else(|| panic!("{:?}", first.note));
+            let line = snapshot
+                .tree
+                .lines()
+                .find(|line| line.contains("text box"))
+                .unwrap();
+            let index = line
+                .split_once('[')
+                .unwrap()
+                .1
+                .split_once(']')
+                .unwrap()
+                .0
+                .parse()
+                .unwrap();
+            let target = ElementTarget {
+                generation: snapshot.generation,
+                index,
+            };
+            let prefix = format!("Test-{round}-{batch}");
+            let actions: Vec<_> = (1..=5)
+                .map(|step| ComputerActRequest::SetValue {
+                    target: target.clone(),
+                    value: format!("{prefix}-{step}"),
+                })
+                .collect();
+            let warm = Instant::now();
+            let (results, last) = if batch == 1 {
+                let result = tools
+                    .batch(
+                        id,
+                        ComputerBatchRequest {
+                            actions,
+                            delivery: Some(ActDelivery::Background),
+                            return_state: true,
+                        },
+                    )
+                    .await;
+                assert_eq!(result.error, None, "{:?}", result.note);
+                (result.results, result.snapshot.unwrap())
+            } else {
+                let mut results = Vec::new();
+                for action in actions {
+                    results.push(tools.act(id, action, Some(ActDelivery::Background)).await);
+                }
+                (
+                    results,
+                    tools.snapshot(id, SnapshotRequest::default()).await,
+                )
+            };
+            samples[batch][round] = warm.elapsed().as_micros();
+            cold[batch][round] = start.elapsed().as_micros();
+            assert_eq!(results.len(), 5, "{results:?}");
+            for result in results {
+                let action = result.action.unwrap_or_else(|| panic!("{:?}", result.note));
+                assert_eq!(action.effect, ActEffect::Confirmed);
+                assert_eq!(action.delivery, ActDelivery::Background);
+            }
+            assert!(last.snapshot.unwrap().tree.contains(&format!("{prefix}-5")));
+            assert_eq!(active_window(), front);
+            service.stop().await;
+            assert!(tools
+                .snapshot(id, SnapshotRequest::default())
+                .await
+                .snapshot
+                .is_none());
+            config.set(ComputerToolsConfig::default()).await;
+        }
+    }
+    for (label, sets) in [("cold", cold), ("warm", samples)] {
+        for (batch, mut values) in sets.into_iter().enumerate() {
+            values.sort_unstable();
+            println!(
+                "{label} batch={batch} n=10 median_us={} p95_us={}",
+                (values[4] + values[5]) / 2,
+                values[9]
+            );
+        }
+    }
+}
