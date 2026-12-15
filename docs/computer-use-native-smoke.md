@@ -23,6 +23,6 @@ env -u LD_LIBRARY_PATH /usr/bin/python3 -I scripts/computer-use-native-smoke.py
 | Google Chrome 145.0.7632.159-1 | 识别 1 个目标窗口，3 次后台无图快照各返回 39 个元素，均找到 1 个指定 `entry`。识别输入框不代表能读取其值；另一次预填文本探测中元素没有 `value` 字段。 |
 | 后台输入 | `set_value` 返回 `set_value_unavailable`（`effect=none`），`type_text` 返回 `background_unavailable`，未给出 `cause`。页面序号更新后状态仍为 `initial`，两次输入均未生效，脚本退出 `3`。无法断定拒绝原因是应用、驱动还是输入隔离。 |
 | 前台干扰 | 最终一次前台仅收到 185 个测试字符，`xev` 记录 0 次 `FocusOut`，活动窗口和鼠标位置首尾一致。未验证每个按键都送达或鼠标全程静止；不代表成功后台输入时也无干扰。 |
-| 微信 4.1.1.4 | 未启动。`pgrep -cix 'wechat\|wechatappex\|weixin'` 对应的进程名检查命中 12 个进程；`bwrap --unshare-all` 报 `Failed RTM_NEWADDR: Operation not permitted`，`unshare -Urnipf` 写入 `uid_map` 被拒。独立 HOME 和 Xvfb 不能排除现有实例通过 IPC 接管。 |
+| 微信 4.1.1.4 | 主机测试跳过已有实例；在另一个无网络、无账号、独立进程及 IPC 的本地容器中，识别 1 个未登录窗口。前台为独立 Zenity 输入框时，后台无图快照返回 6 个元素，读取前后焦点一致。未操作登录、收发消息或保存二维码。 |
 
-微信需另用没有已有实例、真实账号数据、共享 IPC 或外网的专用测试环境。仅核对未登录窗口识别、后台无图读取及焦点，不点击登录、不输入、不保留二维码或窗口内容。本次未测试 Wayland、Windows、macOS、常规登录桌面、未强制开启辅助功能的 Chrome 或性能目标。
+微信复测使用本机 Ubuntu 22.04 容器、非特权用户、只读系统库与程序、独立临时 HOME、`--network none`、Xvfb 和会话 D-Bus。按微信进程 PID 调用 `list_windows` 和 `get_window_state`，禁用截图，核对前台窗口 ID。独立 HOME 和显示器本身无法隔离在用实例的 IPC，不能在已登录的生产会话上直接重做。未测试 Wayland、Windows、macOS、常规登录桌面、未强制开启辅助功能的 Chrome 或性能目标。

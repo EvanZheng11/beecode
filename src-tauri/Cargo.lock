@@ -1758,9 +1758,11 @@ dependencies = [
 name = "codeg-mcp"
 version = "0.54.3"
 dependencies = [
+ "base64 0.22.1",
  "codeg-base",
  "codeg-protocol",
  "futures-util",
+ "image",
  "libc",
  "serde",
  "serde_json",
