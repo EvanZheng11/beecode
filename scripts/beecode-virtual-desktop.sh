@@ -33,7 +33,7 @@ done
 [[ $(uname -s) == Linux ]] || die '仅支持 Linux'
 [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) ||
   die '端口须为 1 到 65535 的整数'
-for dep in Xvfb xauth xprop dbus-daemon dbus-send setsid openssl curl sed; do
+for dep in Xvfb xauth xprop dbus-daemon dbus-send setsid openssl curl sed awk readlink grep; do
   command -v "$dep" >/dev/null || die "缺少依赖 $dep"
 done
 
@@ -110,6 +110,7 @@ wait_until() {
 
 start "${base_env[@]}" Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp \
   -auth "$xauthority" 3>"$session_dir/display"
+xvfb_pid=${pids[-1]}
 wait_until 'Xvfb 分配显示号' test -s "$session_dir/display"
 read -r display_number < "$session_dir/display"
 [[ $display_number =~ ^[0-9]+$ ]] || die 'Xvfb 返回的显示号无效'
@@ -141,17 +142,28 @@ openssl rand -hex 32 > "$token_file"
 url=http://127.0.0.1:$port
 # codeg-server 会在 stderr 输出启动令牌。滤掉该行并保留其他诊断。
 start "${desktop_env[@]}" CODEG_HOST=127.0.0.1 CODEG_PORT="$port" CODEG_BRIDGE_PORTS=off \
+  CODEG_VIRTUAL_XVFB_PID="$xvfb_pid" \
   CODEG_COMPUTER_USE=1 CODEG_HOME="$session_dir/data" CODEG_DATA_DIR="$session_dir/data" \
   CODEG_STATIC_DIR="$package_dir/web" bash -c '
     IFS= read -r CODEG_TOKEN < "$1" || exit 1
     export CODEG_TOKEN
     exec "$2"
   ' bash "$token_file" "$package_dir/codeg-server" 2> >(sed -u '/^\[SERVER\] Token: /d' >&2)
+server_pid=${pids[-1]}
+printf -v listen_addr '0100007F:%04X' "$port"
 server_ready() {
-  printf 'Authorization: Bearer %s\n' "$(<"$token_file")" |
-    curl -q --noproxy '*' --max-time 1 -fsS -X POST -H @- "$url/api/health" >/dev/null 2>&1
+  # net/tcp 列出整个网络命名空间的监听端口，还要确认套接字属于本次服务。
+  local inode status
+  inode=$(awk -v addr="$listen_addr" '$2 == addr && $4 == "0A" {print $10; exit}' \
+    "/proc/$server_pid/net/tcp" 2>/dev/null) || return 1
+  [[ -n $inode ]] || return 1
+  readlink /proc/"$server_pid"/fd/* 2>/dev/null | grep -Fx "socket:[$inode]" >/dev/null || return 1
+  # 即使检查后端口易主，探测也不带令牌。
+  status=$(curl -q --noproxy '*' --max-time 1 -s -o /dev/null -w '%{http_code}' \
+    -X POST "$url/api/health") || return 1
+  [[ $status == 401 ]]
 }
-wait_until 'BeeCode 服务通过认证检查（请检查端口是否已被占用）' server_ready
+wait_until 'BeeCode 服务就绪（请检查端口是否已被占用）' server_ready
 
 if [[ -v app_command[0] ]]; then
   start "${desktop_env[@]}" "${app_command[@]}"
