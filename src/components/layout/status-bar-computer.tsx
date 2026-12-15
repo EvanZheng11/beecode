@@ -65,7 +65,7 @@ import {
   computerShareWindow,
   computerSharedState,
   computerStop,
-  setComputerAutoShareAll,
+  computerResumeAutoShare,
 } from "@/lib/computer/computer-api"
 import { isLocalDesktop } from "@/lib/platform"
 import {
@@ -279,9 +279,7 @@ function ComputerPopover() {
     setResuming(true)
     setError(null)
     try {
-      // 后端恢复契约：先关闭再开启以解除本次运行暂停状态。
-      await setComputerAutoShareAll(false)
-      await setComputerAutoShareAll(true)
+      await computerResumeAutoShare()
       await refresh()
     } catch (e) {
       setError(toErrorMessage(e))

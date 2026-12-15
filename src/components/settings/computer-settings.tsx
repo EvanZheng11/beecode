@@ -92,6 +92,7 @@ import { Switch } from "@/components/ui/switch"
 import { toErrorMessage } from "@/lib/app-error"
 import {
   computerServerPlatform,
+  computerResumeAutoShare,
   computerStop,
   getComputerToolsSettings,
   setComputerAutoShareAll,
@@ -421,11 +422,7 @@ export function ComputerSettingsSection() {
   const resumeAutoShare = useCallback(async () => {
     setAutoShareBusy(true)
     try {
-      // 后端恢复契约：先关闭自动共享再重新打开，以解除本次运行暂停状态。
-      await setComputerAutoShareAll(false)
-      const updated = await setComputerAutoShareAll(true)
-      setAutoShareAll(updated.autoShareAll ?? true)
-      setEnabled(updated.enabled)
+      await computerResumeAutoShare()
       await refreshStatus()
     } catch (e) {
       toast.error(t("autoShareAll.saveFailed"), {

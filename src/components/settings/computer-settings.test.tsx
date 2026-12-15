@@ -14,6 +14,7 @@ vi.mock("@/lib/computer/computer-api", () => ({
   getComputerToolsSettings: vi.fn(),
   setComputerToolsPreferences: vi.fn(),
   setComputerAutoShareAll: vi.fn(),
+  computerResumeAutoShare: vi.fn(),
   computerStop: vi.fn(async () => {}),
   computerStatus: vi.fn(),
   computerAvailable: vi.fn(() => true),
@@ -57,6 +58,7 @@ import {
   computerStopKeyStatus,
   getComputerToolsSettings,
   setComputerAutoShareAll,
+  computerResumeAutoShare,
   setComputerToolsPreferences,
 } from "@/lib/computer/computer-api"
 import type { ComputerToolsSettings, DefaultBlock } from "@/lib/computer/types"
@@ -693,7 +695,7 @@ describe("ComputerSettingsSection", () => {
     await waitFor(() => expect(toggle).toBeChecked())
   })
 
-  it("shows paused state and resumes by turning auto-share off then on", async () => {
+  it("resumes a paused session without writing the persistent grant", async () => {
     mockGet.mockResolvedValue(record({ autoShareAll: true }))
     mockStatus.mockResolvedValue({
       enabled: true,
@@ -708,9 +710,6 @@ describe("ComputerSettingsSection", () => {
     const resumeBtn = await screen.findByRole("button", {
       name: "Resume auto-share",
     })
-    mockSetAutoShare
-      .mockResolvedValueOnce(record({ autoShareAll: false }))
-      .mockResolvedValueOnce(record({ autoShareAll: true }))
     mockStatus.mockResolvedValue({
       enabled: true,
       platform: "windows",
@@ -721,8 +720,10 @@ describe("ComputerSettingsSection", () => {
       autoSharePaused: false,
     })
     fireEvent.click(resumeBtn)
-    await waitFor(() => expect(mockSetAutoShare).toHaveBeenCalledTimes(2))
-    expect(mockSetAutoShare.mock.calls).toEqual([[false], [true]])
+    await waitFor(() =>
+      expect(computerResumeAutoShare).toHaveBeenCalledTimes(1)
+    )
+    expect(mockSetAutoShare).not.toHaveBeenCalled()
   })
 
   it("stops and pauses auto-share from settings and hides auto-share on remote/web", async () => {

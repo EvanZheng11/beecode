@@ -29,7 +29,7 @@ const api = vi.hoisted(() => ({
   computerShareScreen: vi.fn(),
   computerRevokeAll: vi.fn(),
   computerStop: vi.fn(async () => {}),
-  setComputerAutoShareAll: vi.fn(),
+  computerResumeAutoShare: vi.fn(),
   computerListShareableWindows: vi.fn(),
   computerWindowThumbnail: vi.fn(),
   computerStopKeyStatus: vi.fn(async (): Promise<StopKeyStatus> => ({})),
@@ -597,25 +597,12 @@ describe("StatusBarComputer", () => {
     const resumeBtn = await screen.findByRole("button", {
       name: "Resume auto-share",
     })
-    api.setComputerAutoShareAll.mockResolvedValue({
-      enabled: true,
-      grantTtlMinutes: 30,
-      blocklist: [],
-      blocklistRemoved: [],
-      blocklistDefaults: [],
-      stopShortcut: "",
-      showIndicator: true,
-      allowForeground: false,
-      defaultDelivery: "background",
-      autoShareAll: true,
-    })
     api.computerStatus.mockResolvedValue(
       status({ autoShareAll: true, autoSharePaused: false })
     )
     fireEvent.click(resumeBtn)
     await waitFor(() =>
-      expect(api.setComputerAutoShareAll).toHaveBeenCalledTimes(2)
+      expect(api.computerResumeAutoShare).toHaveBeenCalledTimes(1)
     )
-    expect(api.setComputerAutoShareAll.mock.calls).toEqual([[false], [true]])
   })
 })

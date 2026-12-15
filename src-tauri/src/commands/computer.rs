@@ -2912,6 +2912,34 @@ pub async fn computer_share_app(
     .await
 }
 
+/// 恢复时清掉暂停期间单独共享的目标，避免继续使用旧票据或整屏权限。
+#[cfg(feature = "tauri-runtime")]
+#[tauri::command]
+pub fn computer_resume_auto_share(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), AppCommandError> {
+    let service = service(&app)?;
+    let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+    let mut policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
+    if !matches!(window.label(), "main" | "settings")
+        || !policy.enabled
+        || !policy.auto_share_all
+        || !policy.auto_share_paused
+    {
+        return Err(AppCommandError::configuration_invalid("自动共享未暂停或已关闭"));
+    }
+    service.invalidate_pending_operations();
+    let ended = service.targets.revoke_all(GrantChange::Revoked);
+    policy.auto_share_paused = false;
+    drop(policy);
+    for change in &ended.windows {
+        service.events.grant(change);
+    }
+    service.emit_state();
+    Ok(())
+}
+
 /// Stop sharing every window.
 pub fn computer_revoke_all_core(service: &ComputerService) {
     let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());

@@ -71,6 +71,13 @@ export async function setComputerAutoShareAll(
   return getShellTransport().call("set_computer_auto_share_all", { enabled })
 }
 
+export async function computerResumeAutoShare(): Promise<void> {
+  if (!isLocalDesktop()) {
+    throw new Error("Auto-share all is only available on the local desktop")
+  }
+  return getShellTransport().call("computer_resume_auto_share", {})
+}
+
 /** What a server says of computer use (`computer_available`). */
 export interface ComputerServed {
   /** It shares the screen it runs on with its web clients. */

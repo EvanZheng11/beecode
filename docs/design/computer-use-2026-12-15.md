@@ -24,7 +24,7 @@
 | --- | --- |
 | 设置 | `ComputerToolsSettings.autoShareAll: boolean`，老记录缺省 false。复用 `app_metadata` 的 `computer_tools.auto_share_all`，不新增表。只由桌面端显式设置，不允许 Web、MCP 或旧的全量保存接口写入该字段。独立服务器不消费桌面许可。 |
 | 桌面命令 | `set_computer_auto_share_all({enabled: boolean})` 返回完整设置；在同一设置写锁内持久化、更新运行配置和通知。前端以回执、广播为准。 |
-| 运行配置 | `ComputerToolsConfig.auto_share_all`。服务还要判断本机桌面宿主、总开关、暂停状态。`ComputerStatus.autoSharePaused` 表示本次运行已停止；恢复可通过将自动共享关掉再打开。 |
+| 运行配置 | `ComputerToolsConfig.auto_share_all`。服务还要判断本机桌面宿主、总开关、暂停状态。`ComputerStatus.autoSharePaused` 表示本次运行已停止。暂停期间用户可单独共享窗口；本机 `computer_resume_auto_share` 在同一授权锁下结束临时共享、作废旧操作并恢复，不改持久化设置。 |
 | 目标 | 复用 `TargetTable`、`grantable` 和现有窗口/应用控制权限，不把自动授权等同 `d1`。不自动开通整屏像素、系统快捷键、剪贴板、启动应用、前台权限。BeeCode 自身、不可识别目标和永不共享名单仍被排除。 |
 | 服务端 | `ComputerService` 在授权锁内使用当前策略处理列窗结果。所有列窗路径一致；停止、策略变化、黑名单更新或身份改变后失效。旧读票据、旧截图和旧元素代次不能在新授权下复用。 |
 
