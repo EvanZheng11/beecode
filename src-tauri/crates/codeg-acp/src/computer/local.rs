@@ -271,7 +271,7 @@ struct Connection {
     pending: Pending,
     next_id: AtomicU64,
     closed: watch::Receiver<bool>,
-    /// A write that did not finish: the socket is no longer framed.
+    /// 连接已无法安全复用，例如请求帧未写完或 Halt 未获确认。
     broken: AtomicBool,
     peer: PeerCheck,
     child: HelperChild,
@@ -347,6 +347,12 @@ impl Connection {
         if self.is_closed() {
             return Err(BackendError::Unavailable("the helper exited".into()));
         }
+        let halting = matches!(op, HelperOp::Halt { .. });
+        let answer_timeout = if halting {
+            HALT_ANSWER_TIMEOUT
+        } else {
+            REQUEST_TIMEOUT
+        };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending
@@ -364,8 +370,10 @@ impl Connection {
             Err(_) => {
                 // Stopped reading: stop it, which wakes every caller waiting
                 // on it, and the next call starts a fresh one.
-                self.broken.store(true, Ordering::Release);
-                self.stop().await;
+                if !halting {
+                    self.broken.store(true, Ordering::Release);
+                    self.stop().await;
+                }
                 Some("the helper stopped reading".to_string())
             }
         };
@@ -376,7 +384,7 @@ impl Connection {
                 .remove(&id);
             return Err(BackendError::Unavailable(why));
         }
-        match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
+        match tokio::time::timeout(answer_timeout, rx).await {
             Ok(Ok(reply)) => Ok(reply),
             Ok(Err(_)) => Err(BackendError::Unavailable("the helper exited".into())),
             Err(_) => {
@@ -629,9 +637,10 @@ impl LocalBackend {
             e.message
         );
         if !self.redownloaded.swap(true, Ordering::AcqRel) {
+            let _closing = self.closing.lock().await;
             let connection = self.slot.lock().await.connection.take();
             if let Some(connection) = connection {
-                connection.stop().await;
+                connection.shut_down().await;
             }
             if let Err(clear) = driver::forget_cached_driver().await {
                 tracing::warn!(target: "codeg_lib::computer::local", "[computer] could not clear the cached cua-driver: {clear}");
@@ -913,7 +922,27 @@ impl ComputerBackend for LocalBackend {
     /// Nothing is held after it: what comes next goes out as usual.
     async fn halt(&self, stop: u64) -> Result<(), BackendError> {
         self.note_stop(stop);
-        self.to_running(HelperOp::Halt { stop }, stop).await
+        // 如果另一个调用正在关闭 Helper，等它退出后才确认撤权。
+        let _closing = self.closing.lock().await;
+        let connection = self.slot.lock().await.connection.clone();
+        let Some(connection) = connection else {
+            return Ok(());
+        };
+        let result = async {
+            connection
+                .request(HelperOp::Halt { stop }, stop)
+                .await?
+                .decode::<()>()
+                .map_err(BackendError::from)
+        }
+        .await;
+        if result.is_err() {
+            // 关闭输入会让 Helper 切断所有在途请求并清理驱动。
+            let _slot = self.slot.lock().await;
+            connection.broken.store(true, Ordering::Release);
+            connection.shut_down().await;
+        }
+        result
     }
 }
 
@@ -934,21 +963,6 @@ impl LocalBackend {
         open && match &self.switch {
             Some(config) => config.is_enabled().await,
             None => true,
-        }
-    }
-
-    /// Send `op` to the helper if one is running; with none, there is no one
-    /// to tell (what a helper started later is sent is held to the Stops
-    /// counted here).
-    async fn to_running(&self, op: HelperOp, stop: u64) -> Result<(), BackendError> {
-        let connection = self.slot.lock().await.connection.clone();
-        match connection.filter(|c| !c.is_closed()) {
-            Some(connection) => connection
-                .request(op, stop)
-                .await?
-                .decode::<()>()
-                .map_err(BackendError::from),
-            None => Ok(()),
         }
     }
 }
@@ -1845,6 +1859,57 @@ mod tests {
         // A Stop told late moves nothing back.
         backend.halt(0).await.unwrap();
         assert_eq!(backend.stopped.load(Ordering::Acquire), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn policy_revocation_waits_for_the_helper_halt_reply() {
+        use crate::acp::computer_tools::{ComputerToolsConfig, ComputerToolsRuntimeConfig};
+
+        let backend = Arc::new(LocalBackend::new(|_| {}));
+        let (writer, mut wire) = tokio::io::duplex(1024);
+        let (_closed, closed) = watch::channel(false);
+        let child = tokio::process::Command::new("/bin/true").spawn().unwrap();
+        let connection = Arc::new(Connection {
+            writer: Mutex::new(Box::new(writer)),
+            pending: Arc::default(),
+            next_id: AtomicU64::new(1),
+            closed,
+            broken: AtomicBool::new(false),
+            peer: PeerCheck::Development,
+            child: HelperChild::Tokio(Mutex::new(child)),
+        });
+        backend.slot.lock().await.connection = Some(connection.clone());
+        let config = ComputerToolsRuntimeConfig::new();
+        let for_hook = backend.clone();
+        config.on_change(move |_, _| {
+            for_hook.note_stop(2);
+            let backend = for_hook.clone();
+            Some(Box::pin(async move { backend.halt(2).await.unwrap() }))
+        });
+        let set = tokio::spawn(async move {
+            config.set(ComputerToolsConfig::default()).await;
+        });
+        let request: HelperRequest =
+            tokio::time::timeout(Duration::from_secs(2), read_frame(&mut wire))
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(matches!(request.op, HelperOp::Halt { stop: 2 }));
+        assert_eq!(request.stop, 2);
+        assert_eq!(backend.stopped.load(Ordering::Acquire), 2);
+        assert!(!set.is_finished());
+
+        connection
+            .pending
+            .lock()
+            .unwrap()
+            .remove(&request.id)
+            .unwrap()
+            .send(HelperReply::ok(request.id, ()))
+            .unwrap();
+        set.await.unwrap();
+        backend.close().await;
     }
 
     /// A debug build takes the helper from `CODEG_COMPUTER_HELPER_BIN` when
