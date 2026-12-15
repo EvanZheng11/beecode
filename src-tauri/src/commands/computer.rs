@@ -417,7 +417,7 @@ const AUTO_SHARE_MANUAL_NOTE: &str =
     "Turn off automatic window sharing in BeeCode settings before sharing manually.";
 #[cfg(feature = "tauri-runtime")]
 const AUTO_SHARE_PAUSED_NOTE: &str =
-    "Automatic window sharing is paused. The user can turn it off and on again in BeeCode settings.";
+    "Automatic window sharing is paused. Choose “Resume auto-share” in BeeCode settings to resume.";
 
 /// What a share is decided by: see `ComputerService::policy`.
 struct SharingPolicy {
@@ -955,19 +955,32 @@ impl ComputerService {
     /// on, so nothing let through before this Stop goes out after it; and
     /// nothing is held after it: sharing a window again is the next step.
     pub async fn stop(&self) {
+        self.stop_sharing(GrantChange::Stopped).await;
+    }
+
+    async fn stop_sharing(&self, reason: GrantChange) {
         let stop = {
             let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
             self.pause_auto_share();
-            let stop = self.invalidate_pending_operations();
-            #[cfg(feature = "tauri-runtime")]
-            self.cancel_share_request();
-            let ended = self.targets.revoke_all(GrantChange::Stopped);
-            for change in &ended.windows {
-                self.events.grant(change);
-            }
-            self.emit_state();
-            stop
+            self.revoke_all_locked(reason)
         };
+        self.halt_after_revocation(stop).await;
+    }
+
+    // 调用方持有 grant_gate。即使已经暂停，再次停止也要作废旧的恢复请求。
+    fn revoke_all_locked(&self, reason: GrantChange) -> u64 {
+        let stop = self.invalidate_pending_operations();
+        #[cfg(feature = "tauri-runtime")]
+        self.cancel_share_request();
+        let ended = self.targets.revoke_all(reason);
+        for change in &ended.windows {
+            self.events.grant(change);
+        }
+        self.emit_state();
+        stop
+    }
+
+    async fn halt_after_revocation(&self, stop: u64) {
         if let Err(e) = self.backend.halt(stop).await {
             tracing::warn!("[computer] the helper did not confirm the stop: {e}");
         }
@@ -2560,6 +2573,7 @@ pub async fn computer_status_core(
         None
     };
     let backend = service.backend.status().await;
+    let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
     let policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
     Ok(ComputerStatus {
         enabled: policy.enabled,
@@ -2926,54 +2940,51 @@ pub async fn computer_share_app(
 /// 恢复时清掉暂停期间单独共享的目标，避免继续使用旧票据或整屏权限。
 #[cfg(feature = "tauri-runtime")]
 #[tauri::command]
-pub fn computer_resume_auto_share(
+pub async fn computer_resume_auto_share(
     app: AppHandle,
     window: tauri::WebviewWindow,
     epoch: u64,
 ) -> Result<(), AppCommandError> {
+    if !matches!(window.label(), "main" | "settings") {
+        return Err(AppCommandError::configuration_invalid("请在本机设置中恢复自动共享"));
+    }
     let service = service(&app)?;
-    let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-    let mut policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
-    if !matches!(window.label(), "main" | "settings")
-        || service.stopped_since(epoch)
-        || !policy.enabled
-        || !policy.auto_share_all
-        || !policy.auto_share_paused
-    {
-        return Err(AppCommandError::configuration_invalid("自动共享未暂停或已关闭"));
-    }
-    service.invalidate_pending_operations();
-    let ended = service.targets.revoke_all(GrantChange::Revoked);
-    policy.auto_share_paused = false;
-    drop(policy);
-    for change in &ended.windows {
-        service.events.grant(change);
-    }
-    service.emit_state();
+    resume_auto_share(&service, epoch, |stop| service.halt_after_revocation(stop)).await
+}
+
+#[cfg(any(test, feature = "tauri-runtime"))]
+async fn resume_auto_share<F: std::future::Future<Output = ()>>(
+    service: &ComputerService,
+    epoch: u64,
+    halt: impl FnOnce(u64) -> F,
+) -> Result<(), AppCommandError> {
+    let stop = {
+        let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
+        let mut policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
+        if service.stopped_since(epoch)
+            || !policy.enabled
+            || !policy.auto_share_all
+            || !policy.auto_share_paused
+        {
+            return Err(AppCommandError::configuration_invalid("自动共享未暂停或已关闭"));
+        }
+        policy.auto_share_paused = false;
+        drop(policy);
+        service.revoke_all_locked(GrantChange::Revoked)
+    };
+    halt(stop).await;
     Ok(())
 }
 
-/// Stop sharing every window.
-pub fn computer_revoke_all_core(service: &ComputerService) {
-    let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-    let paused = service.pause_auto_share();
-    if paused {
-        service.invalidate_pending_operations();
-    }
-    #[cfg(feature = "tauri-runtime")]
-    service.cancel_share_request();
-    let ended = service.targets.revoke_all(GrantChange::Revoked);
-    if paused && ended.windows.is_empty() && !ended.app_changed {
-        service.emit_state();
-    } else {
-        service.announce_change(ended);
-    }
+/// 停止全部共享，包括暂停期间手动授予的权限。
+pub async fn computer_revoke_all_core(service: &ComputerService) {
+    service.stop_sharing(GrantChange::Revoked).await;
 }
 
 #[cfg(feature = "tauri-runtime")]
 #[tauri::command]
 pub async fn computer_revoke_all(app: AppHandle) -> Result<(), AppCommandError> {
-    computer_revoke_all_core(&*service(&app)?);
+    computer_revoke_all_core(&*service(&app)?).await;
     Ok(())
 }
 
@@ -3104,6 +3115,71 @@ mod tests {
         config.auto_share_all = true;
         assert!(desktop.update(&config, true));
         assert!(desktop.auto_share_all && !desktop.auto_share_paused);
+    }
+
+    #[tokio::test]
+    async fn paused_revoke_all_invalidates_old_resume_and_resume_waits_for_halt() {
+        use crate::acp::InternalEventBus;
+
+        let config = ComputerToolsRuntimeConfig::new();
+        let settings = ComputerToolsConfig {
+            enabled: true,
+            auto_share_all: true,
+            ..Default::default()
+        };
+        config.set(settings.clone()).await;
+        let broadcaster = Arc::new(WebEventBroadcaster::new());
+        let bus = Arc::new(InternalEventBus::new(Default::default()));
+        let emitter = EventEmitter::web_only(broadcaster.clone(), bus);
+        let service = ComputerService::start(ComputerHost::Server { broadcaster, emitter }, config);
+        // 使用内存中的桌面策略和模拟整屏授权，不打开真实窗口或驱动。
+        *service.policy.lock().unwrap() = SharingPolicy::of(&settings, true);
+        let manual_share = || {
+            service.targets.share_screen(
+                GrantLevel::Control,
+                now_ms(),
+                &service.me,
+                &blocklist_of(&settings),
+            );
+            assert!(service.targets.shared_screen().is_some());
+        };
+
+        computer_revoke_all_core(&service).await;
+        let seen = service.stop_count();
+        assert!(service.policy.lock().unwrap().auto_share_paused);
+        manual_share();
+        computer_revoke_all_core(&service).await;
+        let current = service.stop_count();
+        assert_eq!(current, seen + 1);
+        assert!(service.targets.shared_screen().is_none());
+        assert!(resume_auto_share(&service, seen, |_| async { panic!("过期请求触发了 Halt") })
+            .await
+            .is_err());
+        assert!(service.policy.lock().unwrap().auto_share_paused);
+        assert_eq!(service.stop_count(), current);
+
+        manual_share();
+        let (ack, wait) = tokio::sync::oneshot::channel();
+        let resume = resume_auto_share(&service, current, |stop| async move {
+            assert_eq!(stop, current + 1);
+            wait.await.unwrap()
+        });
+        tokio::pin!(resume);
+        tokio::select! {
+            biased;
+            _ = &mut resume => panic!("恢复命令提前返回"),
+            _ = std::future::ready(()) => {}
+        }
+        assert_eq!(service.stop_count(), current + 1);
+        assert!(service.targets.shared_screen().is_none());
+        assert!(service.policy.lock().unwrap().auto_share_active());
+        // 等待恢复的 Halt 时，新的停止仍应能取得授权锁。
+        service.stop().await;
+        ack.send(()).unwrap();
+        resume.await.unwrap();
+        assert!(service.policy.lock().unwrap().auto_share_paused);
+        assert_eq!(service.stop_count(), current + 2);
+        assert_eq!(service.config.snapshot().await, settings);
     }
 
     /// A tree is cut on a line boundary, never mid-line, and a cap of 0 or
