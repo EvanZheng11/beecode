@@ -456,6 +456,10 @@ impl SharingPolicy {
         fence
     }
 
+    fn auto_share_active(&self) -> bool {
+        self.auto_share_all && !self.auto_share_paused
+    }
+
     fn pause_auto_share(&mut self) -> bool {
         let changed = self.auto_share_all && !self.auto_share_paused;
         self.auto_share_paused |= self.auto_share_all;
@@ -998,7 +1002,7 @@ impl ComputerService {
     ) -> Result<Option<ComputerGrantPayload>, AppCommandError> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
-        if policy.auto_share_all {
+        if policy.auto_share_active() {
             return Err(AppCommandError::configuration_invalid(AUTO_SHARE_MANUAL_NOTE));
         }
         if level != GrantLevel::None {
@@ -1043,7 +1047,7 @@ impl ComputerService {
     ) -> Result<AppChange, AppCommandError> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
-        if policy.auto_share_all {
+        if policy.auto_share_active() {
             return Err(AppCommandError::configuration_invalid(AUTO_SHARE_MANUAL_NOTE));
         }
         if level != GrantLevel::None {
@@ -1082,7 +1086,7 @@ impl ComputerService {
     ) -> Result<AppChange, AppCommandError> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
-        if policy.auto_share_all {
+        if policy.auto_share_active() {
             return Err(AppCommandError::configuration_invalid(AUTO_SHARE_MANUAL_NOTE));
         }
         if level != GrantLevel::None {
@@ -1118,7 +1122,7 @@ impl ComputerService {
     fn sharing_open(&self, since: u64) -> bool {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
         let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
-        policy.enabled && !policy.auto_share_all && !self.stopped_since(since)
+        policy.enabled && !policy.auto_share_active() && !self.stopped_since(since)
     }
 
     /// Remove cua-driver, as the person asked from Settings: switch computer
@@ -1440,7 +1444,7 @@ impl ComputerService {
                 NO_DESKTOP_NOTE.to_string(),
             ));
         }
-        let auto = (policy.auto_share_all && !policy.auto_share_paused)
+        let auto = policy.auto_share_active()
             .then(|| (now_ms(), &self.me, &policy.blocklist));
         let (entries, changes) = self.targets.observe_with_policy(windows, pid, auto);
         self.announce(&changes);
@@ -2559,7 +2563,7 @@ pub async fn computer_status_core(
         shared: service.targets.shared(),
         screen_offered: cfg!(any(target_os = "macos", windows))
             && policy.screen_enabled
-            && !policy.auto_share_all,
+            && !policy.auto_share_active(),
     })
 }
 
@@ -3026,7 +3030,9 @@ mod tests {
         };
         let mut desktop = SharingPolicy::of(&config, true);
         let mut server = SharingPolicy::of(&config, false);
+        assert!(desktop.auto_share_active());
         assert!(desktop.pause_auto_share());
+        assert!(!desktop.auto_share_active());
         assert!(!server.pause_auto_share());
         assert!(!server.auto_share_all);
 
