@@ -53,6 +53,9 @@ const mockState = vi.hoisted(() => ({
   ],
   // 图标栏的当前路由：Harness 行据此点亮 aria-current。
   routeId: "conversations",
+  personalAgentNeedsOwner: false as boolean,
+  personalAgentUnseen: 0 as number,
+  roster: null as unknown[] | null,
 }))
 
 // The conversation list is irrelevant here — stub it so the test exercises only

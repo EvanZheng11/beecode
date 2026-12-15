@@ -8,13 +8,17 @@ import {
   MessageSquare,
   MonitorSmartphone,
 } from "lucide-react"
+import { useTranslations } from "next-intl"
 import type { ReactNode } from "react"
 
 import { AgentIcon } from "@/components/agent-icon"
 import { AssistantAvatar } from "@/components/assistants/assistant-avatar"
+import { BotAvatar } from "@/components/personal-agent/bot-avatar"
+import { followPersonalAgentLink } from "@/lib/personal-agent-notify"
 import { type AgentType } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useAssistant } from "@/stores/assistants-store"
+import { usePersonalAgentRoster } from "@/stores/personal-agent-roster-store"
 
 import type { ReferenceAttrs } from "../types"
 
@@ -22,9 +26,39 @@ const ICON_CLASS = "size-3.5 shrink-0"
 /** `ICON_CLASS` in pixels, for the avatar, which takes a size. */
 const ICON_PX = 14
 
-/** An assistant's avatar, looked up by id in the store: its current look on
- *  every badge, the generic glyph for an id this window does not know. */
-function AssistantReferenceIcon({ id, name }: { id: number; name: string }) {
+function useReferencedBot(data: ReferenceAttrs) {
+  const roster = usePersonalAgentRoster((s) => s.entries)
+  if (!roster) return undefined
+  const uid = data.meta?.botUid
+  if (uid) return roster.find((entry) => entry.uid === uid) ?? null
+  const legacy = data.meta?.assistantId ?? Number(data.id)
+  return roster.find((entry) => entry.legacy_assistant_id === legacy) ?? null
+}
+
+function AssistantReferenceIcon({ data }: { data: ReferenceAttrs }) {
+  const bot = useReferencedBot(data)
+  if (bot) {
+    return (
+      <BotAvatar
+        avatar={bot.avatar}
+        name={bot.name}
+        size={ICON_PX}
+        star={bot.kind === "primary"}
+      />
+    )
+  }
+  if (!data.meta?.botUid && bot === null) {
+    return (
+      <LegacyAssistantIcon
+        id={data.meta?.assistantId ?? Number(data.id)}
+        name={data.label}
+      />
+    )
+  }
+  return <Bot className={cn(ICON_CLASS, "text-muted-foreground")} />
+}
+
+function LegacyAssistantIcon({ id, name }: { id: number; name: string }) {
   const assistant = useAssistant(id)
   return (
     <AssistantAvatar
@@ -68,12 +102,7 @@ export function ReferenceIcon({
       break
     }
     case "assistant":
-      icon = (
-        <AssistantReferenceIcon
-          id={meta?.assistantId ?? Number(data.id)}
-          name={data.label}
-        />
-      )
+      icon = <AssistantReferenceIcon data={data} />
       break
     case "session":
       // The inline badge (composer + transcript) shows a neutral conversation
@@ -151,6 +180,7 @@ function badgeColorClass(data: ReferenceAttrs): string {
 export interface ReferenceBadgeProps {
   data: ReferenceAttrs
   className?: string
+  openable?: boolean
   /**
    * Text appended to the badge when the remote connection it points at no
    * longer exists (设计 4.1.2.3：显示为灰色"已失效"). Supplied by the caller,
@@ -165,11 +195,44 @@ export interface ReferenceBadgeProps {
  * the message-transcript rendering (markdown-link → here). Purely visual — no
  * editor coupling.
  */
-export function ReferenceBadge({
+export function ReferenceBadge(props: ReferenceBadgeProps) {
+  return props.data.refType === "assistant" ? (
+    <AssistantBadge {...props} />
+  ) : (
+    <BadgeChip {...props} />
+  )
+}
+
+function AssistantBadge({ data, className, openable }: ReferenceBadgeProps) {
+  const t = useTranslations("PersonalAgent")
+  const bot = useReferencedBot(data)
+  const label = bot
+    ? bot.name.trim() || (bot.kind === "primary" ? t("title") : `#${bot.id}`)
+    : data.label
+  const open =
+    openable && bot
+      ? () =>
+          followPersonalAgentLink({ kind: "bot", bot_id: bot.id, row_id: null })
+      : undefined
+  return (
+    <BadgeChip
+      data={{ ...data, label }}
+      className={cn(
+        bot === null && data.meta?.botUid && "text-muted-foreground",
+        open && "cursor-pointer hover:underline",
+        className
+      )}
+      onOpen={open}
+    />
+  )
+}
+
+function BadgeChip({
   data,
   className,
   expiredLabel,
-}: ReferenceBadgeProps) {
+  onOpen,
+}: ReferenceBadgeProps & { onOpen?: () => void }) {
   const expired =
     data.refType === "remote" &&
     (data.meta?.remoteMissing === true || Boolean(expiredLabel))
@@ -183,7 +246,24 @@ export function ReferenceBadge({
       // a single named unit so `aria-label` is a reliable accessible name (a
       // bare span's aria-label is not), and collapses the decorative icon —
       // including AgentIcon's titled <svg> — into that one name.
-      role="img"
+      role={onOpen ? "link" : "img"}
+      tabIndex={onOpen ? 0 : undefined}
+      onClick={
+        onOpen &&
+        ((event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          onOpen()
+        })
+      }
+      onKeyDown={
+        onOpen &&
+        ((event) => {
+          if (event.key !== "Enter") return
+          event.preventDefault()
+          onOpen()
+        })
+      }
       aria-label={`${data.refType}: ${data.label || data.id}${
         expired && expiredLabel ? ` (${expiredLabel})` : ""
       }`}

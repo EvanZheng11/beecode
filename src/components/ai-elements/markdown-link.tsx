@@ -1,7 +1,7 @@
 "use client"
 
 import type { ComponentProps, MouseEvent, ReactNode } from "react"
-import { useCallback, useState } from "react"
+import { useCallback, useContext, useState } from "react"
 import { FileText, Globe, Mail, Phone, type LucideIcon } from "lucide-react"
 import type { Components, LinkSafetyModalProps } from "streamdown"
 
@@ -21,6 +21,7 @@ import {
   parseLocalFileTarget,
   useStreamdownLinkSafety,
 } from "./link-safety"
+import { SessionLinkOpenerContext } from "./session-link-opener"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -78,6 +79,7 @@ export function MarkdownLink({
 }: MarkdownLinkProps) {
   const linkSafety = useStreamdownLinkSafety()
   const openUrlTarget = useOpenUrlTarget()
+  const openSession = useContext(SessionLinkOpenerContext)
   const tLink = useTranslations("Browser.link")
   const tRemote = useTranslations("RemoteMention")
   const [modalOpen, setModalOpen] = useState(false)
@@ -132,6 +134,28 @@ export function MarkdownLink({
   if (href.toLowerCase().startsWith("codeg:")) {
     const reference = parseCodegReferenceUri(href, nodeText(children))
     if (reference) {
+      if (
+        reference.refType === "session" &&
+        openSession &&
+        /^\d+$/.test(reference.id) &&
+        Number.isSafeInteger(Number(reference.id))
+      ) {
+        const sessionId = Number(reference.id)
+        return (
+          <button
+            type="button"
+            data-session-link={sessionId}
+            title={reference.label}
+            onClick={(event) => {
+              event.preventDefault()
+              openSession(sessionId)
+            }}
+            className="inline-flex max-w-full cursor-pointer appearance-none items-center rounded-sm align-middle leading-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <ReferenceBadge data={reference} />
+          </button>
+        )
+      }
       // 远程引用：连接已被删除时标灰"已失效"，点一下说明原因（没有可跳转的
       // 目标，所以不是链接而是一段可点击的提示）。
       if (reference.refType === "remote") {
@@ -154,7 +178,7 @@ export function MarkdownLink({
         }
         return <ReferenceBadge data={reference} />
       }
-      return <ReferenceBadge data={reference} />
+      return <ReferenceBadge data={reference} openable />
     }
   }
 
