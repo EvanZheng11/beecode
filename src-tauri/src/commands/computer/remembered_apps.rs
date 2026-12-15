@@ -149,10 +149,8 @@ fn executable_identity(app: &Image) -> Option<String> {
 fn executable_identity(app: &Image) -> Option<String> {
     use crate::computer::{appident, procinfo};
     use sha2::{Digest, Sha256};
-    use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
-    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, WaitForSingleObject, PROCESS_QUERY_INFORMATION, PROCESS_SYNCHRONIZE,
     };
@@ -178,16 +176,12 @@ fn executable_identity(app: &Image) -> Option<String> {
         return None;
     }
     // 只共享读，核验期间不允许写入或重命名。启动时间不进入持久身份。
-    let mut file = std::fs::File::options()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .open(path)
-        .ok()?;
-    let (volume, id) = windows_image::file_id(&file, path)?;
-    windows_image::verify_mapping(&process, &file)?;
+    let mut file = windows_image::open(path).ok()?;
+    let (volume, id) = windows_image::file_id(&file)?;
+    windows_image::verify_mapping(&process, &file).ok()?;
     let mut hash = Sha256::new();
     if std::io::copy(&mut file, &mut hash).ok()? == 0
-        || windows_image::file_id(&file, path)? != (volume, id)
+        || windows_image::file_id(&file)? != (volume, id)
         || procinfo::process_image(app.pid)? != image
         || unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != WAIT_TIMEOUT
     {
@@ -204,32 +198,31 @@ mod windows_image {
     use std::ffi::c_void;
     use std::fs::File;
     use std::mem::{size_of, MaybeUninit};
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::ptr::{null, null_mut};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::{AsRawHandle, OwnedHandle};
+    use std::path::Path;
+    use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Storage::FileSystem::{
-        FileIdInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, FILE_ID_INFO,
-    };
-    use windows_sys::Win32::System::Memory::{
-        CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_READ, PAGE_READONLY,
+        FileIdInfo, GetFileInformationByHandleEx, FILE_EXECUTE, FILE_GENERIC_READ, FILE_ID_INFO,
+        FILE_SHARE_READ,
     };
 
-    pub(super) fn file_id(file: &File, path: &str) -> Option<(u64, u128)> {
-        let mut name = vec![0u16; 32768];
+    pub(super) fn open(path: impl AsRef<Path>) -> std::io::Result<File> {
+        File::options()
+            .read(true)
+            .access_mode(FILE_GENERIC_READ | FILE_EXECUTE)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+    }
+
+    // 进程路径可能保留 8.3 短名。用打开的同一个文件句柄核验文件 ID、映像及内容。
+    pub(super) fn file_id(file: &File) -> Option<(u64, u128)> {
         let mut info = MaybeUninit::<FILE_ID_INFO>::uninit();
-        // SAFETY: 两个输出缓冲区的大小分别按 UTF-16 单元和字节传入。
-        let len = unsafe {
-            GetFinalPathNameByHandleW(
-                file.as_raw_handle(),
-                name.as_mut_ptr(),
-                name.len() as u32,
-                0,
-            )
-        } as usize;
-        let resolved = String::from_utf16(name.get(..len)?).ok()?;
-        if resolved.strip_prefix(r"\\?\")? != path || !file.metadata().ok()?.is_file() {
+        if !file.metadata().ok()?.is_file() {
             return None;
         }
+        // SAFETY: 输出缓冲区与 FileIdInfo 要求的结构体和大小一致。
         let ok = unsafe {
             GetFileInformationByHandleEx(
                 file.as_raw_handle(),
@@ -247,10 +240,9 @@ mod windows_image {
         (info.VolumeSerialNumber != 0 && id != 0).then_some((info.VolumeSerialNumber, id))
     }
 
-    // 进程路径可能仍指向替换前的名字。向内核取得该进程的映像节，
-    // 与已打开文件的数据映射比较；系统不支持查询时不能退回路径匹配。
-    pub(super) fn verify_mapping(process: &OwnedHandle, file: &File) -> Option<()> {
-        const PROCESS_IMAGE_SECTION: i32 = 89;
+    // ProcessImageSection 只能查询自身。对其他进程直接核验其映像与文件句柄。
+    pub(super) fn verify_mapping(process: &OwnedHandle, file: &File) -> Result<(), i32> {
+        const PROCESS_IMAGE_FILE_MAPPING: i32 = 44;
         #[link(name = "ntdll", kind = "raw-dylib")]
         extern "system" {
             fn NtQueryInformationProcess(
@@ -260,46 +252,20 @@ mod windows_image {
                 size: u32,
                 written: *mut u32,
             ) -> i32;
-            fn NtAreMappedFilesTheSame(image: *mut c_void, data: *mut c_void) -> i32;
         }
 
-        let mut section: HANDLE = null_mut();
-        // SAFETY: 输出为一个新节句柄，两个成功取得的句柄均由 OwnedHandle 关闭。
+        let mut handle = file.as_raw_handle();
+        // SAFETY: 该信息类读取一个 HANDLE；两个句柄在调用返回前均由调用方持有。
         let status = unsafe {
             NtQueryInformationProcess(
                 process.as_raw_handle(),
-                PROCESS_IMAGE_SECTION,
-                (&mut section as *mut HANDLE).cast(),
+                PROCESS_IMAGE_FILE_MAPPING,
+                (&mut handle as *mut HANDLE).cast(),
                 size_of::<HANDLE>() as u32,
                 null_mut(),
             )
         };
-        if status != 0 || section.is_null() {
-            return None;
-        }
-        let section = unsafe { OwnedHandle::from_raw_handle(section) };
-        let data = unsafe {
-            CreateFileMappingW(file.as_raw_handle(), null(), PAGE_READONLY, 0, 0, null())
-        };
-        if data.is_null() {
-            return None;
-        }
-        let data = unsafe { OwnedHandle::from_raw_handle(data) };
-        // SAFETY: 仅传递映射地址，不解引用；成功的视图在所有分支上各释放一次。
-        unsafe {
-            let image = MapViewOfFile(section.as_raw_handle(), FILE_MAP_READ, 0, 0, 0);
-            if image.Value.is_null() {
-                return None;
-            }
-            let view = MapViewOfFile(data.as_raw_handle(), FILE_MAP_READ, 0, 0, 1);
-            let same =
-                !view.Value.is_null() && NtAreMappedFilesTheSame(image.Value, view.Value) == 0;
-            if !view.Value.is_null() {
-                UnmapViewOfFile(view);
-            }
-            UnmapViewOfFile(image);
-            same.then_some(())
-        }
+        if status == 0 { Ok(()) } else { Err(status) }
     }
 }
 
@@ -574,9 +540,8 @@ mod tests {
         {
             use std::os::windows::io::AsHandle;
             let process = first.0.as_handle().try_clone_to_owned().unwrap();
-            let file = std::fs::File::open(&path).unwrap();
-            super::windows_image::file_id(&file, entry.app.path.as_deref().unwrap())
-                .expect("无法核对测试进程的路径和磁盘文件 ID");
+            let file = super::windows_image::open(&path).unwrap();
+            super::windows_image::file_id(&file).expect("无法核对磁盘文件 ID");
             super::windows_image::verify_mapping(&process, &file)
                 .expect("测试进程映像没有匹配原始文件");
         }
@@ -610,8 +575,11 @@ mod tests {
         {
             use std::os::windows::io::AsHandle;
             let process = second.0.as_handle().try_clone_to_owned().unwrap();
-            let other = std::fs::File::open(&replacement).unwrap();
-            assert_eq!(super::windows_image::verify_mapping(&process, &other), None);
+            let other = super::windows_image::open(&replacement).unwrap();
+            assert_eq!(
+                super::windows_image::verify_mapping(&process, &other),
+                Err(windows_sys::Win32::Foundation::STATUS_UNSUCCESSFUL)
+            );
             drop(second);
         }
         std::fs::rename(&replacement, &path).unwrap();
