@@ -696,7 +696,7 @@ pub(crate) fn apply_pending_restore_with(
     // 在移动任何文件前清理，因此写入失败时原数据库仍在，重试也不会发布旧授权。
     let staged_db = staging.join(DB_STAGING_DIR).join(DB_STAGING_NAME);
     if staging.parent() != Some(data_dir.join(SAFETY_DIR).as_path()) && staged_db.try_exists()? {
-        reset_restored_auto_share(&staged_db).map_err(|err| {
+        reset_restored_computer_grants(&staged_db).map_err(|err| {
             std::io::Error::other(format!(
                 "could not clear automatic window sharing in the staged database: {err}"
             ))
@@ -1095,7 +1095,7 @@ fn store_extensions_off_if_unset(db: &Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn reset_restored_auto_share(db: &Path) -> rusqlite::Result<()> {
+fn reset_restored_computer_grants(db: &Path) -> rusqlite::Result<()> {
     use rusqlite::OpenFlags;
 
     let conn = rusqlite::Connection::open_with_flags(
@@ -1110,9 +1110,12 @@ fn reset_restored_auto_share(db: &Path) -> rusqlite::Result<()> {
     )?;
     if has_metadata {
         conn.execute(
-            "UPDATE app_metadata SET value = 'false' \
-             WHERE key = ?1 AND deleted_at IS NULL AND value <> 'false'",
-            [AUTO_SHARE_ALL_KEY],
+            "UPDATE app_metadata SET value = CASE key WHEN ?1 THEN 'false' ELSE '[]' END \
+             WHERE deleted_at IS NULL AND ((key = ?1 AND value <> 'false') OR key = ?2)",
+            rusqlite::params![
+                AUTO_SHARE_ALL_KEY,
+                crate::commands::computer_tools::KEY_REMEMBERED_APPS
+            ],
         )?;
     }
     Ok(())
@@ -1832,10 +1835,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn backup_restore_resets_only_the_imported_auto_share_key() {
+    async fn backup_restore_resets_the_imported_computer_grants() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source.db");
-        drop(enable_auto_share(&source));
+        let conn = enable_auto_share(&source);
+        let remembered = crate::commands::computer_tools::KEY_REMEMBERED_APPS;
+        conn.execute(
+            "INSERT INTO app_metadata (key, value, created_at, updated_at)
+             VALUES (?1, '[1]', 'x', 'x')",
+            [remembered],
+        )
+        .unwrap();
+        drop(conn);
         let destination = dir.path().join("backup.zip");
         write_archive(
             &destination,
@@ -1868,6 +1879,18 @@ mod tests {
             Some("true")
         );
         assert_eq!(read_auto_share(&source), "true");
+        let read_remembered = |path: &Path| -> String {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .query_row(
+                    "SELECT value FROM app_metadata WHERE key = ?1",
+                    [remembered],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(read_remembered(&source), "[1]");
+        assert_eq!(read_remembered(&live_db), "[]");
         assert_eq!(
             read_auto_share(&snapshot.join(DB_STAGING_DIR).join(DB_STAGING_NAME)),
             "true"

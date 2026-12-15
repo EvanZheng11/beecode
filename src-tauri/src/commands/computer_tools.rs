@@ -25,7 +25,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::acp::computer_tools::{ComputerToolsConfig, ComputerToolsRuntimeConfig};
 use crate::app_error::AppCommandError;
-use crate::computer::agent::{default_blocklist, is_default_key, DefaultBlockView};
+use crate::computer::agent::{
+    default_blocklist, is_default_key, DefaultBlockView, GrantLevel, RememberedApp,
+};
 use crate::computer::keys::Platform;
 use crate::computer::stop_shortcut::StopShortcut;
 use crate::computer::types::ActDelivery;
@@ -33,6 +35,8 @@ use crate::db::service::app_metadata_service;
 use crate::web::event_bridge::{emit_event, EventEmitter, COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT};
 
 pub const KEY_COMPUTER_TOOLS_ENABLED: &str = "computer_tools.enabled";
+
+pub(crate) const KEY_REMEMBERED_APPS: &str = "computer_tools.remembered_apps";
 
 const KEY_AUTO_SHARE_ALL: &str = "computer_tools.auto_share_all";
 
@@ -93,6 +97,12 @@ pub struct ComputerToolsSettings {
     /// 只允许本机设置页写入，旧版整表保存和 Web 请求不能授予权限。
     #[serde(default, skip_deserializing)]
     pub auto_share_all: bool,
+    #[serde(
+        default,
+        skip_deserializing,
+        serialize_with = "serialize_remembered_apps"
+    )]
+    pub remembered_apps: Vec<RememberedApp>,
     #[serde(default = "default_ttl")]
     pub grant_ttl_minutes: u32,
     #[serde(default)]
@@ -131,6 +141,27 @@ pub struct ComputerToolsSettings {
     pub screen_enabled: bool,
 }
 
+fn serialize_remembered_apps<S: serde::Serializer>(
+    apps: &[RememberedApp],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct View<'a> {
+        key: &'a str,
+        name: &'a str,
+        level: GrantLevel,
+    }
+    let apps: Vec<_> = apps
+        .iter()
+        .map(|app| View {
+            key: &app.key,
+            name: &app.name,
+            level: app.level,
+        })
+        .collect();
+    apps.serialize(serializer)
+}
+
 fn default_ttl() -> u32 {
     DEFAULT_GRANT_TTL_MINUTES
 }
@@ -152,6 +183,7 @@ impl Default for ComputerToolsSettings {
         Self {
             enabled: false,
             auto_share_all: false,
+            remembered_apps: Vec::new(),
             grant_ttl_minutes: DEFAULT_GRANT_TTL_MINUTES,
             blocklist: Vec::new(),
             blocklist_removed: Vec::new(),
@@ -172,6 +204,7 @@ impl ComputerToolsSettings {
         ComputerToolsConfig {
             enabled: self.enabled,
             auto_share_all: self.auto_share_all,
+            remembered_apps: self.remembered_apps,
             grant_ttl: (self.grant_ttl_minutes > 0)
                 .then(|| Duration::from_secs(u64::from(self.grant_ttl_minutes) * 60)),
             blocklist: normalize_blocklist(self.blocklist),
@@ -260,6 +293,20 @@ pub async fn load_computer_tools_settings(conn: &DatabaseConnection) -> Computer
         settings.enabled = v;
     }
     settings.auto_share_all = get(KEY_AUTO_SHARE_ALL).await.as_deref() == Some("true");
+    if let Some(apps) = get(KEY_REMEMBERED_APPS)
+        .await
+        .and_then(|raw| serde_json::from_str::<Vec<RememberedApp>>(&raw).ok())
+    {
+        let mut keys = std::collections::HashSet::new();
+        if apps.iter().all(|app| {
+            !app.key.is_empty()
+                && !app.executable_identity.is_empty()
+                && matches!(app.level, GrantLevel::Read | GrantLevel::Control)
+                && keys.insert(&app.key)
+        }) {
+            settings.remembered_apps = apps;
+        }
+    }
     if let Some(v) = get(KEY_COMPUTER_TOOLS_GRANT_TTL_MINUTES)
         .await
         .and_then(|r| r.parse().ok())
@@ -353,6 +400,26 @@ async fn set_auto_share_all(
         .await
         .map_err(AppCommandError::from)?;
     settings.auto_share_all = enabled;
+    config.set(settings.clone().into_runtime_config()).await;
+    emit_event(emitter, COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT, &settings);
+    Ok(settings)
+}
+
+#[cfg(any(feature = "tauri-runtime", test))]
+pub(super) async fn update_remembered_apps<T: Send>(
+    conn: &DatabaseConnection,
+    config: &ComputerToolsRuntimeConfig,
+    emitter: &EventEmitter,
+    edit: impl FnOnce(&mut ComputerToolsSettings) -> Result<T, AppCommandError>,
+) -> Result<ComputerToolsSettings, AppCommandError> {
+    let _guard = COMPUTER_TOOLS_WRITE_LOCK.lock().await;
+    let mut settings = load_computer_tools_settings(conn).await;
+    let _pending = edit(&mut settings)?;
+    let value = serde_json::to_string(&settings.remembered_apps)
+        .map_err(|e| AppCommandError::configuration_invalid(e.to_string()))?;
+    app_metadata_service::upsert_value(conn, KEY_REMEMBERED_APPS, &value)
+        .await
+        .map_err(AppCommandError::from)?;
     config.set(settings.clone().into_runtime_config()).await;
     emit_event(emitter, COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT, &settings);
     Ok(settings)
@@ -678,6 +745,54 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn remembered_apps_persist_without_accepting_settings_form_writes() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let conn = &db.conn;
+        let config = ComputerToolsRuntimeConfig::new();
+        let record = RememberedApp {
+            key: "test.app".into(),
+            name: "Test".into(),
+            level: GrantLevel::Read,
+            executable_identity: "fingerprint".into(),
+        };
+        let saved = update_remembered_apps(conn, &config, &EventEmitter::Noop, |settings| {
+            settings.remembered_apps.push(record.clone());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(saved.remembered_apps, vec![record.clone()]);
+        assert_eq!(
+            config.snapshot().await.remembered_apps,
+            vec![record.clone()]
+        );
+        assert_eq!(
+            load_computer_tools_settings(conn).await.remembered_apps,
+            vec![record.clone()]
+        );
+        let wire = serde_json::to_value(&saved).unwrap();
+        assert_eq!(
+            wire["rememberedApps"],
+            serde_json::json!([{
+                "key": "test.app", "name": "Test", "level": "read"
+            }])
+        );
+        let form: ComputerToolsSettings = serde_json::from_value(wire).unwrap();
+        assert!(form.remembered_apps.is_empty());
+        let saved = set_computer_tools_settings_core(conn, &config, &EventEmitter::Noop, form)
+            .await
+            .unwrap();
+        assert_eq!(saved.remembered_apps, vec![record]);
+        app_metadata_service::upsert_value(conn, KEY_REMEMBERED_APPS, "{")
+            .await
+            .unwrap();
+        assert!(load_computer_tools_settings(conn)
+            .await
+            .remembered_apps
+            .is_empty());
+    }
+
     /// Zero minutes is "no timeout", and blocklist entries are tidied without
     /// losing any.
     #[test]
@@ -685,6 +800,7 @@ mod tests {
         let cfg = ComputerToolsSettings {
             enabled: true,
             auto_share_all: false,
+            remembered_apps: Vec::new(),
             grant_ttl_minutes: 0,
             blocklist: vec![
                 " com.example.Vault ".into(),

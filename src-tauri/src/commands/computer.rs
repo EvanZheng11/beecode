@@ -78,7 +78,8 @@ use crate::acp::computer_tools::{
 use crate::app_error::AppCommandError;
 use crate::computer::agent::{
     grantable, visible_title, ActivityOutcome, Blocklist, ComputerAction, ComputerActivityPayload,
-    ComputerGrantPayload, GrantChange, GrantLevel, GrantScope, NotGrantable, SelfIdentity,
+    ComputerGrantPayload, GrantChange, GrantLevel, GrantScope, NotGrantable, RememberedApp,
+    SelfIdentity,
 };
 use crate::computer::backend::{
     ActRefusal, BackendError, BackendStatus, ComputerBackend, SnapshotOptions,
@@ -108,6 +109,7 @@ use crate::computer::types::{
 use crate::web::event_bridge::{EventEmitter, WebEventBroadcaster};
 
 mod batch;
+pub(crate) mod remembered_apps;
 
 #[cfg(feature = "tauri-runtime")]
 pub(crate) mod window_sharing;
@@ -424,6 +426,8 @@ struct SharingPolicy {
     enabled: bool,
     auto_share_all: bool,
     auto_share_paused: bool,
+    remembered_apps: Vec<RememberedApp>,
+    remember_pending: bool,
     grant_ttl: Option<Duration>,
     switched_off: u64,
     /// The entire screen may be shared.
@@ -437,6 +441,12 @@ impl SharingPolicy {
             enabled: config.enabled,
             auto_share_all: local_desktop && config.auto_share_all,
             auto_share_paused: false,
+            remembered_apps: if local_desktop {
+                config.remembered_apps.clone()
+            } else {
+                Vec::new()
+            },
+            remember_pending: false,
             grant_ttl: config.grant_ttl,
             switched_off: config.switched_off,
             screen_enabled: config.screen_enabled,
@@ -447,10 +457,12 @@ impl SharingPolicy {
     fn update(&mut self, config: &ComputerToolsConfig, local_desktop: bool) -> bool {
         let mut next = Self::of(config, local_desktop);
         let mode_changed = next.auto_share_all != self.auto_share_all;
-        next.auto_share_paused = next.auto_share_all && self.auto_share_paused;
+        next.remember_pending = self.remember_pending;
+        next.auto_share_paused = next.has_automatic_sharing() && self.auto_share_paused;
         let before = self.blocklist.entries();
         let after = next.blocklist.entries();
         let fence = mode_changed
+            || self.remembered_apps != next.remembered_apps
             || (self.enabled && !next.enabled)
             || (self.auto_share_all && before != after)
             || after.iter().any(|entry| !before.contains(entry));
@@ -462,10 +474,26 @@ impl SharingPolicy {
         self.auto_share_all && !self.auto_share_paused
     }
 
+    fn has_automatic_sharing(&self) -> bool {
+        self.auto_share_all || !self.remembered_apps.is_empty() || self.remember_pending
+    }
+
     fn pause_auto_share(&mut self) -> bool {
-        let changed = self.auto_share_all && !self.auto_share_paused;
-        self.auto_share_paused |= self.auto_share_all;
+        let changed = self.has_automatic_sharing() && !self.auto_share_paused;
+        self.auto_share_paused |= self.has_automatic_sharing();
         changed
+    }
+
+    fn remembered_level(&self, entry: &TargetEntry, me: &SelfIdentity) -> Option<GrantLevel> {
+        if self.auto_share_all || self.auto_share_paused || !self.enabled {
+            return None;
+        }
+        let key = entry.app.key()?;
+        let remembered = self.remembered_apps.iter().find(|app| app.key == key)?;
+        grantable(&entry.app, me, &self.blocklist).ok()?;
+        (remembered_apps::executable_identity(entry).as_ref()
+            == Some(&remembered.executable_identity))
+        .then_some(remembered.level)
     }
 }
 
@@ -742,11 +770,13 @@ impl ComputerService {
         after: &ComputerToolsConfig,
     ) -> Option<u64> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-        let (mode_changed, fence) = {
+        let (mode_changed, remembered_changed, fence) = {
             let mut policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
             let was_auto = policy.auto_share_all;
+            let remembered_changed =
+                self.local_desktop && before.remembered_apps != after.remembered_apps;
             let fence = policy.update(after, self.local_desktop);
-            (was_auto != policy.auto_share_all, fence)
+            (was_auto != policy.auto_share_all, remembered_changed, fence)
         };
         let went_off = before.enabled && !after.enabled;
         let stop = fence.then(|| self.invalidate_pending_operations());
@@ -762,12 +792,23 @@ impl ComputerService {
             let mut ended =
                 self.targets
                     .sweep(now_ms(), after.grant_ttl, &self.me, &blocklist_of(after));
+            if remembered_changed {
+                #[cfg(feature = "tauri-runtime")]
+                self.cancel_share_request();
+                ended
+                    .windows
+                    .extend(self.targets.revoke_remembered(GrantChange::Revoked, |key| {
+                        let prior = before.remembered_apps.iter().find(|app| app.key == key);
+                        let next = after.remembered_apps.iter().find(|app| app.key == key);
+                        prior != next
+                    }));
+            }
             if !after.screen_enabled {
                 ended.absorb(self.targets.end_screen_share(GrantChange::Disabled));
             }
             ended
         };
-        if mode_changed && ended.windows.is_empty() && !ended.app_changed {
+        if (mode_changed || remembered_changed) && ended.windows.is_empty() && !ended.app_changed {
             self.emit_state();
         } else {
             self.announce_change(ended);
@@ -1038,6 +1079,15 @@ impl ComputerService {
                     "Stop was pressed while this was being shared; share it again",
                 ));
             }
+        }
+        if self.targets.shared_screen().is_none()
+            && self.targets.get(target_id).is_some_and(|entry| {
+                !entry.gone && policy.remembered_level(&entry, &self.me).is_some()
+            })
+        {
+            return Err(AppCommandError::configuration_invalid(
+                "请先取消记住该应用，再修改单窗权限",
+            ));
         }
         match self
             .targets
@@ -1351,7 +1401,20 @@ impl ComputerService {
         let content_changed = identity
             .content
             .is_some_and(|run| process_start(run.pid) != Some(run.started_at));
-        if process_start(identity.pid) != Some(started_at) || content_changed {
+        let executable_changed = self.targets.get(target_id).is_some_and(|entry| {
+            entry
+                .grant
+                .as_ref()
+                .is_some_and(|g| g.scope == GrantScope::RememberedWindow)
+                && self
+                    .policy
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remembered_level(&entry, &self.me)
+                    .is_none()
+        });
+        if process_start(identity.pid) != Some(started_at) || content_changed || executable_changed
+        {
             let ended: Vec<_> = self.targets.target_changed(target_id).into_iter().collect();
             self.announce(&ended);
             return Err(Refusal::failed(
@@ -1466,9 +1529,15 @@ impl ComputerService {
                 NO_DESKTOP_NOTE.to_string(),
             ));
         }
-        let auto = policy.auto_share_active()
-            .then(|| (now_ms(), &self.me, &policy.blocklist));
-        let (entries, changes) = self.targets.observe_with_policy(windows, pid, auto);
+        let now = now_ms();
+        let auto = policy
+            .auto_share_active()
+            .then_some((now, &self.me, &policy.blocklist));
+        let (entries, changes) =
+            self.targets
+                .observe_with_remembered(windows, pid, auto, now, |entry| {
+                    policy.remembered_level(entry, &self.me)
+                });
         self.announce(&changes);
         Ok((entries, policy.blocklist.clone()))
     }
@@ -2578,7 +2647,7 @@ pub async fn computer_status_core(
     Ok(ComputerStatus {
         enabled: policy.enabled,
         auto_share_all: policy.auto_share_all,
-        auto_share_paused: policy.auto_share_paused,
+        auto_share_paused: policy.has_automatic_sharing() && policy.auto_share_paused,
         auto_share_epoch: service.stop_count(),
         platform: platform_name(),
         verified_platform: false,
@@ -2963,7 +3032,7 @@ async fn resume_auto_share<F: std::future::Future<Output = ()>>(
         let mut policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
         if service.stopped_since(epoch)
             || !policy.enabled
-            || !policy.auto_share_all
+            || !policy.has_automatic_sharing()
             || !policy.auto_share_paused
         {
             return Err(AppCommandError::configuration_invalid("自动共享未暂停或已关闭"));
@@ -3072,6 +3141,35 @@ pub async fn computer_indicator_fit(app: AppHandle, width: f64, height: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_during_first_remember_keeps_the_saved_grant_paused() {
+        let mut config = ComputerToolsConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        let mut desktop = SharingPolicy::of(&config, true);
+        desktop.remember_pending = true;
+        assert!(desktop.pause_auto_share());
+        config.remembered_apps.push(RememberedApp {
+            key: "test.app".into(),
+            name: "Test".into(),
+            level: GrantLevel::Read,
+            executable_identity: "fixture".into(),
+        });
+        assert!(desktop.update(&config, true));
+        assert!(desktop.auto_share_paused);
+        assert!(!desktop.auto_share_all);
+
+        let mut server = SharingPolicy::of(&config, false);
+        assert!(!server.has_automatic_sharing());
+        assert!(!server.pause_auto_share());
+
+        desktop.remember_pending = false;
+        config.remembered_apps.clear();
+        assert!(desktop.update(&config, true));
+        assert!(!desktop.auto_share_paused);
+    }
 
     #[test]
     fn adding_a_blocklist_entry_fences_pending_operations() {
