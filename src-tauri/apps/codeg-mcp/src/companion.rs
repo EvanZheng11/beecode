@@ -37,6 +37,8 @@
 //!    removed normally and the response goes out on stdout; a late cancel
 //!    notification finds nothing and is silently ignored.
 
+use crate::companion_crop::{Crop, CropTransforms};
+use crate::companion_snapshot::SnapshotBases;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -659,6 +661,9 @@ pub struct InflightCalls {
     /// Back-to-back empty `check_user_feedback` deliveries. One companion
     /// serves one agent connection, so this is the loop that agent is in.
     feedback_poll: FeedbackPollGuard,
+    // 观察状态只在当前 MCP 连接内复用。
+    snapshot_bases: Mutex<SnapshotBases>,
+    crop_transforms: Mutex<CropTransforms>,
 }
 
 impl InflightCalls {
@@ -1613,15 +1618,41 @@ async fn build_tools_call_spawn(
                 Ok(parsed) => parsed,
                 Err(msg) => return LineAction::Respond(err(id, -32602, msg)),
             };
+            let crop = match Crop::parse(&arguments) {
+                Ok(crop) => crop,
+                Err(msg) => return LineAction::Respond(err(id, -32602, msg)),
+            };
             let req = BrokerComputerCaptureRequest {
                 token: ctx.token.clone(),
                 target_id,
-                max_dimension,
+                // 裁剪坐标使用 Broker 默认尺寸的整张截图。
+                max_dimension: if crop.is_some() { None } else { max_dimension },
             };
-            // No broker-side cancel, as for every read: the capture finishes
-            // on the codeg side, which is what writes the activity line.
-            let round_trip =
-                Box::pin(async move { client_computer_capture_round_trip(&socket, &req).await });
+            let state = inflight.clone();
+            let round_trip = Box::pin(async move {
+                let mut response = client_computer_capture_round_trip(&socket, &req).await?;
+                if let Some(crop) = crop {
+                    let mut outcome = response.outcome;
+                    let target = req.target_id.clone();
+                    let (outcome, transform) = tokio::task::spawn_blocking(move || {
+                        let transform = crop.apply(max_dimension, target, &mut outcome)?;
+                        Ok::<_, String>((outcome, transform))
+                    })
+                    .await
+                    .map_err(std::io::Error::other)?
+                    .unwrap_or_else(|note| {
+                        (
+                            json!({"targetId": req.target_id, "error": "invalid_crop", "note": note}),
+                            None,
+                        )
+                    });
+                    response.outcome = outcome;
+                    if let Some(transform) = transform {
+                        state.crop_transforms.lock().await.insert(transform);
+                    }
+                }
+                Ok(response)
+            });
             register_and_spawn(inflight, id, None, round_trip, render_computer_capture_result)
                 .await
         }
@@ -1630,13 +1661,31 @@ async fn build_tools_call_spawn(
                 Ok(parsed) => parsed,
                 Err(msg) => return LineAction::Respond(err(id, -32602, msg)),
             };
+            let since = match arguments.get("since") {
+                None => None,
+                Some(value) => match value.as_str().filter(|s| !s.trim().is_empty()) {
+                    Some(generation) => Some(generation.to_owned()),
+                    None => {
+                        return LineAction::Respond(err(id, -32602, "since must be a snapshot generation"));
+                    }
+                },
+            };
             let req = BrokerComputerSnapshotRequest {
                 token: ctx.token.clone(),
                 target_id,
                 request,
             };
-            let round_trip =
-                Box::pin(async move { client_computer_snapshot_round_trip(&socket, &req).await });
+            let state = inflight.clone();
+            let round_trip = Box::pin(async move {
+                let mut response = client_computer_snapshot_round_trip(&socket, &req).await?;
+                state.snapshot_bases.lock().await.observe(
+                    req.target_id,
+                    req.request,
+                    since.as_deref(),
+                    &mut response.outcome,
+                );
+                Ok(response)
+            });
             register_and_spawn(inflight, id, None, round_trip, render_computer_snapshot_result)
                 .await
         }
@@ -1662,10 +1711,20 @@ async fn build_tools_call_spawn(
             .await
         }
         "computer_batch" => {
-            let (target_id, request) = match computer_batch_request(&arguments) {
+            let (target_id, mut request) = match computer_batch_request(&arguments) {
                 Ok(parsed) => parsed,
                 Err(msg) => return LineAction::Respond(err(id, -32602, msg)),
             };
+            let mapped = {
+                let transforms = inflight.crop_transforms.lock().await;
+                request
+                    .actions
+                    .iter_mut()
+                    .try_for_each(|action| transforms.map(&target_id, action))
+            };
+            if let Err(msg) = mapped {
+                return LineAction::Respond(err(id, -32602, msg));
+            }
             let requested = request.actions.len();
             let return_state = request.return_state;
             let req = BrokerComputerBatchRequest {
@@ -1700,10 +1759,13 @@ async fn build_tools_call_spawn(
         | "computer_restore"
         | "computer_invoke_menu"
         | "computer_set_window_frame" => {
-            let (target_id, request, delivery) = match computer_act_request(&name, &arguments) {
+            let (target_id, mut request, delivery) = match computer_act_request(&name, &arguments) {
                 Ok(parsed) => parsed,
                 Err(msg) => return LineAction::Respond(err(id, -32602, msg)),
             };
+            if let Err(msg) = inflight.crop_transforms.lock().await.map(&target_id, &mut request) {
+                return LineAction::Respond(err(id, -32602, msg));
+            }
             let req = BrokerComputerActRequest {
                 token: ctx.token.clone(),
                 target_id,
@@ -3958,6 +4020,15 @@ pub fn render_computer_capture_result(outcome: &Value) -> Value {
             s("generation"),
         )
     };
+    let mut text = text;
+    if let Some(transform) = capture.get("coordinateTransform") {
+        text.push_str(&format!(
+            " Cropped from {}×{} px. To map an image pixel p to the source, use \
+             offset + floor((floor(p) + 0.5) * scale) per axis. Transform: {}. \
+             For tool input pass coordinates in this cropped image and its generation.",
+            transform["sourceWidth"], transform["sourceHeight"], transform,
+        ));
+    }
     let mut structured = outcome.clone();
     if let Some(c) = structured.get_mut("capture").and_then(Value::as_object_mut) {
         c.remove("data");
@@ -3997,7 +4068,15 @@ pub fn render_computer_snapshot_result(outcome: &Value) -> Value {
         );
     }
     out.push('\n');
-    out.push_str(s("tree"));
+    if let Some(diff) = snapshot.get("diff") {
+        out.push_str(&format!(
+            "Snapshot diff. Split the base tree on newline, preserving empty lines, then \
+             replace deleteCount lines at zero-based startLine with lines. Use refs from the \
+             reconstructed tree with the current generation. Diff: {diff}"
+        ));
+    } else {
+        out.push_str(s("tree"));
+    }
     if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -9630,6 +9709,176 @@ mod tests {
         let mut ctx = ctx();
         ctx.socket_path = sock.to_string();
         ctx
+    }
+
+    #[cfg(unix)]
+    async fn call_computer(
+        ctx: &CompanionContext,
+        state: &Arc<InflightCalls>,
+        name: &str,
+        arguments: Value,
+    ) -> JsonRpcResponse {
+        let line = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": arguments },
+        });
+        match dispatch_line(ctx, state.clone(), &line.to_string()).await {
+            LineAction::Spawn(call) => call.future.await.response.unwrap(),
+            action => unwrap_respond(action),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn computer_snapshot_diff_respects_scope_and_uses_current_refs() {
+        use codeg_protocol::acp::delegation::transport::BrokerMessage;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let reads = AtomicUsize::new(0);
+        let (sock, _) = fake_listener(&dir, move |msg| {
+            let BrokerMessage::ComputerSnapshot(req) = msg else { return None };
+            let read = reads.fetch_add(1, Ordering::Relaxed);
+            let (generation, tree) = [
+                ("7.1", "[1] Root\n[2] Old\n"),
+                ("7.2", "[1] Root\n[3] New\n"),
+                ("7.3", "[1] Root\n[3] New\n"),
+                ("7.4", "[1] Filtered\n"),
+                ("7.5", "[1] Another window\n"),
+                ("8.1", "[1] Reauthorized\n"),
+                ("8.2", "[1] Reauthorized\n"),
+            ][read];
+            Some(json!({ "targetId": req.target_id, "snapshot": {
+                "targetId": req.target_id, "generation": generation, "tree": tree, "elementCount": 2,
+            } }))
+        });
+        let ctx = result_ctx(&sock, "computer");
+        let state = Arc::new(InflightCalls::new());
+        let read = |state, args| call_computer(&ctx, state, "computer_snapshot", args);
+        let initial = read(&state, json!({"targetId": "w1"})).await.result.unwrap();
+        assert_eq!(initial["structuredContent"]["snapshot"]["tree"], "[1] Root\n[2] Old\n");
+        let next = read(&state, json!({"targetId": "w1", "since": "7.1"})).await.result.unwrap();
+        let snapshot = &next["structuredContent"]["snapshot"];
+        assert_eq!(snapshot["generation"], "7.2");
+        assert_eq!(snapshot["diff"], json!({
+            "since": "7.1", "startLine": 1, "deleteCount": 1, "lines": ["[3] New"],
+        }));
+        assert!(snapshot.get("tree").is_none());
+        let text = next["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Generation 7.2"));
+        assert!(!text.contains("[2] Old"));
+
+        for args in [
+            json!({"targetId": "w1", "since": "7.1"}),
+            json!({"targetId": "w1", "since": "7.3", "query": "Filtered"}),
+            json!({"targetId": "w2", "since": "7.3"}),
+            json!({"targetId": "w1", "since": "7.3"}),
+        ] {
+            let result = read(&state, args).await.result.unwrap();
+            assert!(result["structuredContent"]["snapshot"]["tree"].is_string());
+        }
+        let separate = Arc::new(InflightCalls::new());
+        let result = read(&separate, json!({"targetId": "w1", "since": "8.1"})).await.result.unwrap();
+        assert!(result["structuredContent"]["snapshot"]["tree"].is_string());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn computer_crop_preserves_mask_and_maps_all_pointer_inputs_before_dispatch() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use codeg_protocol::acp::delegation::transport::BrokerMessage;
+        use codeg_protocol::computer::types::{AgentTarget, ComputerActRequest, PointTarget};
+        use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(RgbaImage::from_fn(8, 6, |x, y| {
+            if x == 5 { Rgba([0, 0, 0, 255]) } else { Rgba([x as u8, y as u8, 30, 255]) }
+        })).write_to(&mut png, ImageFormat::Png).unwrap();
+        let source = STANDARD.encode(png.into_inner());
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let (sock, seen) = fake_listener(&dir, move |msg| {
+            let check_point = |point: &PointTarget, x, y| {
+                assert_eq!((point.generation.as_str(), point.x, point.y), ("9.1", x, y));
+            };
+            match msg {
+                BrokerMessage::ComputerCapture(req) => {
+                    assert_eq!(req.max_dimension, None);
+                    Some(json!({"targetId": req.target_id, "capture": {
+                        "targetId": req.target_id, "generation": "9.1",
+                        "mime": "image/png", "data": source, "width": 8, "height": 6,
+                        "windowBounds": {"x": -80, "y": -20, "width": 4, "height": 3},
+                    }}))
+                }
+                BrokerMessage::ComputerAct(req) => {
+                    match &req.request {
+                        ComputerActRequest::Click { target: AgentTarget::Point(p), .. } =>
+                            check_point(p, 3.0, 2.0),
+                        ComputerActRequest::Drag { from, to, .. } => {
+                            check_point(from, 3.0, 2.0);
+                            check_point(to, 5.0, 4.0);
+                        }
+                        ComputerActRequest::Scroll { target: Some(AgentTarget::Point(p)), .. } =>
+                            check_point(p, 5.0, 4.0),
+                        other => panic!("unexpected input: {other:?}"),
+                    }
+                    Some(json!({"targetId": req.target_id}))
+                }
+                BrokerMessage::ComputerBatch(req) => {
+                    let [ComputerActRequest::Click {target: AgentTarget::Point(p), ..}] =
+                        req.request.actions.as_slice() else { panic!("expected point click") };
+                    check_point(p, 3.0, 2.0);
+                    Some(json!({"targetId": req.target_id}))
+                }
+                _ => None,
+            }
+        });
+        let ctx = result_ctx(&sock, "computer");
+        let state = Arc::new(InflightCalls::new());
+        let call = |tool, args| call_computer(&ctx, &state, tool, args);
+        let cropped = call("computer_screenshot", json!({
+            "targetId": "d1", "crop": {"x": 2, "y": 1, "width": 4, "height": 4}, "maxDimension": 2
+        })).await.result.unwrap();
+        let capture = &cropped["structuredContent"]["capture"];
+        assert_eq!(capture["coordinateTransform"], json!({
+            "sourceWidth": 8, "sourceHeight": 6, "offsetX": 2, "offsetY": 1, "scaleX": 2.0, "scaleY": 2.0,
+        }));
+        assert_eq!(capture["windowBounds"]["x"], -80);
+        let data = STANDARD.decode(cropped["content"][0]["data"].as_str().unwrap()).unwrap();
+        let image = image::load_from_memory(&data).unwrap().to_rgba8();
+        assert_eq!(image.dimensions(), (2, 2));
+        assert_eq!(*image.get_pixel(0, 0), Rgba([3, 2, 30, 255]));
+        assert_eq!(*image.get_pixel(1, 1), Rgba([0, 0, 0, 255]));
+
+        let generation = &capture["generation"];
+        for (tool, args) in [
+            ("computer_click", json!({"targetId":"d1", "generation":generation, "coordinate":[0,0]})),
+            ("computer_drag", json!({"targetId":"d1", "generation":generation, "from":[0,0], "to":[1,1]})),
+            ("computer_scroll", json!({"targetId":"d1", "generation":generation, "coordinate":[1,1], "direction":"down"})),
+        ] {
+            assert!(call(tool, args).await.error.is_none());
+        }
+        for args in [
+            json!({"targetId":"w2", "generation":generation, "coordinate":[0,0]}),
+            json!({"targetId":"d1", "generation":generation, "coordinate":[2,0]}),
+        ] {
+            assert_eq!(call("computer_click", args).await.error.unwrap().code, -32602);
+        }
+
+        let cropped = call("computer_screenshot", json!({
+            "targetId": "w1", "crop": {"x": 2, "y": 1, "width": 4, "height": 4}, "maxDimension": 2
+        })).await.result.unwrap();
+        let generation = &cropped["structuredContent"]["capture"]["generation"];
+        let run_batch = |actions| call("computer_batch", json!({
+            "targetId": "w1", "generation": generation, "actions": actions,
+        }));
+        assert_eq!(run_batch(json!([
+            {"action":"click","coordinate":[0,0]}, {"action":"click","coordinate":[0,2]},
+        ])).await.error.unwrap().code, -32602);
+        assert!(run_batch(json!([{"action":"click","coordinate":[0,0]}])).await.error.is_none());
+        assert_eq!(seen.lock().await.as_slice(), [
+            "computer_capture", "computer_act", "computer_act", "computer_act",
+            "computer_capture", "computer_batch",
+        ]);
     }
 
     #[cfg(unix)]
