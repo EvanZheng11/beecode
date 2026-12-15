@@ -32,6 +32,15 @@ function step(name) {
   return next === -1 ? rest : rest.slice(0, next)
 }
 
+test("Linux 服务器归档包含可执行的独立桌面入口和说明", () => {
+  const { steps } = parse(workflow).jobs["build-server"]
+  const pack = steps.find((s) => s.name === "Package (Unix)").run
+  const linux = pack.match(/if \[\[ .*?-linux-gnu \]\]; then([\s\S]*?)fi\n/)
+  assert.ok(linux && linux.index < pack.indexOf("tar czf"))
+  assert.match(linux[1], /install -m 755 scripts\/beecode-virtual-desktop\.sh/)
+  assert.match(linux[1], /cp docs\/virtual-desktop\.md/)
+})
+
 test("发布前执行桌面同步启动与服务器异步启动回归", () => {
   const steps = parse(workflow).jobs["build-tauri"].steps
   const index = steps.findIndex(
@@ -530,7 +539,7 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   const config = JSON.parse(read("src-tauri/tauri.conf.json"))
   const cargo = read("src-tauri/Cargo.toml")
   assert.equal(pkg.name, "beecode")
-  assert.equal(pkg.version, "0.54.2")
+  assert.equal(pkg.version, "0.54.3")
   assert.equal(config.version, pkg.version)
   assert.equal(config.productName, "BeeCode")
   assert.equal(config.mainBinaryName, "codeg")
@@ -543,11 +552,11 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   assert.deepEqual(config.plugins.updater.endpoints, [
     "https://github.com/EvanZheng11/beecode/releases/latest/download/latest.json",
   ])
-  assert.match(cargo, /\[workspace\.package\]\n(?:#.*\n)*version = "0\.54\.2"/)
+  assert.match(cargo, /\[workspace\.package\]\n(?:#.*\n)*version = "0\.54\.3"/)
   assert.match(cargo, /\[package\]\nname = "codeg"\nversion\.workspace = true/)
   assert.match(
     read("src-tauri/Cargo.lock"),
-    /name = "codeg"\nversion = "0\.54\.2"/
+    /name = "codeg"\nversion = "0\.54\.3"/
   )
   assert.match(cargo, /default-run = "codeg"/)
   const lock = read("src-tauri/Cargo.lock")

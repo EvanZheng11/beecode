@@ -1298,6 +1298,10 @@ jobs:
           cp src-tauri/target/${{ matrix.target }}/release/codeg-cli dist/${{ matrix.artifact }}/
           chmod +x dist/${{ matrix.artifact }}/codeg-server dist/${{ matrix.artifact }}/codeg-mcp dist/${{ matrix.artifact }}/codeg-computer-helper dist/${{ matrix.artifact }}/codeg-cli
           cp -r out dist/${{ matrix.artifact }}/web
+          if [[ "${{ matrix.target }}" == *-linux-gnu ]]; then
+            install -m 755 scripts/beecode-virtual-desktop.sh dist/${{ matrix.artifact }}/
+            cp docs/virtual-desktop.md dist/${{ matrix.artifact }}/
+          fi
           cd dist && tar czf ${{ matrix.artifact }}.tar.gz ${{ matrix.artifact }}
 
       - name: Package (Windows)
@@ -1320,6 +1324,11 @@ jobs:
           test -x "dist/${{ matrix.artifact }}/codeg-mcp"
           test -x "dist/${{ matrix.artifact }}/codeg-computer-helper"
           test -x "dist/${{ matrix.artifact }}/codeg-cli"
+          if [[ "${{ matrix.target }}" == *-linux-gnu ]]; then
+            test -x "dist/${{ matrix.artifact }}/beecode-virtual-desktop.sh"
+            bash -n "dist/${{ matrix.artifact }}/beecode-virtual-desktop.sh"
+            test -s "dist/${{ matrix.artifact }}/virtual-desktop.md"
+          fi
           # `codeg-mcp --help` exits 0 without flags and prints the usage
           # line. Only run it for native targets; cross-compiled arm64
           # binaries on x64 runners can't execute.

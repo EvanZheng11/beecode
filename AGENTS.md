@@ -33,6 +33,9 @@ This file provides guidance to coding agents when working with code in this repo
 | 设置 → 智能体 → Antigravity → 当前账号 | 登录和切号后更新账号，退出时清空。点击「刷新额度」读取当前账号的剩余额度和重置时间 | `src/components/settings/antigravity-config-panel.test.tsx`。保持设置页打开，在 Cockpit Tools 切换账号后检查邮箱，再点「刷新额度」核对新账号的额度 |
 | 本机设置 → 电脑操作 → 自动共享所有可用窗口 | 确认后新窗口自动可操作，排除名单仍生效；停止后重新列窗不恢复，明确恢复后才继续 | `src/components/settings/computer-settings.test.tsx`、`src-tauri/crates/codeg-protocol/src/computer/targets.rs`；按 `docs/design/computer-use-2026-12-15.md` 第 5 节验证重启和后台焦点 |
 | 电脑操作 → `computer_batch`、`computer_snapshot` | 同一窗口连续执行，部分成功、未确认或撤权即停；文字快照不附图，坐标仍取自截图 | `src-tauri/apps/codeg-mcp/src/companion.rs`、`src-tauri/src/commands/computer/batch.rs`、`src-tauri/apps/codeg-computer-helper/src/helper/ops.rs` |
+| 电脑操作 → 按应用长期共享 | 只在本机确认，重启后按应用身份匹配，排除名单和暂停优先，可在设置撤销 | `src/components/settings/computer-settings.test.tsx`、`src/components/computer/computer-window-picker.test.tsx`，重启应用后验证新窗口和撤权 |
+| 电脑操作 → 增量快照、局部截图、会话协调 | 无有效基准时提供完整状态，局部图坐标仍可定位，竞争会话不能交错输入 | `cargo test -p codeg-mcp -p codeg-acp --lib computer`、`bash scripts/test-computer-x11.sh` |
+| Linux 服务器包 → `beecode-virtual-desktop.sh` | 使用独立显示器和数据目录，退出后释放该会话资源 | `bash scripts/test-virtual-desktop.sh`，按 `docs/virtual-desktop.md` 验收真实服务 |
 
 ## 项目概述
 
@@ -220,7 +223,7 @@ INSTA_UPDATE=auto cargo test --features test-utils                     # 根包�
 ```bash
 cargo metadata --manifest-path src-tauri/Cargo.toml --locked --no-deps --format-version 1
 cargo tree --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -e normal -i webview2-com@0.39.1
-cargo check --manifest-path src-tauri/Cargo.toml --locked --features mcp-bin,computer-helper
+cargo check --manifest-path src-tauri/Cargo.toml --locked -p codeg -p codeg-mcp -p codeg-computer-helper -p codeg-cli
 git diff --check
 ```
 
