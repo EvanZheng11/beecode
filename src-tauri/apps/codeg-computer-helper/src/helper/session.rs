@@ -173,7 +173,7 @@ pub fn state() -> SessionState {
 }
 
 #[cfg(target_os = "linux")]
-fn private_xvfb() -> Option<()> {
+pub(super) fn private_xvfb() -> Option<()> {
     use std::fs;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, MetadataExt};

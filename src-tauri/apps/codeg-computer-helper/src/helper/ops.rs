@@ -482,6 +482,9 @@ pub async fn list_windows(
                     });
             }
         }
+        // 只有已核验的独立桌面允许用进程路径补全；按次核验一次，且不写入缓存。
+        #[cfg(target_os = "linux")]
+        let private_display = super::session::private_xvfb().is_some();
         Ok(windows
             .into_iter()
             .zip(stamps)
@@ -489,10 +492,10 @@ pub async fn list_windows(
                 if let Some(app) = cache.lookup(window.pid, started_at) {
                     window.app = app.clone();
                 }
-                // 精简桌面没有应用启动器条目。只采用同一进程实际运行的可执行文件。
+                // 普通桌面的多个脚本可能共用同一个解释器，不能用它推断应用身份。
                 #[cfg(target_os = "linux")]
                 if window.app.key().is_none() {
-                    window.app.path = linux_executable(window.pid, started_at);
+                    window.app.path = linux_executable(private_display, window.pid, started_at);
                 }
                 window.app.started_at = started_at;
                 window
@@ -502,8 +505,11 @@ pub async fn list_windows(
 }
 
 #[cfg(target_os = "linux")]
-fn linux_executable(pid: u32, started: Option<u64>) -> Option<String> {
+fn linux_executable(private_display: bool, pid: u32, started: Option<u64>) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
+    if !private_display {
+        return None;
+    }
     let started = started?;
     let exe = format!("/proc/{pid}/exe");
     let path = std::fs::read_link(&exe).ok()?;
@@ -516,6 +522,36 @@ fn linux_executable(pid: u32, started: Option<u64>) -> Option<String> {
         return None;
     }
     path.into_os_string().into_string().ok()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn shared_interpreter_cannot_supply_a_desktop_grant_key() {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut children = ["print('A')", "print('B')"].map(|script| {
+        let mut child = Command::new("python3")
+            .args(["-I", "-c", &format!("print(1, flush=True); input(); {script}")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = [0; 2];
+        child.stdout.take().unwrap().read_exact(&mut ready).unwrap();
+        assert_eq!(&ready, b"1\n");
+        child
+    });
+    let paths = children.each_ref().map(|child| {
+        let pid = child.id();
+        let start = process_start(pid);
+        assert_eq!(linux_executable(false, pid, start), None);
+        linux_executable(true, pid, start).unwrap()
+    });
+    for child in &mut children {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    assert_eq!(paths[0], paths[1]);
 }
 
 /// The driver's list of running applications (Linux, where it is read afresh
