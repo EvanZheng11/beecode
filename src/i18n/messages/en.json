@@ -6280,7 +6280,8 @@
       "stop": "Stop",
       "wholeApp": "Whole app · {count, plural, =0 {no windows open} one {# window} other {# windows}}",
       "screen": "Entire screen",
-      "screenWindows": "{count, plural, =0 {no windows yet} one {# window} other {# windows}}"
+      "screenWindows": "{count, plural, =0 {no windows yet} one {# window} other {# windows}}",
+      "longTerm": "Long-term"
     },
     "level": {
       "read": "Can read",
@@ -6325,7 +6326,7 @@
     },
     "picker": {
       "title": "Share a window with agents",
-      "description": "Agents in every conversation can read the windows you share, and click and type in the ones you let them act on. In manual mode, sharing ends when you stop it, the window closes, or it goes unused for the time set in Settings.",
+      "description": "Agents in every conversation can read the windows you share, and click and type in the ones you let them act on. Single-session sharing ends when you stop it, the window closes, or it goes unused for the time set in Settings. Long-term app permissions you remember stay in force across restarts until revoked, and are paused by Stop sharing for this run.",
       "count": "{count, plural, one {# window} other {# windows}}",
       "sharedCount": "{count, plural, one {# shared} other {# shared}}",
       "loading": "Loading windows…",
@@ -6348,8 +6349,8 @@
       "levelRead": "Read",
       "levelControl": "Act",
       "levelLabel": "What agents may do with {app}",
-      "wholeApp": "Whole app",
-      "wholeAppHint": "Every window of {app}, including ones it opens later, plus its menus and its own shortcuts",
+      "wholeApp": "Whole app (this run)",
+      "wholeAppHint": "For this run only: every window of {app}, including ones it opens later, plus its menus and its own shortcuts",
       "appLevelLabel": "What agents may do with all of {app}",
       "viaApp": "With the app",
       "screenTitle": "Entire screen",
@@ -6365,7 +6366,27 @@
       "noneShareable": "None of these windows can be shared.",
       "codegWhy": "BeeCode's windows are never shared: an agent that could operate BeeCode could approve its own requests or share more windows with itself. The same goes for other copies of BeeCode.",
       "autoShareActive": "Auto-share all available windows is active: eligible windows are automatically shared for reading and control. Per-window and per-app switches are disabled; use Stop sharing to pause or change this in Settings.",
-      "autoSharePaused": "Auto-share all available windows is paused for this run. You can share windows manually, or resume auto-share from the status bar or Settings."
+      "autoSharePaused": "Auto-share all available windows is paused for this run. You can share windows manually, or resume auto-share from the status bar or Settings.",
+      "remember": "Remember long-term…",
+      "rememberRead": "Remember for reading across restarts",
+      "rememberControl": "Remember for acting across restarts",
+      "rememberedBadge": "Long-term access: {level}",
+      "rememberedPausedBadge": "Long-term access paused",
+      "forgetLongTerm": "Revoke",
+      "forgetLongTermLabel": "Revoke long-term access for {app}",
+      "rememberConfirmTitle": "Remember {app} long-term?",
+      "rememberConfirmRead": "Every window of {app}, including ones opened later, stays readable by agents after BeeCode restarts until you revoke this long-term permission. Stop sharing pauses it for this run, and turning computer use off suspends all grants.",
+      "rememberConfirmControl": "Every window of {app}, including ones opened later, can be read and acted on by agents after BeeCode restarts until you revoke this long-term permission. Stop sharing pauses it for this run, and turning computer use off suspends all grants.",
+      "rememberConfirmAction": "Remember long-term",
+      "rememberConfirmCancel": "Cancel",
+      "rememberFailed": "Could not remember this app",
+      "forgetFailed": "Could not revoke long-term access",
+      "rememberedLock": "A long-term permission is in force for {app}. Revoke it before changing single-session or per-window access.",
+      "rememberedActive": "Long-term app permissions are active for {count} app(s). Their windows and single-session controls are locked until you revoke them.",
+      "rememberedPaused": "Long-term app permissions are paused for this run. You can share windows manually, or resume long-term permissions here, from the status bar, or in Settings.",
+      "rememberResume": "Resume long-term permissions",
+      "viaRemembered": "Long-term access",
+      "forgetting": "Revoking…"
     },
     "settings": {
       "pageTitle": "Computer use",
@@ -6498,6 +6519,21 @@
         "disabledMasterNotice": "Computer use is currently switched off, so all sharing and auto-grants are inactive.",
         "resume": "Resume auto-share",
         "stop": "Stop sharing & pause"
+      },
+      "rememberedApps": {
+        "label": "Remembered apps",
+        "hint": "Apps you chose to remember keep read or act access across BeeCode restarts until you revoke them. Stopping all sharing pauses them for this run only; switching computer use off suspends every grant. Manual single-window and whole-app sharing for this run are listed in the share picker instead.",
+        "empty": "No apps are remembered for long-term access.",
+        "levelRead": "Read only (long-term)",
+        "levelControl": "Read and act (long-term)",
+        "forget": "Revoke",
+        "forgetNamed": "Revoke long-term access for {name}",
+        "forgetting": "Revoking…",
+        "forgetFailed": "Failed to revoke long-term app access",
+        "activeNotice": "Long-term app permissions are active. Their windows stay shared until you revoke them or stop all sharing.",
+        "pausedNotice": "Long-term app permissions are paused for this run (for example after Stop sharing). Restarting BeeCode resumes them, or resume now.",
+        "resume": "Resume long-term permissions",
+        "resumeFailed": "Failed to resume long-term permissions"
       }
     },
     "autoShare": {
@@ -6505,6 +6541,11 @@
       "paused": "Auto-share is paused for this run (restarting resumes it, or resume now)",
       "resume": "Resume auto-share",
       "resumeFailed": "Failed to resume auto-share"
+    },
+    "remembered": {
+      "active": "Long-term app permissions active ({count})",
+      "paused": "Long-term app permissions are paused for this run (restarting resumes them, or resume now)",
+      "resume": "Resume long-term permissions"
     }
   },
   "LogsSettings": {

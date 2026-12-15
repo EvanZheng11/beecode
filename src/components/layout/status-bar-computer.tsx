@@ -77,7 +77,7 @@ import {
   type ComputerActivityLine,
 } from "@/lib/computer/computer-store"
 import { stopShortcutLabel } from "@/lib/computer/stop-shortcut"
-import type { GrantLevel } from "@/lib/computer/types"
+import type { GrantLevel, RememberedApp } from "@/lib/computer/types"
 import { useComputerEnabled } from "@/lib/computer/use-computer-enabled"
 import {
   codegHoldsPermission,
@@ -110,6 +110,7 @@ function SharedRow({
   whole = false,
   screen = false,
   autoManaged = false,
+  longTerm = false,
   name,
   detail,
   level,
@@ -118,6 +119,7 @@ function SharedRow({
   whole?: boolean
   screen?: boolean
   autoManaged?: boolean
+  longTerm?: boolean
   name: string
   detail?: string
   level: GrantLevel
@@ -129,7 +131,14 @@ function SharedRow({
     <div className="flex items-center gap-2 px-2 py-1.5">
       <Icon className={cn("size-3.5 shrink-0", AGENT_MARK)} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-2xs font-medium">{name}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="min-w-0 truncate text-2xs font-medium">{name}</span>
+          {longTerm && (
+            <span className="shrink-0 rounded-full bg-primary-soft px-1.5 py-0.5 text-3xs font-medium text-primary-text">
+              {t("shared.longTerm")}
+            </span>
+          )}
+        </span>
         {detail && (
           <span className="block truncate text-3xs text-muted-foreground">
             {detail}
@@ -181,12 +190,18 @@ function SharedRow({
 }
 
 export function StatusBarComputer() {
-  const { enabled } = useComputerEnabled({ desktopOnly: true })
+  const { enabled, rememberedApps } = useComputerEnabled({
+    desktopOnly: true,
+  })
   if (!enabled) return null
-  return <ComputerPopover />
+  return <ComputerPopover rememberedApps={rememberedApps} />
 }
 
-function ComputerPopover() {
+function ComputerPopover({
+  rememberedApps,
+}: {
+  rememberedApps: readonly RememberedApp[]
+}) {
   const t = useTranslations("ComputerUse")
   const { shared, sharedApps, sharedScreen, backend, activity } =
     useComputerStore()
@@ -303,6 +318,12 @@ function ComputerPopover() {
   const autoShareAll = status?.autoShareAll === true
   const autoSharePaused = status?.autoSharePaused === true
   const autoShareActive = autoShareAll && !autoSharePaused
+  const rememberedActive =
+    !autoShareAll &&
+    !autoSharePaused &&
+    status?.enabled !== false &&
+    rememberedApps.length > 0
+  const rememberedKeys = new Set(rememberedApps.map((app) => app.key))
   const development = liveBackend?.peer === "development"
   const shortcut = stopKey?.active
     ? stopShortcutLabel(stopKey.active, isMac)
@@ -356,7 +377,7 @@ function ComputerPopover() {
             </button>
           </div>
 
-          {(anyShared || autoShareActive) && (
+          {(anyShared || autoShareActive || rememberedActive) && (
             <Button
               size="sm"
               variant="destructive"
@@ -379,9 +400,17 @@ function ComputerPopover() {
             </div>
           )}
 
-          {autoShareAll && autoSharePaused && (
+          {rememberedActive && (
+            <div className="rounded-lg border border-primary/20 bg-primary-soft px-2 py-1.5 text-2xs text-primary-text">
+              {t("remembered.active", { count: rememberedApps.length })}
+            </div>
+          )}
+
+          {autoSharePaused && (autoShareAll || rememberedApps.length > 0) && (
             <div className="space-y-1.5 rounded-lg border border-tone-warning/30 bg-tone-warning/10 px-2 py-1.5 text-2xs text-tone-warning">
-              <p>{t("autoShare.paused")}</p>
+              <p>
+                {autoShareAll ? t("autoShare.paused") : t("remembered.paused")}
+              </p>
               {isLocalDesktop() && (
                 <Button
                   size="xs"
@@ -390,7 +419,9 @@ function ComputerPopover() {
                   disabled={resuming || status?.autoShareEpoch === undefined}
                   onClick={() => void resumeAutoShare()}
                 >
-                  {t("autoShare.resume")}
+                  {autoShareAll
+                    ? t("autoShare.resume")
+                    : t("remembered.resume")}
                 </Button>
               )}
             </div>
@@ -498,27 +529,37 @@ function ComputerPopover() {
                     onLevel={(level) => void setScreenLevel(level)}
                   />
                 )}
-                {sharedApps.map((a) => (
-                  <SharedRow
-                    key={a.appId}
-                    whole
-                    autoManaged={autoShareActive}
-                    name={a.appName}
-                    detail={t("shared.wholeApp", { count: a.windows })}
-                    level={a.level}
-                    onLevel={(level) => void setAppLevel(a.appId, level)}
-                  />
-                ))}
-                {ownWindows.map((w) => (
-                  <SharedRow
-                    key={w.targetId}
-                    autoManaged={autoShareActive}
-                    name={w.appName}
-                    detail={w.title}
-                    level={w.level}
-                    onLevel={(level) => void setLevel(w.targetId, level)}
-                  />
-                ))}
+                {sharedApps.map((a) => {
+                  const longTerm =
+                    rememberedActive && rememberedKeys.has(a.appKey)
+                  return (
+                    <SharedRow
+                      key={a.appId}
+                      whole
+                      autoManaged={autoShareActive || longTerm}
+                      longTerm={longTerm}
+                      name={a.appName}
+                      detail={t("shared.wholeApp", { count: a.windows })}
+                      level={a.level}
+                      onLevel={(level) => void setAppLevel(a.appId, level)}
+                    />
+                  )
+                })}
+                {ownWindows.map((w) => {
+                  const longTerm =
+                    rememberedActive && rememberedKeys.has(w.appKey)
+                  return (
+                    <SharedRow
+                      key={w.targetId}
+                      autoManaged={autoShareActive || longTerm}
+                      longTerm={longTerm}
+                      name={w.appName}
+                      detail={w.title}
+                      level={w.level}
+                      onLevel={(level) => void setLevel(w.targetId, level)}
+                    />
+                  )
+                })}
               </div>
             )}
           </div>

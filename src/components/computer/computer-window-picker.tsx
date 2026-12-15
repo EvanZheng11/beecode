@@ -56,6 +56,16 @@ import {
   TriangleAlert,
 } from "lucide-react"
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -80,7 +90,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { toErrorMessage } from "@/lib/app-error"
 import {
   computerAvailable,
+  computerForgetApp,
   computerListShareableWindows,
+  computerRememberApp,
+  computerResumeAutoShare,
   computerRevokeAll,
   computerShareApp,
   computerShareScreen,
@@ -99,8 +112,11 @@ import type {
   GrantLevel,
   NotGrantable,
   PickerWindow,
+  RememberedApp,
 } from "@/lib/computer/types"
+import { useComputerEnabled } from "@/lib/computer/use-computer-enabled"
 import { useComputerStatus } from "@/lib/computer/use-computer-status"
+import { isLocalDesktop } from "@/lib/platform"
 import { cn } from "@/lib/utils"
 
 /** Tiles as wide as fit, none narrower than this: four across the dialog at
@@ -166,6 +182,8 @@ function WindowTile({
   level,
   viaApp,
   viaScreen,
+  viaRemembered = false,
+  lockHint,
   autoSharing = false,
   pending,
   disabled,
@@ -178,6 +196,10 @@ function WindowTile({
   viaApp: boolean
   /** Shared with the entire screen: its level is the screen's. */
   viaScreen: boolean
+  /** 由长期记住的应用授权生效，逐窗控件锁定。 */
+  viaRemembered?: boolean
+  /** 长期授权锁定时的说明。 */
+  lockHint?: string
   /** 自动共享生效中：隐藏会被下次刷新覆盖的逐窗降级控件。 */
   autoSharing?: boolean
   /** The level a change on its way for this window is going to. */
@@ -207,9 +229,15 @@ function WindowTile({
             {w.minimized ? t("minimized") : t("hidden")}
           </span>
         )}
-        {(viaApp || viaScreen) && (
+        {(viaApp || viaScreen || viaRemembered) && (
           <span className="absolute end-2 top-2 rounded-full bg-background/85 px-2 py-0.5 text-2xs text-muted-foreground shadow-sm backdrop-blur-sm">
-            {t(viaScreen ? "viaScreen" : "viaApp")}
+            {t(
+              viaScreen
+                ? "viaScreen"
+                : viaRemembered
+                  ? "viaRemembered"
+                  : "viaApp"
+            )}
           </span>
         )}
       </div>
@@ -241,13 +269,15 @@ function WindowTile({
               : tComputer(`level.${level === "control" ? "control" : "read"}`)}
           </p>
         ) : (
-          <LevelControl
-            label={t("levelLabel", { app: appName })}
-            level={level}
-            pending={pending}
-            disabled={disabled || viaApp || viaScreen}
-            onLevel={onLevel}
-          />
+          <div title={lockHint}>
+            <LevelControl
+              label={t("levelLabel", { app: appName })}
+              level={level}
+              pending={pending}
+              disabled={disabled || viaApp || viaScreen || viaRemembered}
+              onLevel={onLevel}
+            />
+          </div>
         )}
       </div>
     </div>
@@ -376,6 +406,12 @@ export function ComputerWindowPicker({
 }) {
   const t = useTranslations("ComputerUse.picker")
   const tComputer = useTranslations("ComputerUse")
+  const desktopHere = isLocalDesktop()
+  const {
+    rememberedApps,
+    mark: settingsMark,
+    applySince,
+  } = useComputerEnabled({ desktopOnly: true, live: open && desktopHere })
   // Whether a window is shared is read from the live store, not from the list
   // as it was fetched: a grant can end (it lapses, another window stops it)
   // while the picker is open. Until the store has heard anything, the list's
@@ -407,7 +443,6 @@ export function ComputerWindowPicker({
       wholeScreen: !!s?.wholeScreen,
     }
   }
-  const levelOf = (w: PickerWindow): GrantLevel => stateOf(w).level
   const [windows, setWindows] = useState<PickerWindow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -423,12 +458,29 @@ export function ComputerWindowPicker({
   } | null>(null)
   /** The level a change to the entire screen is on its way to. */
   const [busyScreen, setBusyScreen] = useState<GrantLevel | null>(null)
+  /** A long-term app permission change is on its way. */
+  const [busyRemember, setBusyRemember] = useState<{
+    key: string
+    action: "remember" | "forget"
+  } | null>(null)
+  /** 确认长期记住的应用与级别。 */
+  const [confirmRemember, setConfirmRemember] = useState<{
+    group: AppGroup
+    level: Exclude<GrantLevel, "none">
+  } | null>(null)
   /** A change to every window at once is on its way. */
   const [bulk, setBulk] = useState(false)
+  /** 恢复暂停的长期授权正在进行。 */
+  const [resuming, setResuming] = useState(false)
   /** One change at a time: a "stop sharing all" that lands before a share
    *  still on its way would be undone by it, and the other way round. */
   const changing =
-    bulk || busy !== null || busyApp !== null || busyScreen !== null
+    bulk ||
+    busy !== null ||
+    busyApp !== null ||
+    busyScreen !== null ||
+    busyRemember !== null ||
+    resuming
   const [showUnshareable, setShowUnshareable] = useState(false)
   /** Bumped to fetch every picture again: each is fetched once per value. */
   const [pictures, setPictures] = useState(0)
@@ -444,6 +496,15 @@ export function ComputerWindowPicker({
   const autoShareAll = status?.autoShareAll === true
   const autoSharePaused = status?.autoSharePaused === true
   const autoSharing = autoShareAll && !autoSharePaused
+  /** 长期应用授权作为手动模式的子集；自动共享优先，暂停时同样暂停。 */
+  const rememberedActive =
+    !autoShareAll &&
+    !autoSharePaused &&
+    status?.enabled !== false &&
+    rememberedApps.length > 0
+  const rememberedByKey = new Map(
+    rememberedApps.map((app): [string, RememberedApp] => [app.key, app])
+  )
   const permissions = status?.permissions
   const screenRecording = permissions?.required
     ? permissions.screenRecording
@@ -453,6 +514,13 @@ export function ComputerWindowPicker({
   const screenLevel: GrantLevel = sharedScreen?.level ?? "none"
   const screenShared = screenLevel !== "none"
   const screenOffered = !!status?.screenOffered || screenShared
+  /** 当前真正生效的长期应用授权（屏幕共享另有更高优先级）。 */
+  const activeRememberedOf = (w: PickerWindow | undefined) =>
+    rememberedActive && !screenShared && w
+      ? rememberedByKey.get(w.appKey)
+      : undefined
+  const levelOf = (w: PickerWindow): GrantLevel =>
+    activeRememberedOf(w)?.level ?? stateOf(w).level
 
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current
@@ -516,6 +584,8 @@ export function ComputerWindowPicker({
   /** What an application is shared for as a whole: what its windows shared
    *  with it say. */
   const appOf = (group: AppGroup): { level: GrantLevel; appId?: string } => {
+    const remembered = activeRememberedOf(group.windows[0])
+    if (remembered) return { level: remembered.level }
     for (const w of group.windows) {
       const state = stateOf(w)
       if (state.wholeApp) return { level: state.level, appId: state.appId }
@@ -533,7 +603,9 @@ export function ComputerWindowPicker({
     try {
       // A window shared with its whole application goes with it.
       const result = await computerShareWindows(
-        shareable.filter((w) => !stateOf(w).wholeApp).map((w) => w.targetId),
+        shareable
+          .filter((w) => !stateOf(w).wholeApp && !activeRememberedOf(w))
+          .map((w) => w.targetId),
         next
       )
       setComputerSharedSince(result.shared, mark)
@@ -556,7 +628,7 @@ export function ComputerWindowPicker({
     setError(null)
     setNotice(null)
     try {
-      if (autoSharing) {
+      if (autoSharing || rememberedActive) {
         await computerStop()
         setComputerSharedSince([], mark)
         await refreshStatus()
@@ -628,10 +700,111 @@ export function ComputerWindowPicker({
     }
   }
 
+  const rememberApp = async () => {
+    if (!confirmRemember) return
+    const { group, level } = confirmRemember
+    const first = group.windows[0]
+    if (!first) return
+    const mark = settingsMark()
+    setBusyRemember({ key: group.key, action: "remember" })
+    setError(null)
+    setNotice(null)
+    try {
+      const updated = await computerRememberApp(first.targetId, level)
+      applySince(updated, mark)
+      await refreshStatus()
+    } catch (e) {
+      setError(`${t("rememberFailed")}: ${toErrorMessage(e)}`)
+    } finally {
+      setConfirmRemember(null)
+      setBusyRemember(null)
+    }
+  }
+
+  const forgetApp = async (group: AppGroup, app: RememberedApp) => {
+    const mark = settingsMark()
+    setBusyRemember({ key: group.key, action: "forget" })
+    setError(null)
+    setNotice(null)
+    try {
+      const updated = await computerForgetApp(app.key)
+      applySince(updated, mark)
+      await refreshStatus()
+    } catch (e) {
+      setError(`${t("forgetFailed")}: ${toErrorMessage(e)}`)
+    } finally {
+      setBusyRemember(null)
+    }
+  }
+
+  const resumeRemembered = async () => {
+    if (status?.autoShareEpoch === undefined) return
+    setResuming(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await computerResumeAutoShare(status.autoShareEpoch)
+      await refreshStatus()
+    } catch (e) {
+      setError(toErrorMessage(e))
+      await refreshStatus()
+    } finally {
+      setResuming(false)
+    }
+  }
+
+  /** 自动共享优先或已暂停、总开关关闭时，桌面端拒绝新增长期记住。 */
+  const canRemember =
+    status?.enabled !== false && !autoShareAll && !autoSharePaused
+  const rememberedPausedNotice =
+    autoSharePaused && !autoShareAll && rememberedApps.length > 0
+  const rememberedActiveNotice =
+    rememberedActive && rememberedApps.length > 0 && !autoSharing
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialog
+        open={confirmRemember !== null}
+        onOpenChange={(next) => {
+          if (!next && busyRemember === null) setConfirmRemember(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("rememberConfirmTitle", {
+                app: confirmRemember?.group.appName ?? t("unnamedApp"),
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                confirmRemember?.level === "control"
+                  ? "rememberConfirmControl"
+                  : "rememberConfirmRead",
+                {
+                  app: confirmRemember?.group.appName ?? t("unnamedApp"),
+                }
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busyRemember !== null}>
+              {t("rememberConfirmCancel")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busyRemember !== null}
+              onClick={(e) => {
+                e.preventDefault()
+                void rememberApp()
+              }}
+            >
+              {t("rememberConfirmAction")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {/* A column: the header, toolbar and notices stay put, and only the
-          windows scroll — never the dialog around them as well. */}
+        windows scroll — never the dialog around them as well. */}
       <DialogContent className="flex max-h-[min(calc(100dvh-2rem),52rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
         <div className="px-6 pt-6">
           <DialogHeader>
@@ -651,7 +824,7 @@ export function ComputerWindowPicker({
             )}
           </p>
           <div className="flex items-center gap-1.5">
-            {(anyShared || autoSharing) && (
+            {(anyShared || autoSharing || rememberedActive) && (
               <Button
                 size="sm"
                 variant="destructive"
@@ -707,6 +880,8 @@ export function ComputerWindowPicker({
 
         {(autoSharing ||
           (autoShareAll && autoSharePaused) ||
+          rememberedPausedNotice ||
+          rememberedActiveNotice ||
           screenRecording === false ||
           error ||
           notice) && (
@@ -717,11 +892,33 @@ export function ComputerWindowPicker({
               </div>
             )}
 
-            {autoShareAll && autoSharePaused && (
-              <div className="rounded-xl border border-tone-warning/30 bg-tone-warning/10 px-3 py-2 text-xs text-tone-warning">
-                {t("autoSharePaused")}
+            {rememberedActiveNotice && (
+              <div className="rounded-xl border border-primary/20 bg-primary-soft px-3 py-2 text-xs text-primary-text">
+                {t("rememberedActive", { count: rememberedApps.length })}
               </div>
             )}
+
+            {(autoShareAll && autoSharePaused) || rememberedPausedNotice ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-tone-warning/30 bg-tone-warning/10 px-3 py-2 text-xs text-tone-warning">
+                <span className="min-w-0 flex-1">
+                  {autoShareAll ? t("autoSharePaused") : t("rememberedPaused")}
+                </span>
+                {desktopHere && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={
+                      resuming ||
+                      changing ||
+                      status?.autoShareEpoch === undefined
+                    }
+                    onClick={() => void resumeRemembered()}
+                  >
+                    {t("rememberResume")}
+                  </Button>
+                )}
+              </div>
+            ) : null}
 
             {screenRecording === false && (
               <div className="flex items-center gap-2.5 rounded-xl border border-tone-warning/30 bg-tone-warning/5 px-3 py-2">
@@ -793,6 +990,12 @@ export function ComputerWindowPicker({
               <div className="space-y-5">
                 {groups.map((group) => {
                   const app = appOf(group)
+                  const first = group.windows[0]
+                  const remembered = first
+                    ? rememberedByKey.get(first.appKey)
+                    : undefined
+                  const activeRemembered = activeRememberedOf(first)
+                  const rememberedBusyHere = busyRemember?.key === group.key
                   return (
                     <section
                       key={group.key}
@@ -808,50 +1011,162 @@ export function ComputerWindowPicker({
                           </span>
                         </p>
                         {!autoSharing && (
-                          <div
-                            className="flex items-center gap-2"
-                            title={t("wholeAppHint", { app: group.appName })}
-                          >
-                            <span className="text-2xs text-muted-foreground">
-                              {t("wholeApp")}
-                            </span>
-                            <div className="w-48">
-                              <LevelControl
-                                label={t("appLevelLabel", {
-                                  app: group.appName,
-                                })}
-                                level={app.level}
-                                pending={
-                                  busyApp?.key === group.key
-                                    ? busyApp.level
-                                    : null
-                                }
-                                disabled={changing || screenShared}
-                                onLevel={(next) =>
-                                  void setAppLevel(group, app.appId, next)
-                                }
-                              />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div
+                              className="flex items-center gap-2"
+                              title={
+                                activeRemembered
+                                  ? t("rememberedLock", {
+                                      app: group.appName,
+                                    })
+                                  : t("wholeAppHint", { app: group.appName })
+                              }
+                            >
+                              <span className="text-2xs text-muted-foreground">
+                                {t("wholeApp")}
+                              </span>
+                              <div className="w-48">
+                                <LevelControl
+                                  label={t("appLevelLabel", {
+                                    app: group.appName,
+                                  })}
+                                  level={app.level}
+                                  pending={
+                                    busyApp?.key === group.key
+                                      ? busyApp.level
+                                      : null
+                                  }
+                                  disabled={
+                                    changing ||
+                                    screenShared ||
+                                    !!activeRemembered
+                                  }
+                                  onLevel={(next) =>
+                                    void setAppLevel(group, app.appId, next)
+                                  }
+                                />
+                              </div>
                             </div>
+                            {desktopHere &&
+                              (remembered ? (
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={
+                                      autoSharePaused
+                                        ? "rounded-full bg-tone-warning/10 px-2 py-0.5 text-2xs font-medium text-tone-warning"
+                                        : "rounded-full bg-primary-soft px-2 py-0.5 text-2xs font-medium text-primary-text"
+                                    }
+                                  >
+                                    {autoSharePaused
+                                      ? t("rememberedPausedBadge")
+                                      : t("rememberedBadge", {
+                                          level: t(
+                                            remembered.level === "control"
+                                              ? "levelControl"
+                                              : "levelRead"
+                                          ),
+                                        })}
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="ghost"
+                                    disabled={changing}
+                                    aria-label={t("forgetLongTermLabel", {
+                                      app: group.appName,
+                                    })}
+                                    onClick={() =>
+                                      void forgetApp(group, remembered)
+                                    }
+                                  >
+                                    {rememberedBusyHere &&
+                                    busyRemember?.action === "forget"
+                                      ? t("forgetting")
+                                      : t("forgetLongTerm")}
+                                  </Button>
+                                </div>
+                              ) : (
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant="outline"
+                                      disabled={
+                                        changing || screenShared || !canRemember
+                                      }
+                                    >
+                                      {rememberedBusyHere &&
+                                      busyRemember?.action === "remember" ? (
+                                        <Loader2 className="size-3 animate-spin" />
+                                      ) : (
+                                        <Layers className="size-3" />
+                                      )}
+                                      {t("remember")}
+                                      <ChevronDown className="size-3 opacity-60" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem
+                                      onSelect={() =>
+                                        setConfirmRemember({
+                                          group,
+                                          level: "read",
+                                        })
+                                      }
+                                    >
+                                      <Eye className="size-3.5" />
+                                      {t("rememberRead")}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onSelect={() =>
+                                        setConfirmRemember({
+                                          group,
+                                          level: "control",
+                                        })
+                                      }
+                                    >
+                                      <MousePointerClick className="size-3.5" />
+                                      {t("rememberControl")}
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              ))}
                           </div>
                         )}
                       </div>
                       <div className={GRID}>
-                        {group.windows.map((w) => (
-                          <WindowTile
-                            key={w.targetId}
-                            item={w}
-                            level={levelOf(w)}
-                            viaApp={stateOf(w).wholeApp}
-                            viaScreen={stateOf(w).wholeScreen}
-                            autoSharing={autoSharing}
-                            pending={
-                              busy?.targetId === w.targetId ? busy.level : null
-                            }
-                            disabled={changing || screenShared}
-                            pictures={pictures}
-                            onLevel={(next) => void setLevel(w, next)}
-                          />
-                        ))}
+                        {group.windows.map((w) => {
+                          const windowRemembered = activeRememberedOf(w)
+                          return (
+                            <WindowTile
+                              key={w.targetId}
+                              item={w}
+                              level={levelOf(w)}
+                              viaApp={!windowRemembered && stateOf(w).wholeApp}
+                              viaScreen={stateOf(w).wholeScreen}
+                              viaRemembered={!!windowRemembered}
+                              lockHint={
+                                windowRemembered
+                                  ? t("rememberedLock", {
+                                      app: group.appName,
+                                    })
+                                  : undefined
+                              }
+                              autoSharing={autoSharing}
+                              pending={
+                                busy?.targetId === w.targetId
+                                  ? busy.level
+                                  : null
+                              }
+                              disabled={
+                                changing || screenShared || !!windowRemembered
+                              }
+                              pictures={pictures}
+                              onLevel={(next) => void setLevel(w, next)}
+                            />
+                          )
+                        })}
                       </div>
                     </section>
                   )

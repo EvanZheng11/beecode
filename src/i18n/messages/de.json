@@ -6280,7 +6280,8 @@
       "stop": "Beenden",
       "wholeApp": "Ganze App · {count, plural, =0 {kein Fenster offen} one {# Fenster} other {# Fenster}}",
       "screen": "Ganzer Bildschirm",
-      "screenWindows": "{count, plural, =0 {noch kein Fenster} one {# Fenster} other {# Fenster}}"
+      "screenWindows": "{count, plural, =0 {noch kein Fenster} one {# Fenster} other {# Fenster}}",
+      "longTerm": "Langfristig"
     },
     "level": {
       "read": "Darf lesen",
@@ -6325,7 +6326,7 @@
     },
     "picker": {
       "title": "Ein Fenster für Agenten freigeben",
-      "description": "Agenten in jedem Gespräch können geteilte Fenster lesen und in freigegebenen Fenstern klicken und tippen. Im manuellen Modus endet das Teilen, wenn Sie es stoppen, das Fenster schließen oder die in den Einstellungen festgelegte Zeit verstreicht.",
+      "description": "Agenten in jeder Unterhaltung können geteilte Fenster lesen und in freigegebenen Fenstern klicken und tippen. Einmalige Freigaben enden beim Stoppen, beim Schließen des Fensters oder nach der in den Einstellungen festgelegten Leerlaufzeit. Langfristig gemerkte Apps bleiben über Neustarts hinweg gültig, bis du sie widerrufst, und werden durch „Teilen stoppen“ nur für diesen Lauf pausiert.",
       "count": "{count, plural, one {# Fenster} other {# Fenster}}",
       "sharedCount": "{count, plural, one {# freigegeben} other {# freigegeben}}",
       "loading": "Fenster werden geladen …",
@@ -6348,8 +6349,8 @@
       "levelRead": "Lesen",
       "levelControl": "Handeln",
       "levelLabel": "Was Agenten mit {app} dürfen",
-      "wholeApp": "Ganze App",
-      "wholeAppHint": "Alle Fenster von {app}, auch später geöffnete, dazu ihre Menüs und Tastenkürzel",
+      "wholeApp": "Ganze App (dieser Lauf)",
+      "wholeAppHint": "Nur für diesen Lauf: alle Fenster von {app}, auch später geöffnete, sowie Menüs und eigene Tastenkürzel",
       "appLevelLabel": "Was Agenten mit ganz {app} dürfen",
       "viaApp": "Mit der App",
       "screenTitle": "Ganzer Bildschirm",
@@ -6365,7 +6366,27 @@
       "noneShareable": "Keines dieser Fenster lässt sich freigeben.",
       "codegWhy": "Fenster von BeeCode werden nie freigegeben: Ein Agent, der BeeCode bedienen könnte, könnte seine eigenen Anfragen genehmigen oder sich weitere Fenster freigeben. Dasselbe gilt für andere BeeCode-Instanzen.",
       "autoShareActive": "Automatisches Teilen aller verfügbaren Fenster ist aktiv: Geeignete Fenster werden automatisch zum Lesen und Steuern freigegeben. Einzelne Fenster- und App-Schalter sind deaktiviert; pausieren Sie über Teilen beenden oder ändern Sie dies in den Einstellungen.",
-      "autoSharePaused": "Automatisches Teilen aller verfügbaren Fenster ist für diesen Lauf pausiert. Sie können Fenster manuell teilen oder das automatische Teilen in der Statusleiste oder den Einstellungen fortsetzen."
+      "autoSharePaused": "Automatisches Teilen aller verfügbaren Fenster ist für diesen Lauf pausiert. Sie können Fenster manuell teilen oder das automatische Teilen in der Statusleiste oder den Einstellungen fortsetzen.",
+      "remember": "Langfristig merken…",
+      "rememberRead": "Langfristig merken: nur lesen (über Neustart hinweg)",
+      "rememberControl": "Langfristig merken: lesen und handeln (über Neustart hinweg)",
+      "rememberedBadge": "Langfristiger Zugriff: {level}",
+      "rememberedPausedBadge": "Langfristiger Zugriff pausiert",
+      "forgetLongTerm": "Widerrufen",
+      "forgetLongTermLabel": "Langfristigen Zugriff für {app} widerrufen",
+      "rememberConfirmTitle": "{app} langfristig merken?",
+      "rememberConfirmRead": "Alle Fenster von {app}, auch später geöffnete, bleiben für Agenten über einen Neustart von BeeCode hinweg lesbar, bis du diese langfristige Berechtigung widerrufst. „Teilen stoppen“ pausiert sie für diesen Lauf; bei ausgeschalteter Computersteuerung sind alle Berechtigungen ungültig.",
+      "rememberConfirmControl": "Alle Fenster von {app}, auch später geöffnete, können von Agenten über einen Neustart von BeeCode hinweg gelesen und bedient werden, bis du diese langfristige Berechtigung widerrufst. „Teilen stoppen“ pausiert sie für diesen Lauf; bei ausgeschalteter Computersteuerung sind alle Berechtigungen ungültig.",
+      "rememberConfirmAction": "Langfristig merken",
+      "rememberConfirmCancel": "Abbrechen",
+      "rememberFailed": "Diese App konnte nicht langfristig gemerkt werden",
+      "forgetFailed": "Langfristiger Zugriff konnte nicht widerrufen werden",
+      "rememberedLock": "Für {app} gilt eine langfristige Berechtigung. Widerrufe sie zuerst, um Berechtigungen für diesen Lauf oder einzelne Fenster zu ändern.",
+      "rememberedActive": "Langfristige App-Berechtigungen gelten für {count} App(s). Deren Fenster und Einmal-Steuerungen sind gesperrt, bis du sie widerrufst.",
+      "rememberedPaused": "Langfristige App-Berechtigungen sind für diesen Lauf pausiert. Du kannst Fenster manuell teilen oder die langfristigen Berechtigungen hier, in der Statusleiste oder in den Einstellungen fortsetzen.",
+      "rememberResume": "Langfristige Berechtigungen fortsetzen",
+      "viaRemembered": "Langfristiger Zugriff",
+      "forgetting": "Wird widerrufen…"
     },
     "settings": {
       "pageTitle": "Computernutzung",
@@ -6498,6 +6519,21 @@
         "disabledMasterNotice": "Der Hauptschalter für Computerbedienung ist ausgeschaltet; alle Freigaben und automatischen Berechtigungen sind inaktiv.",
         "resume": "Automatisches Teilen fortsetzen",
         "stop": "Teilen beenden & pausieren"
+      },
+      "rememberedApps": {
+        "label": "Gemerkte Apps",
+        "hint": "Für diese Apps bleiben Lese- oder Aktionsberechtigungen über einen Neustart von BeeCode hinweg bestehen, bis du sie widerrufst. „Teilen stoppen“ pausiert sie nur für diesen Lauf; bei ausgeschalteter Computersteuerung sind alle Berechtigungen ungültig. Manuelles Teilen einzelner Fenster oder ganzer Apps für diesen Lauf stellst du im Freigabeauswahldialog ein.",
+        "empty": "Keine Apps für langfristigen Zugriff gemerkt.",
+        "levelRead": "Nur lesen (langfristig)",
+        "levelControl": "Lesen und handeln (langfristig)",
+        "forget": "Widerrufen",
+        "forgetNamed": "Langfristigen Zugriff für {name} widerrufen",
+        "forgetting": "Wird widerrufen…",
+        "forgetFailed": "Langfristiger App-Zugriff konnte nicht widerrufen werden",
+        "activeNotice": "Langfristige App-Berechtigungen sind aktiv. Die Fenster dieser Apps bleiben geteilt, bis du sie widerrufst oder alles Teilen stoppst.",
+        "pausedNotice": "Langfristige App-Berechtigungen sind für diesen Lauf pausiert (z. B. nach „Teilen stoppen“). Ein Neustart von BeeCode setzt sie fort, oder setze sie jetzt fort.",
+        "resume": "Langfristige Berechtigungen fortsetzen",
+        "resumeFailed": "Langfristige Berechtigungen konnten nicht fortgesetzt werden"
       }
     },
     "autoShare": {
@@ -6505,6 +6541,11 @@
       "paused": "Automatisches Teilen für diesen Lauf pausiert (Neustart aktiviert es wieder oder jetzt fortsetzen)",
       "resume": "Automatisches Teilen fortsetzen",
       "resumeFailed": "Automatisches Teilen konnte nicht fortgesetzt werden"
+    },
+    "remembered": {
+      "active": "Langfristige App-Berechtigungen aktiv ({count})",
+      "paused": "Langfristige App-Berechtigungen sind für diesen Lauf pausiert (Neustart setzt sie fort oder jetzt fortsetzen)",
+      "resume": "Langfristige Berechtigungen fortsetzen"
     }
   },
   "LogsSettings": {

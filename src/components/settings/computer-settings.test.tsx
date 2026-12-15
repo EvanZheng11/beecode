@@ -16,6 +16,7 @@ vi.mock("@/lib/computer/computer-api", () => ({
   setComputerAutoShareAll: vi.fn(),
   computerResumeAutoShare: vi.fn(),
   computerStop: vi.fn(async () => {}),
+  computerForgetApp: vi.fn(),
   computerStatus: vi.fn(),
   computerAvailable: vi.fn(() => true),
   useComputerAvailable: vi.fn(() => true),
@@ -57,7 +58,9 @@ vi.mock("@/lib/platform", () => ({
 import { ComputerSettingsSection } from "./computer-settings"
 import { subscribe } from "@/lib/platform"
 import enMessages from "@/i18n/messages/en.json"
+import { toast } from "sonner"
 import {
+  computerForgetApp,
   computerStatus,
   computerStop,
   computerStopKeyStatus,
@@ -74,6 +77,8 @@ const mockSetAutoShare = vi.mocked(setComputerAutoShareAll)
 const mockStop = vi.mocked(computerStop)
 const mockStatus = vi.mocked(computerStatus)
 const mockStopKey = vi.mocked(computerStopKeyStatus)
+const mockForget = vi.mocked(computerForgetApp)
+const mockToastError = vi.mocked(toast.error)
 
 const DEFAULT_KEY = "Control+Alt+Escape"
 
@@ -794,5 +799,125 @@ describe("ComputerSettingsSection", () => {
         name: "Automatically share all available windows",
       })
     ).toBeNull()
+  })
+
+  it("lists remembered apps and revokes long-term access", async () => {
+    mockGet.mockResolvedValue(
+      record({
+        rememberedApps: [
+          {
+            key: "com.apple.TextEdit",
+            name: "TextEdit",
+            level: "control",
+          },
+          { key: "com.apple.mail", name: "Mail", level: "read" },
+        ],
+      })
+    )
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: false,
+      autoSharePaused: false,
+    })
+    mockForget.mockResolvedValue(
+      record({
+        rememberedApps: [
+          { key: "com.apple.mail", name: "Mail", level: "read" },
+        ],
+      })
+    )
+    mount()
+    expect(await screen.findByText("TextEdit")).toBeInTheDocument()
+    expect(screen.getByText("Read and act (long-term)")).toBeInTheDocument()
+    expect(screen.getByText("Read only (long-term)")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          name: "Revoke long-term access for TextEdit",
+        })
+      ).toBeEnabled()
+    )
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Revoke long-term access for TextEdit",
+      })
+    )
+    await waitFor(() =>
+      expect(mockForget).toHaveBeenCalledWith("com.apple.TextEdit")
+    )
+    await waitFor(() =>
+      expect(screen.queryByText("TextEdit")).not.toBeInTheDocument()
+    )
+    expect(screen.getByText("Mail")).toBeInTheDocument()
+  })
+
+  it("reports a failed revoke without dropping the remembered app", async () => {
+    mockGet.mockResolvedValue(
+      record({
+        rememberedApps: [
+          { key: "com.apple.TextEdit", name: "TextEdit", level: "read" },
+        ],
+      })
+    )
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: false,
+      autoSharePaused: false,
+    })
+    mockForget.mockRejectedValue(new Error("store locked"))
+    mount()
+    await screen.findByText("TextEdit")
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Revoke long-term access for TextEdit",
+      })
+    )
+    await waitFor(() =>
+      expect(mockToastError).toHaveBeenCalledWith(
+        "Failed to revoke long-term app access",
+        { description: "store locked" }
+      )
+    )
+    expect(screen.getByText("TextEdit")).toBeInTheDocument()
+  })
+
+  it("shows paused long-term access and resumes it with the current epoch", async () => {
+    mockGet.mockResolvedValue(
+      record({
+        rememberedApps: [
+          { key: "com.apple.TextEdit", name: "TextEdit", level: "control" },
+        ],
+      })
+    )
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: false,
+      autoSharePaused: true,
+      autoShareEpoch: 3,
+    })
+    mount()
+    expect(
+      await screen.findByText(
+        /Long-term app permissions are paused for this run/
+      )
+    ).toBeInTheDocument()
+    const resume = await screen.findByRole("button", {
+      name: "Resume long-term permissions",
+    })
+    await waitFor(() => expect(resume).toBeEnabled())
+    fireEvent.click(resume)
+    await waitFor(() => expect(computerResumeAutoShare).toHaveBeenCalledWith(3))
   })
 })

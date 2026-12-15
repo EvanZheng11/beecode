@@ -6280,7 +6280,8 @@
       "stop": "停止",
       "wholeApp": "整个应用 · {count, plural, =0 {没有打开的窗口} other {# 个窗口}}",
       "screen": "整个屏幕",
-      "screenWindows": "{count, plural, =0 {暂无窗口} other {# 个窗口}}"
+      "screenWindows": "{count, plural, =0 {暂无窗口} other {# 个窗口}}",
+      "longTerm": "长期授权"
     },
     "level": {
       "read": "可读取",
@@ -6325,7 +6326,7 @@
     },
     "picker": {
       "title": "把窗口共享给智能体",
-      "description": "所有对话中的智能体都能读取你共享的窗口，并在你允许操作的窗口里点击和输入。手动模式下，你停止共享、窗口关闭，或闲置超过设置中的时长后，共享即结束。",
+      "description": "所有对话中的智能体都能读取你共享的窗口，并在你允许操作的窗口里点击和输入。仅本次运行的共享在停止共享、窗口关闭或闲置超过设置时长后结束；长期记住的应用会在重启后继续有效，直到你取消记住，执行「停止共享」只会让它们在本次运行暂停。",
       "count": "{count, plural, other {# 个窗口}}",
       "sharedCount": "{count, plural, other {已共享 # 个}}",
       "loading": "正在加载窗口…",
@@ -6348,8 +6349,8 @@
       "levelRead": "可读取",
       "levelControl": "可操作",
       "levelLabel": "智能体对 {app} 的权限",
-      "wholeApp": "整个应用",
-      "wholeAppHint": "{app} 的所有窗口（包括之后打开的），以及它的菜单和快捷键",
+      "wholeApp": "整个应用（本次运行）",
+      "wholeAppHint": "仅本次运行：{app} 的所有窗口（包括之后打开的），以及它的菜单和快捷键",
       "appLevelLabel": "智能体对整个 {app} 的权限",
       "viaApp": "随应用共享",
       "screenTitle": "整个屏幕",
@@ -6365,7 +6366,27 @@
       "noneShareable": "这些窗口都不能共享。",
       "codegWhy": "BeeCode 的窗口永远不能共享：能操作 BeeCode 的智能体可以替自己批准请求，或给自己共享更多窗口。其他 BeeCode 实例的窗口也一样。",
       "autoShareActive": "已开启「自动共享所有可用窗口」，所有可用窗口会自动以「可操作」级别共享给智能体；逐窗与整应用切换已停用，可通过「停止共享」暂停或在设置中关闭。",
-      "autoSharePaused": "「自动共享所有可用窗口」当前已在本轮运行中暂停。你可以手动共享窗口，或在状态栏或设置中恢复自动共享。"
+      "autoSharePaused": "「自动共享所有可用窗口」当前已在本轮运行中暂停。你可以手动共享窗口，或在状态栏或设置中恢复自动共享。",
+      "remember": "长期记住…",
+      "rememberRead": "长期记住：仅允许读取（重启后仍有效）",
+      "rememberControl": "长期记住：允许读取并操作（重启后仍有效）",
+      "rememberedBadge": "长期授权：{level}",
+      "rememberedPausedBadge": "长期授权已暂停",
+      "forgetLongTerm": "取消记住",
+      "forgetLongTermLabel": "取消 {app} 的长期授权",
+      "rememberConfirmTitle": "长期记住 {app}？",
+      "rememberConfirmRead": "确认后，{app} 的所有窗口（包括之后打开的）在 BeeCode 重启后仍允许智能体读取，直到你取消这条长期授权。执行「停止共享」会让它在本次运行暂停，关闭电脑操作总开关会使所有授权失效。",
+      "rememberConfirmControl": "确认后，{app} 的所有窗口（包括之后打开的）在 BeeCode 重启后仍允许智能体读取并操作，直到你取消这条长期授权。执行「停止共享」会让它在本次运行暂停，关闭电脑操作总开关会使所有授权失效。",
+      "rememberConfirmAction": "确认长期记住",
+      "rememberConfirmCancel": "取消",
+      "rememberFailed": "长期记住该应用失败",
+      "forgetFailed": "取消长期授权失败",
+      "rememberedLock": "{app} 已启用长期授权，请先取消记住再修改本次运行或逐窗权限。",
+      "rememberedActive": "已有 {count} 个应用启用长期授权。其窗口和本次运行控件已锁定，需先取消记住。",
+      "rememberedPaused": "长期应用授权已在本轮运行中暂停。你可以手动共享窗口，也可以在这里、状态栏或设置中恢复长期授权。",
+      "rememberResume": "恢复长期授权",
+      "viaRemembered": "长期授权",
+      "forgetting": "正在取消…"
     },
     "settings": {
       "pageTitle": "电脑操作",
@@ -6498,6 +6519,21 @@
         "disabledMasterNotice": "「电脑操作」总开关当前处于关闭状态，所有共享与自动授权均已暂停生效。",
         "resume": "恢复自动共享",
         "stop": "停止共享并暂停"
+      },
+      "rememberedApps": {
+        "label": "长期记住的应用",
+        "hint": "在这里记住的应用会在 BeeCode 重启后仍保留读取或操作权限，直到你取消记住。执行「停止共享」只会让它们在本次运行暂停；关闭电脑操作总开关时所有授权失效。仅本次运行的单窗口和整应用共享在共享选择器里单独设置。",
+        "empty": "还没有长期记住的应用。",
+        "levelRead": "仅读取（长期）",
+        "levelControl": "读取并操作（长期）",
+        "forget": "取消记住",
+        "forgetNamed": "取消 {name} 的长期授权",
+        "forgetting": "正在取消…",
+        "forgetFailed": "取消应用长期授权失败",
+        "activeNotice": "长期应用授权已生效：这些应用的窗口会一直共享，直到你取消记住或停止全部共享。",
+        "pausedNotice": "长期应用授权已在本轮运行中暂停（例如已执行「停止共享」）。重启 BeeCode 后会恢复，也可以立即恢复。",
+        "resume": "恢复长期授权",
+        "resumeFailed": "恢复长期授权失败"
       }
     },
     "autoShare": {
@@ -6505,6 +6541,11 @@
       "paused": "自动共享已在本轮运行中暂停（重启会按偏好恢复，也可立即恢复）",
       "resume": "恢复自动共享",
       "resumeFailed": "恢复自动共享失败"
+    },
+    "remembered": {
+      "active": "已开启长期应用授权（{count} 个应用）",
+      "paused": "长期应用授权已在本轮运行中暂停（重启会恢复，也可立即恢复）",
+      "resume": "恢复长期授权"
     }
   },
   "LogsSettings": {

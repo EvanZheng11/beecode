@@ -6280,7 +6280,8 @@
       "stop": "Arrêter",
       "wholeApp": "Toute l'app · {count, plural, =0 {aucune fenêtre ouverte} one {# fenêtre} other {# fenêtres}}",
       "screen": "Écran entier",
-      "screenWindows": "{count, plural, =0 {aucune fenêtre pour l'instant} one {# fenêtre} other {# fenêtres}}"
+      "screenWindows": "{count, plural, =0 {aucune fenêtre pour l'instant} one {# fenêtre} other {# fenêtres}}",
+      "longTerm": "Long terme"
     },
     "level": {
       "read": "Peut lire",
@@ -6325,7 +6326,7 @@
     },
     "picker": {
       "title": "Partager une fenêtre avec les agents",
-      "description": "Les agents de toute conversation peuvent lire les fenêtres partagées et cliquer ou saisir dans celles autorisées au contrôle. En mode manuel, le partage cesse lorsque vous l’arrêtez, fermez la fenêtre ou dépassez le délai d’inactivité réglé.",
+      "description": "Les agents de toutes les conversations peuvent lire les fenêtres que vous partagez et cliquer ou taper dans celles que vous autorisez à actionner. Le partage limité à cette exécution s’arrête quand vous l’arrêtez, que la fenêtre se ferme ou qu’elle reste inutilisée pendant la durée définie dans les Réglages. Les applications mémorisées à long terme restent actives après un redémarrage jusqu’à révocation, et Arrêter le partage ne les met en pause que pour cette exécution.",
       "count": "{count, plural, one {# fenêtre} other {# fenêtres}}",
       "sharedCount": "{count, plural, one {# partagée} other {# partagées}}",
       "loading": "Chargement des fenêtres…",
@@ -6348,8 +6349,8 @@
       "levelRead": "Lire",
       "levelControl": "Agir",
       "levelLabel": "Ce que les agents peuvent faire avec {app}",
-      "wholeApp": "Toute l'app",
-      "wholeAppHint": "Toutes les fenêtres de {app}, y compris celles ouvertes plus tard, ainsi que ses menus et raccourcis",
+      "wholeApp": "Application entière (cette exécution)",
+      "wholeAppHint": "Pour cette exécution seulement : toutes les fenêtres de {app}, y compris celles ouvertes plus tard, ainsi que ses menus et raccourcis propres",
       "appLevelLabel": "Ce que les agents peuvent faire avec tout {app}",
       "viaApp": "Avec l'app",
       "screenTitle": "Écran entier",
@@ -6365,7 +6366,27 @@
       "noneShareable": "Aucune de ces fenêtres ne peut être partagée.",
       "codegWhy": "Les fenêtres de BeeCode ne sont jamais partagées : un agent capable de manipuler BeeCode pourrait approuver ses propres demandes ou se partager d'autres fenêtres. Il en va de même pour les autres instances de BeeCode.",
       "autoShareActive": "Le partage automatique de toutes les fenêtres disponibles est actif : les fenêtres éligibles sont automatiquement partagées en lecture et contrôle. Les commandes par fenêtre ou par application sont désactivées ; utilisez Arrêter le partage pour mettre en pause ou modifiez ce choix dans les Réglages.",
-      "autoSharePaused": "Le partage automatique est en pause pour cette exécution. Vous pouvez partager manuellement des fenêtres ou reprendre le partage automatique depuis la barre d’état ou les Réglages."
+      "autoSharePaused": "Le partage automatique est en pause pour cette exécution. Vous pouvez partager manuellement des fenêtres ou reprendre le partage automatique depuis la barre d’état ou les Réglages.",
+      "remember": "Mémoriser à long terme…",
+      "rememberRead": "Mémoriser pour lire après redémarrage",
+      "rememberControl": "Mémoriser pour lire et agir après redémarrage",
+      "rememberedBadge": "Accès à long terme : {level}",
+      "rememberedPausedBadge": "Accès à long terme en pause",
+      "forgetLongTerm": "Révoquer",
+      "forgetLongTermLabel": "Révoquer l’accès à long terme de {app}",
+      "rememberConfirmTitle": "Mémoriser {app} à long terme ?",
+      "rememberConfirmRead": "Toutes les fenêtres de {app}, y compris celles ouvertes plus tard, resteront lisibles par les agents après un redémarrage de BeeCode jusqu’à ce que vous révoquiez cette autorisation à long terme. Arrêter le partage la met en pause pour cette exécution et couper l’utilisation de l’ordinateur suspend toutes les autorisations.",
+      "rememberConfirmControl": "Toutes les fenêtres de {app}, y compris celles ouvertes plus tard, pourront être lues et actionnées par les agents après un redémarrage de BeeCode jusqu’à ce que vous révoquiez cette autorisation à long terme. Arrêter le partage la met en pause pour cette exécution et couper l’utilisation de l’ordinateur suspend toutes les autorisations.",
+      "rememberConfirmAction": "Mémoriser à long terme",
+      "rememberConfirmCancel": "Annuler",
+      "rememberFailed": "Impossible de mémoriser cette application",
+      "forgetFailed": "Impossible de révoquer l’accès à long terme",
+      "rememberedLock": "Une autorisation à long terme est en vigueur pour {app}. Révoquez-la avant de modifier l’accès de cette session ou par fenêtre.",
+      "rememberedActive": "Les autorisations d’application à long terme sont actives pour {count} application(s). Leurs fenêtres et contrôles de session sont verrouillés jusqu’à révocation.",
+      "rememberedPaused": "Les autorisations d’application à long terme sont en pause pour cette exécution. Vous pouvez partager des fenêtres manuellement ou reprendre les autorisations à long terme ici, depuis la barre d’état ou dans les Réglages.",
+      "rememberResume": "Reprendre les autorisations à long terme",
+      "viaRemembered": "Accès à long terme",
+      "forgetting": "Révocation…"
     },
     "settings": {
       "pageTitle": "Utilisation de l'ordinateur",
@@ -6498,6 +6519,21 @@
         "disabledMasterNotice": "L’interrupteur principal du contrôle de l’ordinateur est désactivé ; tout partage est inactif.",
         "resume": "Reprendre le partage automatique",
         "stop": "Arrêter et mettre en pause"
+      },
+      "rememberedApps": {
+        "label": "Applications mémorisées",
+        "hint": "Les applications que vous mémorisez gardent l’accès en lecture ou en action après un redémarrage de BeeCode jusqu’à ce que vous les révoquiez. Arrêter tout le partage ne les met en pause que pour cette exécution ; couper l’utilisation de l’ordinateur suspend toutes les autorisations. Le partage manuel d’une fenêtre ou d’une application entière pour cette exécution se règle dans le sélecteur.",
+        "empty": "Aucune application mémorisée pour un accès à long terme.",
+        "levelRead": "Lecture seule (long terme)",
+        "levelControl": "Lire et agir (long terme)",
+        "forget": "Révoquer",
+        "forgetNamed": "Révoquer l’accès à long terme de {name}",
+        "forgetting": "Révocation…",
+        "forgetFailed": "Impossible de révoquer l’accès à long terme de l’application",
+        "activeNotice": "Les autorisations d’application à long terme sont actives. Leurs fenêtres restent partagées jusqu’à ce que vous les révoquiez ou arrêtiez tout le partage.",
+        "pausedNotice": "Les autorisations d’application à long terme sont en pause pour cette exécution (par exemple après Arrêter le partage). Redémarrer BeeCode les reprend, ou reprenez-les maintenant.",
+        "resume": "Reprendre les autorisations à long terme",
+        "resumeFailed": "Impossible de reprendre les autorisations à long terme"
       }
     },
     "autoShare": {
@@ -6505,6 +6541,11 @@
       "paused": "Partage automatique en pause pour cette exécution (repris au redémarrage, ou reprenez maintenant)",
       "resume": "Reprendre le partage automatique",
       "resumeFailed": "Échec de la reprise du partage automatique"
+    },
+    "remembered": {
+      "active": "Autorisations d’application à long terme actives ({count})",
+      "paused": "Les autorisations d’application à long terme sont en pause pour cette exécution (le redémarrage les reprend, ou reprenez maintenant)",
+      "resume": "Reprendre les autorisations à long terme"
     }
   },
   "LogsSettings": {

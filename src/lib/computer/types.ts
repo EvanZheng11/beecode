@@ -201,6 +201,14 @@ export interface DefaultBlock {
   names: string[]
 }
 
+/** 按应用长期授权：重启 BeeCode 后仍有效，直到用户取消记住。 */
+export interface RememberedApp {
+  /** 与 PickerWindow.appKey 相同的稳定应用标识。 */
+  key: string
+  name: string
+  level: Exclude<GrantLevel, "none">
+}
+
 /** Mirror of Rust `ComputerToolsSettings`. */
 export interface ComputerToolsSettings {
   enabled: boolean
@@ -235,6 +243,8 @@ export interface ComputerToolsSettings {
   defaultDelivery: ComputerDelivery
   /** 是否在本地桌面开启「自动共享所有可用窗口」（仅桌面端设置命令可写入）。 */
   autoShareAll?: boolean
+  /** 本机桌面记住的长期应用授权。 */
+  rememberedApps?: RememberedApp[]
 }
 
 /** How an agent's action reaches a window: left where it is, or brought to
