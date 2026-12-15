@@ -1771,7 +1771,7 @@ fn resolve(
             modifiers,
         } => {
             check_pointer_modifiers(*modifiers, scope)?;
-            if *count == 2 && !modifiers.is_empty() {
+            if has_double_click_modifiers(*count, *modifiers) {
                 return Err(ActDenied::DoubleClickModifiers);
             }
             WindowAction::Click {
@@ -1972,6 +1972,10 @@ fn resolve_on_screen(
         },
         _ => return Err(ActDenied::ScreenPointerOnly),
     })
+}
+
+pub(crate) fn has_double_click_modifiers(count: u8, modifiers: super::keys::Modifiers) -> bool {
+    count == 2 && !modifiers.is_empty()
 }
 
 /// Whether the grant reaches `modifiers` held over a click or a drag: a

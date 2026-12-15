@@ -6002,6 +6002,45 @@ mod tests {
         assert_eq!(*computer.calls.lock().await, ["batch w7 1 Some(Background) true"]);
     }
 
+    #[tokio::test]
+    async fn computer_batch_preflight_rejects_the_entire_batch_before_access() {
+        use serde_json::json;
+
+        let computer = Arc::new(StubComputer::default());
+        let listener = make_computer_listener(browser_tokens().await, computer.clone());
+        let target = json!({"generation": "3.8", "ref": 15});
+        let request = |last| json!({
+            "kind": "computer_batch", "token": "tok", "target_id": "w7",
+            "request": {"actions": [
+                {"kind": "setValue", "target": target, "value": "example"},
+                last
+            ]}
+        });
+        for last in [
+            json!({"kind": "click", "target": {"kind": "element", "at": target}, "count": 2, "modifiers": {"shift": true}}),
+            json!({"kind": "scroll", "direction": "down", "amount": 0}),
+        ] {
+            let message = serde_json::from_value(request(last)).unwrap();
+            let response = browser_round_trip(listener.clone(), message).await;
+            assert_eq!(response.outcome["error"], "computer_invalid_batch");
+            assert_eq!(response.outcome["results"], json!([]));
+        }
+
+        let (mut client, mut server) = duplex(64 * 1024);
+        write_frame(
+            &mut client,
+            &request(json!({
+                "kind": "key", "chord": {"key": "tab", "modifiers": {"shfit": true}}, "repeat": 1
+            })),
+        )
+        .await
+        .unwrap();
+        let error = listener.serve_one(&mut server).await.unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("shfit"));
+        assert!(computer.calls.lock().await.is_empty());
+    }
+
     /// With a valid token every computer message reaches the access impl with
     /// its arguments intact, and a refusal comes back as a value.
     #[tokio::test]

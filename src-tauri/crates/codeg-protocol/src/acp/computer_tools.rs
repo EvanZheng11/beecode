@@ -20,7 +20,8 @@
 //! advertised in the first place.
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::computer::types::{
     ActDelivery, ActReport, AgentAppSummary, AgentScreen, AgentWindowSummary, ComputerActRequest,
@@ -574,6 +575,7 @@ pub const MAX_BATCH_ACTIONS: usize = 16;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ComputerBatchRequest {
+    #[serde(deserialize_with = "deserialize_batch_actions")]
     pub actions: Vec<ComputerActRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<ActDelivery>,
@@ -581,10 +583,60 @@ pub struct ComputerBatchRequest {
     pub return_state: bool,
 }
 
+// 单动作沿用原有协议。批次在反序列化时检查会被单动作类型忽略的字段。
+fn deserialize_batch_actions<'de, D>(deserializer: D) -> Result<Vec<ComputerActRequest>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    fn reject_extra(value: &Value, allowed: &[&str]) -> Result<(), String> {
+        if let Some(field) = value
+            .as_object()
+            .and_then(|object| object.keys().find(|field| !allowed.contains(&field.as_str())))
+        {
+            return Err(format!("Unexpected field `{field}`."));
+        }
+        Ok(())
+    }
+
+    Vec::<Value>::deserialize(deserializer)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let parse = || -> Result<ComputerActRequest, String> {
+                let allowed: &[&str] = match action["kind"].as_str() {
+                    Some("click") => &["kind", "target", "button", "count", "modifiers"],
+                    Some("scroll") => &["kind", "target", "direction", "amount", "unit"],
+                    Some("type") => &["kind", "target", "text", "submit"],
+                    Some("setValue") => &["kind", "target", "value"],
+                    Some("key") => &["kind", "target", "chord", "repeat"],
+                    _ => return serde_json::from_value(action).map_err(|error| error.to_string()),
+                };
+                reject_extra(&action, allowed)?;
+                reject_extra(&action["chord"], &["key", "modifiers"])?;
+                for modifiers in [&action["modifiers"], &action["chord"]["modifiers"]] {
+                    reject_extra(modifiers, &["shift", "control", "alt", "meta"])?;
+                }
+                if matches!(action["kind"].as_str(), Some("click" | "scroll")) {
+                    reject_extra(&action["target"], &["kind", "at"])?;
+                }
+                serde_json::from_value(action).map_err(|error| error.to_string())
+            };
+            parse().map_err(|error| de::Error::custom(format!("Action {}: {error}", index + 1)))
+        })
+        .collect()
+}
+
 impl ComputerBatchRequest {
-    /// 在分派前校验批次范围。服务仍须逐步复查窗口授权和引用。
+    /// 在分派前校验所有静态参数。服务仍须逐步复查窗口授权和引用。
     pub fn validate(&self, target_id: &str) -> Result<(), String> {
-        use crate::computer::targets::SCREEN_TARGET_ID;
+        use crate::computer::keys::{
+            classify, classify_for_app, classify_for_screen, ChordClass, Key as KeyboardKey,
+            Platform,
+        };
+        use crate::computer::targets::{has_double_click_modifiers, SCREEN_TARGET_ID};
+        use crate::computer::types::{
+            AgentTarget, PointerButton, MAX_ACTION_TEXT_CHARS, MAX_SCROLL_AMOUNT,
+        };
         use ComputerActRequest::*;
 
         if target_id.trim().is_empty() || target_id.trim() == SCREEN_TARGET_ID {
@@ -595,12 +647,88 @@ impl ComputerBatchRequest {
         }
         let mut generation = None;
         for (index, action) in self.actions.iter().enumerate() {
+            let invalid = |reason: &str| format!("Action {}: {reason}", index + 1);
+            let check_pointer = |target: &AgentTarget| {
+                if let AgentTarget::Point(point) = target {
+                    if [point.x, point.y]
+                        .into_iter()
+                        .any(|axis| !axis.is_finite() || axis < 0.0)
+                    {
+                        return Err(invalid("Coordinates must be finite and non-negative."));
+                    }
+                }
+                Ok(())
+            };
+            let check_text = |text: &str| {
+                if text.chars().count() > MAX_ACTION_TEXT_CHARS {
+                    return Err(invalid(&format!(
+                        "Text must contain at most {MAX_ACTION_TEXT_CHARS} characters."
+                    )));
+                }
+                Ok(())
+            };
             let current = match action {
-                Click { target, .. } => Some(target.generation()),
-                Scroll { target, .. } => target.as_ref().map(|t| t.generation()),
-                Type { target, .. } | SetValue { target, .. } => Some(target.generation.as_str()),
-                Key { target, repeat: 1, .. } => target.as_ref().map(|t| t.generation.as_str()),
-                _ => return Err(format!("Action {} is unsupported in a batch.", index + 1)),
+                Click {
+                    target,
+                    button,
+                    count,
+                    modifiers,
+                } => {
+                    if !(1..=2).contains(count) || (*count == 2 && *button != PointerButton::Left) {
+                        return Err(invalid(
+                            "Click count must be 1 or 2, with the left button for a double click.",
+                        ));
+                    }
+                    if has_double_click_modifiers(*count, *modifiers) {
+                        return Err(invalid("A double click cannot hold modifiers."));
+                    }
+                    check_pointer(target)?;
+                    Some(target.generation())
+                }
+                Scroll { target, amount, .. } => {
+                    if !(1..=MAX_SCROLL_AMOUNT).contains(amount) {
+                        return Err(invalid(&format!(
+                            "Scroll amount must be 1 to {MAX_SCROLL_AMOUNT}."
+                        )));
+                    }
+                    if let Some(target) = target {
+                        check_pointer(target)?;
+                    }
+                    target.as_ref().map(AgentTarget::generation)
+                }
+                Type { target, text, .. } => {
+                    if text.is_empty() {
+                        return Err(invalid("Text to type must not be empty."));
+                    }
+                    check_text(text)?;
+                    Some(target.generation.as_str())
+                }
+                SetValue { target, value } => {
+                    check_text(value)?;
+                    Some(target.generation.as_str())
+                }
+                Key {
+                    target,
+                    chord,
+                    repeat: 1,
+                } => {
+                    let platform = Platform::current();
+                    if KeyboardKey::parse(&chord.key.driver_name(platform)).ok() != Some(chord.key) {
+                        return Err(invalid("Unsupported key."));
+                    }
+                    if chord.types_text() && target.is_none() {
+                        return Err(invalid(NEEDS_ELEMENT_NOTE));
+                    }
+                    if [classify, classify_for_app, classify_for_screen]
+                        .into_iter()
+                        .all(|classify| classify(chord, platform) == ChordClass::Beyond)
+                    {
+                        return Err(invalid("No sharing scope allows this key chord."));
+                    }
+                    target.as_ref().map(|t| t.generation.as_str())
+                }
+                Key { .. } => return Err(invalid("Key repeat must be 1 in a batch.")),
+                _ => return Err(invalid("Unsupported batch action.")),
             };
             if let Some(current) = current {
                 if current.trim().is_empty() || generation.is_some_and(|value| value != current) {
@@ -613,6 +741,69 @@ impl ComputerBatchRequest {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    use crate::computer::types::{MAX_ACTION_TEXT_CHARS, MAX_SCROLL_AMOUNT};
+    use serde_json::json;
+
+    fn batch_with(step: Value) -> Value {
+        json!({
+            "actions": [
+                {"kind": "setValue", "target": {"generation": "3.8", "ref": 15}, "value": ""},
+                step
+            ]
+        })
+    }
+
+    #[test]
+    fn computer_batch_validates_all_static_parameters() {
+        use crate::computer::keys::Platform;
+
+        let element = json!({"kind": "element", "at": {"generation": "3.8", "ref": 15}});
+        let forbidden_chord = match Platform::current() {
+            Platform::Mac => json!({"key": {"char": "q"}, "modifiers": {"control": true, "meta": true}}),
+            Platform::Windows | Platform::Linux => {
+                json!({"key": "delete", "modifiers": {"control": true, "alt": true}})
+            }
+        };
+        let valid = batch_with(json!({"kind": "click", "target": element, "count": 2}));
+        let valid: ComputerBatchRequest = serde_json::from_value(valid).unwrap();
+        assert_eq!(valid.validate("w12"), Ok(()));
+        for invalid in [
+            json!({"kind": "click", "target": element, "count": 2, "modifiers": {"shift": true}}),
+            json!({"kind": "click", "target": element, "count": 0}),
+            json!({"kind": "click", "target": element, "count": 2, "button": "right"}),
+            json!({"kind": "click", "target": {"kind": "point", "at": {"generation": "3.8", "x": -1, "y": 0}}, "count": 1}),
+            json!({"kind": "scroll", "direction": "down", "amount": MAX_SCROLL_AMOUNT + 1}),
+            json!({"kind": "type", "target": element["at"], "text": ""}),
+            json!({"kind": "setValue", "target": element["at"], "value": "汉".repeat(MAX_ACTION_TEXT_CHARS + 1)}),
+            json!({"kind": "key", "chord": {"key": {"f": 13}}, "repeat": 1}),
+            json!({"kind": "key", "chord": {"key": {"char": "A"}}, "repeat": 1}),
+            json!({"kind": "key", "chord": {"key": {"char": "a"}}, "repeat": 1}),
+            json!({"kind": "key", "chord": {"key": "tab"}, "repeat": 2}),
+            json!({"kind": "key", "chord": forbidden_chord, "repeat": 1}),
+        ] {
+            let request: ComputerBatchRequest = serde_json::from_value(batch_with(invalid)).unwrap();
+            assert!(request.validate("w12").unwrap_err().starts_with("Action 2:"));
+        }
+    }
+
+    #[test]
+    fn computer_batch_wire_rejects_unknown_fields_at_every_action_level() {
+        for invalid in [
+            json!({"kind": "key", "chord": {"key": "tab"}, "repeat": 1, "delivery": "foreground"}),
+            json!({"kind": "key", "chord": {"key": "tab", "extra": true}, "repeat": 1}),
+            json!({"kind": "key", "chord": {"key": "tab", "modifiers": {"shfit": true}}, "repeat": 1}),
+            json!({"kind": "click", "target": {"kind": "element", "at": {"generation": "3.8", "ref": 15}, "extra": true}, "count": 1}),
+            json!({"kind": "setValue", "target": {"generation": "3.8", "ref": 15, "extra": true}, "value": ""}),
+        ] {
+            let error = serde_json::from_value::<ComputerBatchRequest>(batch_with(invalid)).unwrap_err();
+            assert!(error.to_string().starts_with("Action 2:"), "{error}");
+        }
     }
 }
 
