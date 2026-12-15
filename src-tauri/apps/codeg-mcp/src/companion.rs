@@ -49,6 +49,9 @@ use codeg_protocol::acp::chat_authoring::{
     NewAutomationSpec, NewWorkTaskSpec, MAX_PROMPT_CHARS, MAX_TITLE_CHARS,
     MAX_WORK_TASK_ATTACHMENTS,
 };
+use codeg_protocol::acp::computer_tools::{
+    ComputerBatchOutcome, ComputerBatchRequest, MAX_BATCH_ACTIONS,
+};
 use codeg_protocol::acp::delegation::assistants::{roster_for_schema, AssistantRosterEntry};
 use codeg_protocol::acp::delegation::transport::{
     client_ask_round_trip, client_browser_act_round_trip, client_browser_capture_round_trip,
@@ -56,6 +59,7 @@ use codeg_protocol::acp::delegation::transport::{
     client_browser_snapshot_round_trip, client_browser_tab_op_round_trip,
     client_browser_tabs_round_trip, client_cancel, client_cancel_task_round_trip,
     client_commit_feedback, client_computer_act_round_trip, client_computer_apps_round_trip,
+    client_computer_batch_round_trip,
     client_computer_capture_round_trip, client_computer_clipboard_round_trip,
     client_computer_launch_round_trip, client_computer_share_round_trip,
     client_computer_snapshot_round_trip, client_computer_verify_round_trip,
@@ -70,6 +74,7 @@ use codeg_protocol::acp::delegation::transport::{
     BrokerBrowserEvalRequest, BrokerBrowserSnapshotRequest, BrokerBrowserTabOpRequest,
     BrokerBrowserTabsRequest, BrokerCancelRequest, BrokerCancelTaskRequest,
     BrokerCommitFeedbackRequest, BrokerComputerActRequest, BrokerComputerAppsRequest,
+    BrokerComputerBatchRequest,
     BrokerComputerCaptureRequest, BrokerComputerClipboardRequest, BrokerComputerLaunchRequest,
     BrokerComputerShareRequest, BrokerComputerSnapshotRequest, BrokerComputerVerifyRequest,
     BrokerComputerWindowsRequest, BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest,
@@ -366,6 +371,7 @@ impl CompanionFeatures {
             | "computer_screenshot"
             | "computer_snapshot"
             | "computer_verify"
+            | "computer_batch"
             | "computer_click"
             | "computer_drag"
             | "computer_scroll"
@@ -1653,6 +1659,35 @@ async fn build_tools_call_spawn(
                 round_trip,
                 render_computer_verify_result,
             )
+            .await
+        }
+        "computer_batch" => {
+            let (target_id, request) = match computer_batch_request(&arguments) {
+                Ok(parsed) => parsed,
+                Err(msg) => return LineAction::Respond(err(id, -32602, msg)),
+            };
+            let requested = request.actions.len();
+            let return_state = request.return_state;
+            let req = BrokerComputerBatchRequest {
+                token: ctx.token.clone(),
+                target_id,
+                request,
+            };
+            let round_trip = Box::pin(async move {
+                // 回执丢失时，批次可能已经执行了一部分。
+                match client_computer_batch_round_trip(&socket, &req).await {
+                    Ok(response) => Ok(response),
+                    Err(_) => Ok(BrokerResponse {
+                        outcome: json!({
+                            "targetId": req.target_id,
+                            "error": "computer_batch_result_unknown",
+                        }),
+                    }),
+                }
+            });
+            register_and_spawn(inflight, id, None, round_trip, move |outcome| {
+                render_computer_batch_result(outcome, requested, return_state)
+            })
             .await
         }
         "computer_click"
@@ -4458,7 +4493,7 @@ pub fn computer_act_request(
 > {
     use codeg_protocol::computer::keys::{Chord, Key};
     use codeg_protocol::computer::types::{
-        ActDelivery, ComputerActRequest, PointerButton, ScrollDirection, ScrollUnit, MAX_HOLD_MS,
+        ComputerActRequest, PointerButton, ScrollDirection, ScrollUnit, MAX_HOLD_MS,
         MAX_KEY_REPEAT, MAX_SCROLL_AMOUNT,
     };
     let allowed = computer_act_arguments(tool);
@@ -4673,12 +4708,146 @@ pub fn computer_act_request(
     };
     // Only the tools that take it get this far with one (see
     // `computer_act_arguments`).
-    let delivery = computer_choice(arguments, tool, "delivery", &["background", "foreground"])?
-        .map(|word| match word {
+    let delivery = computer_delivery(arguments, tool)?;
+    Ok((target_id, request, delivery))
+}
+
+fn computer_delivery(
+    arguments: &Value,
+    tool: &str,
+) -> Result<Option<codeg_protocol::computer::types::ActDelivery>, String> {
+    use codeg_protocol::computer::types::ActDelivery;
+    Ok(computer_choice(arguments, tool, "delivery", &["background", "foreground"])?.map(
+        |word| match word {
             "foreground" => ActDelivery::Foreground,
             _ => ActDelivery::Background,
+        },
+    ))
+}
+
+fn computer_batch_request(arguments: &Value) -> Result<(String, ComputerBatchRequest), String> {
+    let tool = "computer_batch";
+    let args = arguments
+        .as_object()
+        .ok_or("computer_batch requires an object")?;
+    let allowed = ["targetId", "generation", "actions", "delivery", "returnState"];
+    if let Some(unknown) = args.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("{tool}: unexpected argument `{unknown}`"));
+    }
+    let target_id = computer_target_id(arguments, tool)?;
+    let delivery = computer_delivery(arguments, tool)?;
+    let return_state =
+        computer_choice(arguments, tool, "returnState", &["none", "snapshot"])? == Some("snapshot");
+    let generation = match args.get("generation").filter(|value| !value.is_null()) {
+        Some(_) => Some(computer_generation(arguments, tool, "ref")?),
+        None => None,
+    };
+    let steps = args
+        .get("actions")
+        .and_then(Value::as_array)
+        .filter(|steps| (1..=MAX_BATCH_ACTIONS).contains(&steps.len()))
+        .ok_or_else(|| format!("{tool}: `actions` must contain 1 to {MAX_BATCH_ACTIONS} steps"))?;
+    let mut actions = Vec::with_capacity(steps.len());
+    for (index, step) in steps.iter().enumerate() {
+        let parse = || {
+            let mut fields = step
+                .as_object()
+                .cloned()
+                .ok_or("expected an action object")?;
+            let action = fields.remove("action");
+            let single_tool = match action.as_ref().and_then(Value::as_str) {
+                Some("click") => "computer_click",
+                Some("type") => "computer_type",
+                Some("set_value") => "computer_set_value",
+                Some("press_key") => "computer_press_key",
+                Some("scroll") => "computer_scroll",
+                _ => return Err("expected click, type, set_value, press_key or scroll".into()),
+            };
+            for key in ["targetId", "target_id", "generation", "delivery"] {
+                if fields.contains_key(key) {
+                    return Err(format!("set `{key}` at batch level only"));
+                }
+            }
+            fields.insert("targetId".into(), json!(target_id));
+            if let Some(generation) = &generation {
+                fields.insert("generation".into(), json!(generation));
+            }
+            computer_act_request(single_tool, &Value::Object(fields)).map(|(_, request, _)| request)
+        };
+        actions.push(parse().map_err(|error| format!("{tool}, step {}: {error}", index + 1))?);
+    }
+    let request = ComputerBatchRequest {
+        actions,
+        delivery,
+        return_state,
+    };
+    request.validate(&target_id)?;
+    Ok((target_id, request))
+}
+
+fn render_computer_batch_result(outcome: &Value, requested: usize, return_state: bool) -> Value {
+    use codeg_protocol::computer::types::ActEffect;
+    let Ok(batch) = serde_json::from_value::<ComputerBatchOutcome>(outcome.clone()) else {
+        return json!({
+            "content": [{ "type": "text", "text": "Batch completion count and stop position are unknown. Observe the window before taking further action. Do not replay the batch." }],
+            "isError": true,
+            "structuredContent": outcome,
         });
-    Ok((target_id, request, delivery))
+    };
+    let confirmed = batch
+        .results
+        .iter()
+        .take_while(|step| {
+            step.error.is_none()
+                && step.action.as_ref().is_some_and(|action| {
+                    action.effect == ActEffect::Confirmed && action.submitted != Some(false)
+                })
+        })
+        .count();
+    let mut summary = format!(
+        "Window {}: {confirmed}/{requested} steps confirmed complete.",
+        batch.target_id
+    );
+    if confirmed < batch.results.len() {
+        summary.push_str(&format!(" Stopped at step {} (index {}).", confirmed + 1, confirmed));
+    } else if confirmed < requested {
+        summary.push_str(&format!(" Stopped before step {} (index {}).", confirmed + 1, confirmed));
+    }
+    if let Some(reason) = batch.note.as_ref().or(batch.error.as_ref()) {
+        summary.push_str(&format!(" {reason}"));
+    }
+    if confirmed < requested || batch.error.is_some() {
+        summary.push_str(" Observe the window before taking further action. Do not replay the batch.");
+    }
+    let mut content = vec![json!({ "type": "text", "text": summary })];
+    for (index, step) in batch.results.iter().enumerate() {
+        let reason = match &step.action {
+            Some(report) if report.submitted == Some(false) => {
+                report.submit_note.as_deref().unwrap_or("The Return key was not pressed after typing.")
+            }
+            Some(report) => match report.effect {
+                ActEffect::Confirmed => "Confirmed complete.",
+                ActEffect::Partial => "Only part of the action took effect.",
+                ActEffect::Unverifiable => "Delivered, but its effect could not be verified.",
+                ActEffect::SuspectedNoop => "Delivered, but it appears to have had no effect.",
+            },
+            None => step.note.as_deref().or(step.error.as_deref()).unwrap_or("No action report."),
+        };
+        content.push(json!({ "type": "text", "text": format!("Step {}: {reason}", index + 1) }));
+    }
+    if let Some(snapshot) = batch.snapshot {
+        let rendered = render_computer_snapshot_result(&outcome["snapshot"]);
+        let text = rendered["content"][0]["text"].as_str().unwrap_or_default();
+        let label = if snapshot.snapshot.is_some() {
+            "Final snapshot"
+        } else {
+            "Final snapshot failed. Read the window again without replaying the actions"
+        };
+        content.push(json!({ "type": "text", "text": format!("{label}: {text}") }));
+    } else if return_state && confirmed == requested && batch.error.is_none() {
+        content.push(json!({ "type": "text", "text": "Final snapshot missing. Read the window again without replaying the actions." }));
+    }
+    json!({ "content": content, "isError": false, "structuredContent": outcome })
 }
 
 /// Map a computer action's outcome into a `tools/call` result: what happened,
@@ -6139,7 +6308,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn ask_host_cancel_drops_the_broker_socket_and_inflight_slot() {
-        use crate::acp::delegation::transport::{read_frame, BrokerMessage};
+        use codeg_protocol::acp::delegation::transport::{read_frame, BrokerMessage};
         use tokio::io::AsyncReadExt;
         use tokio::net::UnixListener;
 
@@ -8362,6 +8531,110 @@ mod tests {
         ..SESSIONS_ONLY
     };
 
+    #[test]
+    fn computer_batch_uses_shared_arguments_and_preserves_step_order() {
+        use codeg_protocol::computer::types::{ActDelivery, ComputerActRequest};
+        let (target, request) = computer_batch_request(&json!({
+            "targetId": "w12",
+            "generation": "3.8",
+            "delivery": "background",
+            "returnState": "snapshot",
+            "actions": [
+                {"action": "click", "ref": 15},
+                {"action": "type", "ref": 15, "text": "示例"},
+                {"action": "set_value", "ref": 16, "value": ""},
+                {"action": "press_key", "key": "tab", "repeat": 1},
+                {"action": "scroll", "direction": "down"}
+            ]
+        })).unwrap();
+        assert_eq!(target, "w12");
+        assert_eq!(request.delivery, Some(ActDelivery::Background));
+        assert!(request.return_state);
+        assert!(matches!(request.actions.as_slice(), [
+            ComputerActRequest::Click { .. },
+            ComputerActRequest::Type { target, .. },
+            ComputerActRequest::SetValue { .. },
+            ComputerActRequest::Key { repeat: 1, .. },
+            ComputerActRequest::Scroll { .. },
+        ] if target.index == 15 && target.generation == "3.8"));
+        let message = codeg_protocol::acp::delegation::transport::BrokerMessage::ComputerBatch(
+            BrokerComputerBatchRequest { token: "token".into(), target_id: target, request: request.clone() }
+        );
+        let wire = serde_json::to_value(message).unwrap();
+        assert_eq!(wire["kind"], "computer_batch");
+        assert_eq!(wire["request"]["returnState"], true);
+        assert_eq!(serde_json::from_value::<ComputerBatchRequest>(wire["request"].clone()).unwrap(), request);
+    }
+
+    #[tokio::test]
+    async fn computer_batch_rejects_invalid_steps_before_broker_dispatch() {
+        let valid = json!({"action": "click", "ref": 15});
+        for invalid in [
+            json!({"action": "batch", "actions": []}),
+            json!({"action": "click", "ref": 15, "targetId": "w9"}),
+            json!({"action": "click", "ref": 15, "generation": "9.9"}),
+            json!({"action": "click", "ref": 15, "delivery": null}),
+            json!({"action": "press_key", "key": "tab", "repeat": 2}),
+            json!({"action": "type", "ref": 15, "text": "x".repeat(10_001)}),
+        ] {
+            let call = json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "computer_batch", "arguments": {
+                    "targetId": "w12", "generation": "3.8", "actions": [valid, invalid]
+                }}
+            });
+            let response = unwrap_respond(dispatch_with_features(COMPUTER_ONLY, &call.to_string()).await);
+            assert_eq!(response.error.as_ref().map(|error| error.code), Some(-32602), "{response:?}");
+        }
+        for (target, actions) in [
+            ("d1", vec![valid.clone()]),
+            ("w12", vec![]),
+            ("w12", vec![valid; MAX_BATCH_ACTIONS + 1]),
+        ] {
+            assert!(computer_batch_request(&json!({
+                "targetId": target, "generation": "3.8", "actions": actions
+            })).is_err());
+        }
+    }
+
+    #[test]
+    fn computer_batch_reports_stop_position_and_separate_snapshot_failure() {
+        let confirmed = json!({"targetId": "w12", "action": {
+            "targetId": "w12", "effect": "confirmed", "delivery": "background"
+        }});
+        for failed in [
+            json!({"targetId": "w12", "error": "computer_stale_ref", "note": "Refresh the reference."}),
+            json!({"targetId": "w12", "action": {
+                "targetId": "w12", "effect": "partial", "delivery": "background"
+            }}),
+            json!({"targetId": "w12", "action": {
+                "targetId": "w12", "effect": "unverifiable", "delivery": "background"
+            }}),
+            json!({"targetId": "w12", "action": {
+                "targetId": "w12", "effect": "confirmed", "delivery": "background", "submitted": false
+            }}),
+        ] {
+            let outcome = json!({"targetId": "w12", "results": [confirmed, failed]});
+            let response = render_computer_batch_result(&outcome, 3, true);
+            let summary = response["content"][0]["text"].as_str().unwrap();
+            assert!(summary.contains("1/3 steps confirmed complete"), "{summary}");
+            assert!(summary.contains("Stopped at step 2 (index 1)"), "{summary}");
+            assert!(summary.contains("Do not replay the batch"), "{summary}");
+            assert_eq!(response["structuredContent"], outcome);
+        }
+        let outcome = json!({
+            "targetId": "w12",
+            "results": [confirmed],
+            "snapshot": {"targetId": "w12", "error": "computer_read_failed", "note": "Window closed."}
+        });
+        let response = render_computer_batch_result(&outcome, 1, true);
+        assert!(response["content"][0]["text"].as_str().unwrap().contains("1/1 steps confirmed complete"));
+        assert!(response["content"][2]["text"].as_str().unwrap().contains("Final snapshot failed"));
+        let unknown = render_computer_batch_result(&json!({"error": "computer_batch_result_unknown"}), 2, false);
+        assert_eq!(unknown["isError"], true);
+        assert!(unknown["content"][0]["text"].as_str().unwrap().contains("Do not replay the batch"));
+    }
+
     /// The computer group gates as its own thing: off by default, not riding
     /// on the browser's switch, and exactly its tools when on — the
     /// actions with the reads, since acting is gated per window by the
@@ -8394,6 +8667,7 @@ mod tests {
                 "computer_screenshot".to_string(),
                 "computer_snapshot".to_string(),
                 "computer_verify".to_string(),
+                "computer_batch".to_string(),
                 "computer_click".to_string(),
                 "computer_drag".to_string(),
                 "computer_scroll".to_string(),
@@ -9221,7 +9495,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn computer_share_tools_use_the_desktop_capability_and_forward_the_token() {
-        use crate::acp::delegation::transport::BrokerMessage;
+        use codeg_protocol::acp::delegation::transport::BrokerMessage;
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let (sock, seen) = fake_listener(&dir, |msg| match msg {
             BrokerMessage::Ping => Some(json!({ "ok": true, "computer_window_sharing": true })),
@@ -9552,7 +9826,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn remote_preflight_fails_closed_before_forwarding() {
-        use crate::acp::delegation::transport::BrokerMessage;
+        use codeg_protocol::acp::delegation::transport::BrokerMessage;
         let args = json!({"remote_connection_id":2,"remote_folder_id":4,"remote_assistant_id":3});
         for (reply, expected) in [
             (
@@ -9607,7 +9881,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn remote_calls_require_explicit_listener_capability() {
-        use crate::acp::delegation::transport::BrokerMessage;
+        use codeg_protocol::acp::delegation::transport::BrokerMessage;
         for capability in [None, Some(false), Some(true)] {
             let dir = tempfile::tempdir_in("/tmp").unwrap();
             let (sock, seen) = fake_listener(&dir, move |msg| match msg {

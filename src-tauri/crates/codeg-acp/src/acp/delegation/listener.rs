@@ -22,9 +22,9 @@ use crate::acp::browser_tools::{
     ERROR_NO_SUCH_TAB,
 };
 use crate::acp::computer_tools::{
-    ComputerActOutcome, ComputerAppsOutcome, ComputerCaptureOutcome, ComputerShareOutcome,
-    ComputerSnapshotOutcome, ComputerToolAccess, ComputerVerifyOutcome, ComputerWindowsOutcome,
-    ERROR_NO_SUCH_TARGET, ERROR_UNAVAILABLE, NO_DESKTOP_NOTE,
+    ComputerActOutcome, ComputerAppsOutcome, ComputerBatchOutcome, ComputerCaptureOutcome,
+    ComputerShareOutcome, ComputerSnapshotOutcome, ComputerToolAccess, ComputerVerifyOutcome,
+    ComputerWindowsOutcome, ERROR_NO_SUCH_TARGET, ERROR_UNAVAILABLE, NO_DESKTOP_NOTE,
 };
 use crate::acp::delegation::assistants::assistant_not_found_message;
 use crate::acp::delegation::broker::{DelegationBroker, StatusWait};
@@ -34,8 +34,8 @@ use crate::acp::delegation::transport::{
     BrokerBrowserConsoleRequest, BrokerBrowserEvalRequest, BrokerBrowserSnapshotRequest,
     BrokerBrowserTabOpRequest, BrokerBrowserTabsRequest, BrokerCancelRequest,
     BrokerCancelTaskRequest, BrokerCommitFeedbackRequest, BrokerComputerActRequest,
-    BrokerComputerAppsRequest, BrokerComputerCaptureRequest, BrokerComputerLaunchRequest,
-    BrokerComputerShareRequest, BrokerComputerSnapshotRequest, BrokerComputerVerifyRequest,
+    BrokerComputerAppsRequest, BrokerComputerBatchRequest, BrokerComputerCaptureRequest,
+    BrokerComputerLaunchRequest, BrokerComputerShareRequest, BrokerComputerSnapshotRequest, BrokerComputerVerifyRequest,
     BrokerComputerWindowsRequest, BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest,
     BrokerFeedbackRequest, BrokerListAssistantsRequest, BrokerMessage, BrokerRequest,
     BrokerResponse, BrokerResultSchemaRequest, BrokerResumeTaskRequest, BrokerSessionRequest,
@@ -856,6 +856,9 @@ impl DelegationListener {
                 // list must not depend on whether the caller is still there.
                 computer_response(&self.process_computer_act(req).await)?
             }
+            BrokerMessage::ComputerBatch(req) => {
+                computer_response(&self.process_computer_batch(req).await)?
+            }
             BrokerMessage::ComputerLaunch(req) => {
                 // To its end, as an action: a started application cannot be
                 // recalled either.
@@ -1468,6 +1471,20 @@ impl DelegationListener {
         self.computer
             .act(&req.target_id, req.request, req.delivery)
             .await
+    }
+
+    async fn process_computer_batch(&self, req: BrokerComputerBatchRequest) -> ComputerBatchOutcome {
+        if self.tokens.lookup(&req.token).await.is_none() {
+            return ComputerBatchOutcome::refused(
+                &req.target_id,
+                ERROR_NO_SUCH_TARGET,
+                crate::acp::computer_tools::no_such_target_note(&req.target_id),
+            );
+        }
+        if let Err(note) = req.request.validate(&req.target_id) {
+            return ComputerBatchOutcome::refused(&req.target_id, "computer_invalid_batch", note);
+        }
+        self.computer.batch(&req.target_id, req.request).await
     }
 
     /// Validate the token and start the application. An invalid token hears
@@ -5817,6 +5834,20 @@ mod tests {
             )
         }
 
+        async fn batch(
+            &self,
+            target_id: &str,
+            request: crate::acp::computer_tools::ComputerBatchRequest,
+        ) -> ComputerBatchOutcome {
+            self.calls.lock().await.push(format!(
+                "batch {target_id} {} {:?} {}",
+                request.actions.len(),
+                request.delivery,
+                request.return_state
+            ));
+            ComputerBatchOutcome::refused(target_id, ERROR_UNAVAILABLE, "stub")
+        }
+
         async fn launch_app(
             &self,
             name: Option<String>,
@@ -5933,6 +5964,42 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn computer_batch_checks_token_and_scope_before_access() {
+        use crate::acp::computer_tools::ComputerBatchRequest;
+        use crate::computer::types::{ActDelivery, ComputerActRequest};
+
+        let computer = Arc::new(StubComputer::default());
+        let listener = make_computer_listener(browser_tokens().await, computer.clone());
+        let batch = |token: &str, target_id: &str, actions| {
+            BrokerMessage::ComputerBatch(BrokerComputerBatchRequest {
+                token: token.into(),
+                target_id: target_id.into(),
+                request: ComputerBatchRequest {
+                    actions,
+                    delivery: Some(ActDelivery::Background),
+                    return_state: true,
+                },
+            })
+        };
+        let actions = serde_json::from_value::<Vec<ComputerActRequest>>(serde_json::json!([
+            {"kind": "key", "chord": {"key": "tab"}, "repeat": 1}
+        ])).unwrap();
+        for (message, error) in [
+            (batch("forged", "w7", actions.clone()), ERROR_NO_SUCH_TARGET),
+            (batch("tok", "d1", actions.clone()), "computer_invalid_batch"),
+            (batch("tok", "w7", vec![ComputerActRequest::Restore]), "computer_invalid_batch"),
+        ] {
+            let response = browser_round_trip(listener.clone(), message).await;
+            assert_eq!(response.outcome["error"], error);
+            assert_eq!(response.outcome["results"], serde_json::json!([]));
+        }
+        assert!(computer.calls.lock().await.is_empty());
+        let response = browser_round_trip(listener, batch("tok", "w7", actions)).await;
+        assert_eq!(response.outcome["error"], ERROR_UNAVAILABLE);
+        assert_eq!(*computer.calls.lock().await, ["batch w7 1 Some(Background) true"]);
     }
 
     /// With a valid token every computer message reaches the access impl with

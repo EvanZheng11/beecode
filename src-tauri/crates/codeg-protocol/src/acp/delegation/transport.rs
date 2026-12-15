@@ -518,6 +518,13 @@ pub struct BrokerComputerActRequest {
     pub delivery: Option<crate::computer::types::ActDelivery>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerComputerBatchRequest {
+    pub token: String,
+    pub target_id: String,
+    pub request: crate::acp::computer_tools::ComputerBatchRequest,
+}
+
 /// Tagged top-level message dispatched by the listener. Adding new variants
 /// is the wire-stable way to grow the broker protocol without touching the
 /// frame layer.
@@ -555,6 +562,7 @@ pub enum BrokerMessage {
     ComputerSnapshot(BrokerComputerSnapshotRequest),
     ComputerVerify(BrokerComputerVerifyRequest),
     ComputerAct(BrokerComputerActRequest),
+    ComputerBatch(BrokerComputerBatchRequest),
     ComputerLaunch(BrokerComputerLaunchRequest),
     ComputerClipboard(BrokerComputerClipboardRequest),
     /// Who may be delegated to as an assistant right now, for the
@@ -1180,6 +1188,13 @@ pub async fn client_computer_act_round_trip(
     req: &BrokerComputerActRequest,
 ) -> io::Result<BrokerResponse> {
     message_round_trip(socket_path, &BrokerMessage::ComputerAct(req.clone())).await
+}
+
+pub async fn client_computer_batch_round_trip(
+    socket_path: &str,
+    req: &BrokerComputerBatchRequest,
+) -> io::Result<BrokerResponse> {
+    message_round_trip(socket_path, &BrokerMessage::ComputerBatch(req.clone())).await
 }
 
 /// Probe the listener: write a [`BrokerMessage::Ping`] and read the
