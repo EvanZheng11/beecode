@@ -323,7 +323,6 @@ function ComputerPopover({
     !autoSharePaused &&
     status?.enabled !== false &&
     rememberedApps.length > 0
-  const rememberedKeys = new Set(rememberedApps.map((app) => app.key))
   const development = liveBackend?.peer === "development"
   const shortcut = stopKey?.active
     ? stopShortcutLabel(stopKey.active, isMac)
@@ -529,25 +528,19 @@ function ComputerPopover({
                     onLevel={(level) => void setScreenLevel(level)}
                   />
                 )}
-                {sharedApps.map((a) => {
-                  const longTerm =
-                    rememberedActive && rememberedKeys.has(a.appKey)
-                  return (
-                    <SharedRow
-                      key={a.appId}
-                      whole
-                      autoManaged={autoShareActive || longTerm}
-                      longTerm={longTerm}
-                      name={a.appName}
-                      detail={t("shared.wholeApp", { count: a.windows })}
-                      level={a.level}
-                      onLevel={(level) => void setAppLevel(a.appId, level)}
-                    />
-                  )
-                })}
+                {sharedApps.map((a) => (
+                  <SharedRow
+                    key={a.appId}
+                    whole
+                    autoManaged={autoShareActive}
+                    name={a.appName}
+                    detail={t("shared.wholeApp", { count: a.windows })}
+                    level={a.level}
+                    onLevel={(level) => void setAppLevel(a.appId, level)}
+                  />
+                ))}
                 {ownWindows.map((w) => {
-                  const longTerm =
-                    rememberedActive && rememberedKeys.has(w.appKey)
+                  const longTerm = rememberedActive && w.remembered === true
                   return (
                     <SharedRow
                       key={w.targetId}

@@ -695,7 +695,7 @@ describe("ComputerWindowPicker auto-share mode", () => {
 describe("ComputerWindowPicker remembered apps", () => {
   it("locks a remembered app, confirms long-term access for another, and revokes it", async () => {
     api.computerAvailable.mockReturnValue(true)
-    const text = window("control", { targetId: "w1" })
+    const text = window("control", { targetId: "w1", remembered: true })
     const mail = window("none", {
       targetId: "w2",
       appName: "Mail",
@@ -703,12 +703,16 @@ describe("ComputerWindowPicker remembered apps", () => {
       pid: 7,
       title: "Inbox",
     })
-    api.computerListShareableWindows.mockResolvedValue([text, mail])
-    api.computerStatus.mockResolvedValue({
+    let listed = [text, mail]
+    api.computerListShareableWindows.mockImplementation(async () => listed)
+    api.computerStatus.mockImplementation(async () => ({
       ...status(true),
       autoShareAll: false,
       autoSharePaused: false,
-    })
+      shared: listed
+        .filter((w) => w.level !== "none")
+        .map((w) => ({ ...sharedOf(w, w.level), remembered: w.remembered })),
+    }))
     const rememberedText = {
       key: "com.apple.TextEdit",
       name: "TextEdit",
@@ -717,17 +721,19 @@ describe("ComputerWindowPicker remembered apps", () => {
     api.getComputerToolsSettings.mockResolvedValue(
       toolsSettings({ rememberedApps: [rememberedText] })
     )
-    api.computerRememberApp.mockResolvedValue(
-      toolsSettings({
+    api.computerRememberApp.mockImplementation(async () => {
+      listed = [text, { ...mail, level: "read", remembered: true }]
+      return toolsSettings({
         rememberedApps: [
           rememberedText,
           { key: "com.apple.mail", name: "Mail", level: "read" },
         ],
       })
-    )
-    api.computerForgetApp.mockResolvedValue(
-      toolsSettings({ rememberedApps: [rememberedText] })
-    )
+    })
+    api.computerForgetApp.mockImplementation(async () => {
+      listed = [text, mail]
+      return toolsSettings({ rememberedApps: [rememberedText] })
+    })
 
     mount()
     expect(
@@ -787,7 +793,7 @@ describe("ComputerWindowPicker remembered apps", () => {
 
   it("pauses long-term access with Stop sharing all and resumes with the epoch", async () => {
     api.computerAvailable.mockReturnValue(true)
-    const text = window("control", { targetId: "w1" })
+    const text = window("control", { targetId: "w1", remembered: true })
     api.computerListShareableWindows.mockResolvedValue([text])
     api.computerStatus.mockResolvedValue({
       ...status(true),
@@ -880,5 +886,55 @@ describe("ComputerWindowPicker remembered apps", () => {
     expect(
       await screen.findByText(/Could not remember this app: store locked/)
     ).toBeInTheDocument()
+  })
+
+  it("allows manual sharing and revoking after the program was replaced, judging by effective grants", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    // 同一 appKey 的应用被替换：后端拒绝身份匹配，不开长期授权。
+    const replaced = window("none", { targetId: "w1" })
+    api.computerListShareableWindows.mockResolvedValue([replaced])
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: false,
+      autoSharePaused: false,
+    })
+    api.getComputerToolsSettings.mockResolvedValue(
+      toolsSettings({
+        rememberedApps: [
+          { key: "com.apple.TextEdit", name: "TextEdit", level: "control" },
+        ],
+      })
+    )
+    api.computerShareWindow.mockResolvedValue([])
+    api.computerForgetApp.mockResolvedValue(toolsSettings())
+
+    mount()
+    expect(
+      await screen.findByText(
+        /Long-term app permissions are active for 1 app\(s\)/
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Long-term access: Act")).toBeNull()
+    const textEdit = await levelsOf("TextEdit")
+    expect(textEdit.getByRole("button", { name: "Act" })).toBeEnabled()
+    expect(textEdit.getByRole("button", { name: "Off" })).toBeEnabled()
+    const appLevels = await appLevelsOf("TextEdit")
+    expect(appLevels.getByRole("button", { name: "Act" })).toBeEnabled()
+
+    await act(async () => {
+      fireEvent.click(textEdit.getByRole("button", { name: "Act" }))
+      await Promise.resolve()
+    })
+    expect(api.computerShareWindow).toHaveBeenCalledWith("w1", "control")
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Revoke long-term access for TextEdit",
+        })
+      )
+      await Promise.resolve()
+    })
+    expect(api.computerForgetApp).toHaveBeenCalledWith("com.apple.TextEdit")
   })
 })

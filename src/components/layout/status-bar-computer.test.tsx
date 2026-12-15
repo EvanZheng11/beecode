@@ -630,7 +630,7 @@ describe("StatusBarComputer", () => {
     })
     api.computerStatus.mockResolvedValue(
       status({
-        shared: [controlled],
+        shared: [{ ...controlled, remembered: true }],
         autoShareAll: false,
         autoSharePaused: false,
       })
@@ -670,5 +670,37 @@ describe("StatusBarComputer", () => {
     await waitFor(() =>
       expect(api.computerResumeAutoShare).toHaveBeenCalledWith(11)
     )
+  })
+
+  it("does not lock a shared window from the saved list alone when the program was replaced", async () => {
+    api.getComputerToolsSettings.mockResolvedValue({
+      enabled: true,
+      grantTtlMinutes: 30,
+      blocklist: [],
+      blocklistRemoved: [],
+      blocklistDefaults: [],
+      stopShortcut: "",
+      showIndicator: true,
+      allowForeground: false,
+      defaultDelivery: "background",
+      rememberedApps: [
+        { key: "com.apple.TextEdit", name: "TextEdit", level: "control" },
+      ],
+    })
+    api.computerStatus.mockResolvedValue(
+      status({
+        shared: [controlled],
+        autoShareAll: false,
+        autoSharePaused: false,
+      })
+    )
+    mount()
+    fireEvent.click(await screen.findByRole("button", { name: "Computer use" }))
+    await screen.findByText("notes.txt")
+    expect(screen.queryByText("Long-term")).toBeNull()
+    expect(
+      screen.getByRole("button", { name: "Change what agents may do" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled()
   })
 })

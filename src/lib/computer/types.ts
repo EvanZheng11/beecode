@@ -68,6 +68,8 @@ export interface SharedWindow {
   appId?: string
   /** Shared with the entire screen ({@link SharedScreen}). */
   wholeScreen?: boolean
+  /** 实际由按应用长期授权生效；旧版后端缺失时视为 false。 */
+  remembered?: boolean
 }
 
 /** The entire screen shared as a whole: every window that may be shared,
@@ -141,6 +143,8 @@ export interface PickerWindow {
   appId?: string
   /** Shared with the entire screen. */
   wholeScreen?: boolean
+  /** 实际由按应用长期授权生效（身份匹配失败时后端不会置位）。 */
+  remembered?: boolean
   notGrantable?: NotGrantable
 }
 

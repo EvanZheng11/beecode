@@ -426,21 +426,26 @@ export function ComputerWindowPicker({
     wholeApp: boolean
     appId?: string
     wholeScreen: boolean
+    remembered: boolean
   } => {
     if (!sharedKnown) {
+      const level = w.level
       return {
-        level: w.level,
+        level,
         wholeApp: !!w.wholeApp,
         appId: w.appId,
         wholeScreen: !!w.wholeScreen,
+        remembered: w.remembered === true && level !== "none",
       }
     }
     const s = shared.find((x) => x.targetId === w.targetId)
+    const level = s?.level ?? "none"
     return {
-      level: s?.level ?? "none",
+      level,
       wholeApp: !!s?.wholeApp,
       appId: s?.appId,
       wholeScreen: !!s?.wholeScreen,
+      remembered: s?.remembered === true && level !== "none",
     }
   }
   const [windows, setWindows] = useState<PickerWindow[] | null>(null)
@@ -514,13 +519,17 @@ export function ComputerWindowPicker({
   const screenLevel: GrantLevel = sharedScreen?.level ?? "none"
   const screenShared = screenLevel !== "none"
   const screenOffered = !!status?.screenOffered || screenShared
-  /** 当前真正生效的长期应用授权（屏幕共享另有更高优先级）。 */
-  const activeRememberedOf = (w: PickerWindow | undefined) =>
-    rememberedActive && !screenShared && w
-      ? rememberedByKey.get(w.appKey)
-      : undefined
-  const levelOf = (w: PickerWindow): GrantLevel =>
-    activeRememberedOf(w)?.level ?? stateOf(w).level
+  /** 当前真正生效的长期应用授权（以后端回报的 remembered 与实际级别为准，
+   *  不凭已保存名单判断，应用被替换后旧记住不再生效）。 */
+  const activeRememberedOf = (
+    w: PickerWindow | undefined
+  ): { key: string; level: GrantLevel } | undefined => {
+    if (!rememberedActive || screenShared || !w) return undefined
+    const state = stateOf(w)
+    if (!state.remembered) return undefined
+    return { key: w.appKey, level: state.level }
+  }
+  const levelOf = (w: PickerWindow): GrantLevel => stateOf(w).level
 
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current
@@ -713,6 +722,7 @@ export function ComputerWindowPicker({
       const updated = await computerRememberApp(first.targetId, level)
       applySince(updated, mark)
       await refreshStatus()
+      await reload()
     } catch (e) {
       setError(`${t("rememberFailed")}: ${toErrorMessage(e)}`)
     } finally {
@@ -730,6 +740,7 @@ export function ComputerWindowPicker({
       const updated = await computerForgetApp(app.key)
       applySince(updated, mark)
       await refreshStatus()
+      await reload()
     } catch (e) {
       setError(`${t("forgetFailed")}: ${toErrorMessage(e)}`)
     } finally {
@@ -1050,23 +1061,26 @@ export function ComputerWindowPicker({
                             {desktopHere &&
                               (remembered ? (
                                 <div className="flex items-center gap-1.5">
-                                  <span
-                                    className={
-                                      autoSharePaused
-                                        ? "rounded-full bg-tone-warning/10 px-2 py-0.5 text-2xs font-medium text-tone-warning"
-                                        : "rounded-full bg-primary-soft px-2 py-0.5 text-2xs font-medium text-primary-text"
-                                    }
-                                  >
-                                    {autoSharePaused
-                                      ? t("rememberedPausedBadge")
-                                      : t("rememberedBadge", {
-                                          level: t(
-                                            remembered.level === "control"
-                                              ? "levelControl"
-                                              : "levelRead"
-                                          ),
-                                        })}
-                                  </span>
+                                  {(autoSharePaused || activeRemembered) && (
+                                    <span
+                                      className={
+                                        autoSharePaused
+                                          ? "rounded-full bg-tone-warning/10 px-2 py-0.5 text-2xs font-medium text-tone-warning"
+                                          : "rounded-full bg-primary-soft px-2 py-0.5 text-2xs font-medium text-primary-text"
+                                      }
+                                    >
+                                      {autoSharePaused
+                                        ? t("rememberedPausedBadge")
+                                        : t("rememberedBadge", {
+                                            level: t(
+                                              activeRemembered?.level ===
+                                                "control"
+                                                ? "levelControl"
+                                                : "levelRead"
+                                            ),
+                                          })}
+                                    </span>
+                                  )}
                                   <Button
                                     type="button"
                                     size="xs"
