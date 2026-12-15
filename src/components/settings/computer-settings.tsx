@@ -108,7 +108,6 @@ import {
   type StopShortcutProblem,
 } from "@/lib/computer/stop-shortcut"
 import {
-  COMPUTER_STATE_EVENT,
   COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT,
   type ComputerDelivery,
   type ComputerToolsSettings,
@@ -381,24 +380,6 @@ export function ComputerSettingsSection() {
   )
   const autoSharePaused = runtimeStatus?.autoSharePaused === true
 
-  useEffect(() => {
-    if (!desktopHere) return
-    let disposed = false
-    let unsubscribe: (() => void) | undefined
-    void subscribe(COMPUTER_STATE_EVENT, () => {
-      if (!disposed) void refreshStatus()
-    })
-      .then((fn) => {
-        if (disposed) fn()
-        else unsubscribe = fn
-      })
-      .catch(() => {})
-    return () => {
-      disposed = true
-      unsubscribe?.()
-    }
-  }, [desktopHere, refreshStatus])
-
   const applyAutoShareAll = useCallback(
     async (next: boolean) => {
       setAutoShareBusy(true)
@@ -420,9 +401,10 @@ export function ComputerSettingsSection() {
   )
 
   const resumeAutoShare = useCallback(async () => {
+    if (runtimeStatus?.autoShareEpoch === undefined) return
     setAutoShareBusy(true)
     try {
-      await computerResumeAutoShare()
+      await computerResumeAutoShare(runtimeStatus.autoShareEpoch)
       await refreshStatus()
     } catch (e) {
       toast.error(t("autoShareAll.saveFailed"), {
@@ -432,7 +414,7 @@ export function ComputerSettingsSection() {
     } finally {
       setAutoShareBusy(false)
     }
-  }, [refreshStatus, t])
+  }, [refreshStatus, runtimeStatus, t])
 
   const stopAutoShare = useCallback(async () => {
     setAutoShareBusy(true)
@@ -563,7 +545,10 @@ export function ComputerSettingsSection() {
                     type="button"
                     size="xs"
                     variant="outline"
-                    disabled={autoShareBusy}
+                    disabled={
+                      autoShareBusy ||
+                      runtimeStatus?.autoShareEpoch === undefined
+                    }
                     onClick={() => void resumeAutoShare()}
                   >
                     {t("autoShareAll.resume")}

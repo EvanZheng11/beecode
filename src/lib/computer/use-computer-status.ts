@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { toErrorMessage } from "@/lib/app-error"
+import { subscribe } from "@/lib/platform"
 
 import {
   computerOpenPermissionSettings,
@@ -35,7 +36,11 @@ import {
   setComputerBackendSince,
   setComputerSharedSince,
 } from "./computer-store"
-import type { ComputerStatus, OsPermission } from "./types"
+import {
+  COMPUTER_STATE_EVENT,
+  type ComputerStatus,
+  type OsPermission,
+} from "./types"
 
 export function useComputerStatus(live: boolean) {
   const [status, setStatus] = useState<ComputerStatus | null>(null)
@@ -89,7 +94,13 @@ export function useComputerStatus(live: boolean) {
     }
     window.addEventListener("focus", onFocus)
     document.addEventListener("visibilitychange", onVisible)
+    let disposed = false
+    const subscription = subscribe(COMPUTER_STATE_EVENT, () => {
+      if (!disposed) void refresh()
+    }).catch(() => undefined)
     return () => {
+      disposed = true
+      void subscription.then((off) => off?.())
       window.removeEventListener("focus", onFocus)
       document.removeEventListener("visibilitychange", onVisible)
     }

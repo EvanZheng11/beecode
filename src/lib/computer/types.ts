@@ -109,6 +109,7 @@ export interface ComputerStatus {
   autoShareAll?: boolean
   /** 本次运行期间自动共享是否已被停止/暂停（关闭再开启可恢复）。 */
   autoSharePaused?: boolean
+  autoShareEpoch?: number
 }
 
 export interface Rect {

@@ -276,10 +276,11 @@ function ComputerPopover() {
   }
 
   const resumeAutoShare = async () => {
+    if (status?.autoShareEpoch === undefined) return
     setResuming(true)
     setError(null)
     try {
-      await computerResumeAutoShare()
+      await computerResumeAutoShare(status.autoShareEpoch)
       await refresh()
     } catch (e) {
       setError(toErrorMessage(e))
@@ -386,7 +387,7 @@ function ComputerPopover() {
                   size="xs"
                   variant="outline"
                   className="w-full"
-                  disabled={resuming}
+                  disabled={resuming || status?.autoShareEpoch === undefined}
                   onClick={() => void resumeAutoShare()}
                 >
                   {t("autoShare.resume")}

@@ -705,6 +705,7 @@ describe("ComputerSettingsSection", () => {
       shared: [],
       autoShareAll: true,
       autoSharePaused: true,
+      autoShareEpoch: 4,
     })
     mount()
     const resumeBtn = await screen.findByRole("button", {
@@ -720,9 +721,7 @@ describe("ComputerSettingsSection", () => {
       autoSharePaused: false,
     })
     fireEvent.click(resumeBtn)
-    await waitFor(() =>
-      expect(computerResumeAutoShare).toHaveBeenCalledTimes(1)
-    )
+    await waitFor(() => expect(computerResumeAutoShare).toHaveBeenCalledWith(4))
     expect(mockSetAutoShare).not.toHaveBeenCalled()
   })
 

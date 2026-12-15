@@ -2463,6 +2463,7 @@ pub struct ComputerStatus {
     pub enabled: bool,
     pub auto_share_all: bool,
     pub auto_share_paused: bool,
+    pub auto_share_epoch: u64,
     /// `macos` / `windows` / `linux`.
     pub platform: &'static str,
     /// Whether this platform's driver has passed codeg's release matrix.
@@ -2555,6 +2556,7 @@ pub async fn computer_status_core(
         enabled: policy.enabled,
         auto_share_all: policy.auto_share_all,
         auto_share_paused: policy.auto_share_paused,
+        auto_share_epoch: service.stop_count(),
         platform: platform_name(),
         verified_platform: false,
         backend,
@@ -2918,11 +2920,13 @@ pub async fn computer_share_app(
 pub fn computer_resume_auto_share(
     app: AppHandle,
     window: tauri::WebviewWindow,
+    epoch: u64,
 ) -> Result<(), AppCommandError> {
     let service = service(&app)?;
     let _gate = service.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
     let mut policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
     if !matches!(window.label(), "main" | "settings")
+        || service.stopped_since(epoch)
         || !policy.enabled
         || !policy.auto_share_all
         || !policy.auto_share_paused
@@ -3050,7 +3054,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn automatic_sharing_pause_requires_an_explicit_mode_cycle() {
+    fn automatic_sharing_pause_survives_master_switch_changes() {
         let mut config = ComputerToolsConfig {
             enabled: true,
             auto_share_all: true,

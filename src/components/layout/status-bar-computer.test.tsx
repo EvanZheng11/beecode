@@ -589,7 +589,7 @@ describe("StatusBarComputer", () => {
 
     // Stop sharing pauses auto-share and refreshes status
     api.computerStatus.mockResolvedValue(
-      status({ autoShareAll: true, autoSharePaused: true })
+      status({ autoShareAll: true, autoSharePaused: true, autoShareEpoch: 7 })
     )
     fireEvent.click(screen.getByRole("button", { name: /Stop sharing/i }))
     await waitFor(() => expect(api.computerStop).toHaveBeenCalledTimes(1))
@@ -602,7 +602,7 @@ describe("StatusBarComputer", () => {
     )
     fireEvent.click(resumeBtn)
     await waitFor(() =>
-      expect(api.computerResumeAutoShare).toHaveBeenCalledTimes(1)
+      expect(api.computerResumeAutoShare).toHaveBeenCalledWith(7)
     )
   })
 })
