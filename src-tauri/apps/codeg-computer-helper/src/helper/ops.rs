@@ -489,11 +489,33 @@ pub async fn list_windows(
                 if let Some(app) = cache.lookup(window.pid, started_at) {
                     window.app = app.clone();
                 }
+                // 精简桌面没有应用启动器条目。只采用同一进程实际运行的可执行文件。
+                #[cfg(target_os = "linux")]
+                if window.app.key().is_none() {
+                    window.app.path = linux_executable(window.pid, started_at);
+                }
                 window.app.started_at = started_at;
                 window
             })
             .collect())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_executable(pid: u32, started: Option<u64>) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let started = started?;
+    let exe = format!("/proc/{pid}/exe");
+    let path = std::fs::read_link(&exe).ok()?;
+    let running = std::fs::metadata(&exe).ok()?;
+    let installed = std::fs::metadata(&path).ok()?;
+    if !path.is_absolute() || !installed.is_file()
+        || (installed.dev(), installed.ino()) != (running.dev(), running.ino())
+        || process_start(pid) != Some(started)
+    {
+        return None;
+    }
+    path.into_os_string().into_string().ok()
 }
 
 /// The driver's list of running applications (Linux, where it is read afresh

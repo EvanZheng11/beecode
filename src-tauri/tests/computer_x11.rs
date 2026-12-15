@@ -56,7 +56,22 @@ async fn real_background_batch() {
                 config.clone(),
             );
             let tools = McpComputerTools::new(service.clone());
-            let list = tools.list_windows(Some(pid)).await;
+            let list = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                loop {
+                    let list = tools.list_windows(Some(pid)).await;
+                    if list.error.is_none()
+                        || !list
+                            .note
+                            .as_deref()
+                            .is_some_and(|s| s.contains("switched off"))
+                    {
+                        break list;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("电脑服务未就绪");
             let id = &list
                 .windows
                 .iter()

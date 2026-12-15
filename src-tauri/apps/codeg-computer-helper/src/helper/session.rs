@@ -43,7 +43,8 @@ pub fn state() -> SessionState {
         return SessionState::Unknown;
     }
     // SAFETY: the +1 dictionary from above, released by the wrapper.
-    let session: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(raw) };
+    let session: CFDictionary<CFString, CFType> =
+        unsafe { CFDictionary::wrap_under_create_rule(raw) };
     let flag = |key: &'static str| {
         session
             .find(CFString::from_static_string(key))
@@ -110,6 +111,15 @@ pub fn state() -> SessionState {
 /// starts nothing.
 #[cfg(target_os = "linux")]
 pub fn state() -> SessionState {
+    // 独立的 Xvfb 没有物理席位。声明了虚拟会话时必须验证真实连接，
+    // 核验失败也不能转用宿主桌面的登录状态。
+    if std::env::var_os("CODEG_VIRTUAL_XVFB_PID").is_some() {
+        return if private_xvfb().is_some() {
+            SessionState::Unlocked
+        } else {
+            SessionState::Unknown
+        };
+    }
     let deadline = std::time::Instant::now() + SESSION_BUDGET;
     let session = |property: &str| {
         let property = format!("string:{property}");
@@ -160,6 +170,78 @@ pub fn state() -> SessionState {
         }
     }
     SessionState::Unknown
+}
+
+#[cfg(target_os = "linux")]
+fn private_xvfb() -> Option<()> {
+    use std::fs;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    use x11rb::rust_connection::RustConnection;
+
+    let expected: i32 = std::env::var("CODEG_VIRTUAL_XVFB_PID").ok()?.parse().ok()?;
+    let display = std::env::var("DISPLAY").ok()?;
+    let number = display.strip_prefix(':')?.parse::<u16>().ok()?;
+    if expected <= 1 || display != format!(":{number}") || !super::x11win::is_x11_session() {
+        return None;
+    }
+    let auth = std::env::var("XAUTHORITY").ok()?;
+    let auth_meta = fs::symlink_metadata(&auth).ok()?;
+    // SAFETY: geteuid 只读取当前用户编号。
+    let uid = unsafe { libc::geteuid() };
+    if !auth_meta.is_file() || auth_meta.uid() != uid || auth_meta.mode() & 0o077 != 0 {
+        return None;
+    }
+    let dir = std::path::Path::new(&auth).parent()?;
+    let parent = fs::symlink_metadata(dir).ok()?;
+    let bus = dir.join("bus");
+    let socket = fs::symlink_metadata(&bus).ok()?;
+    if !dir.is_absolute()
+        || !parent.is_dir()
+        || parent.uid() != uid
+        || parent.mode() & 0o077 != 0
+        || !socket.file_type().is_socket()
+        || socket.uid() != uid
+        || std::env::var("DBUS_SESSION_BUS_ADDRESS").ok()? != format!("unix:path={}", bus.to_str()?)
+    {
+        return None;
+    }
+    let server = fs::metadata(format!("/proc/{expected}/exe")).ok()?;
+    let system = fs::metadata("/usr/bin/Xvfb").ok()?;
+    if system.uid() != 0 || (server.dev(), server.ino()) != (system.dev(), system.ino()) {
+        return None;
+    }
+    let args = fs::read(format!("/proc/{expected}/cmdline")).ok()?;
+    let args: Vec<_> = args.split(|b| *b == 0).collect();
+    if args.contains(&b"-ac".as_slice())
+        || !args
+            .windows(2)
+            .any(|a| a == [b"-auth".as_slice(), auth.as_bytes()])
+        || !args
+            .windows(2)
+            .any(|a| a == [b"-nolisten".as_slice(), b"tcp".as_slice()])
+    {
+        return None;
+    }
+    // 只信任已经完成 X11 握手的本地连接，环境变量本身不能证明显示器身份。
+    let (conn, _) = RustConnection::connect(None).ok()?;
+    let mut peer = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: conn 在调用期间持有套接字，peer 与 len 是匹配的输出缓冲区。
+    let result = unsafe {
+        libc::getsockopt(
+            conn.stream().as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut peer as *mut libc::ucred).cast(),
+            &mut len,
+        )
+    };
+    (result == 0 && peer.pid == expected && peer.uid == uid).then_some(())
 }
 
 /// The screen savers the desktops run, by bus name and object: KDE and the
