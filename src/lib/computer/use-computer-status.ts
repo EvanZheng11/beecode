@@ -86,8 +86,6 @@ export function useComputerStatus(live: boolean) {
 
   useEffect(() => {
     if (!live) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- status fetch; refresh() flips the loading flag before awaiting
-    void refresh()
     const onFocus = () => void refresh()
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh()
@@ -98,6 +96,10 @@ export function useComputerStatus(live: boolean) {
     const subscription = subscribe(COMPUTER_STATE_EVENT, () => {
       if (!disposed) void refresh()
     }).catch(() => undefined)
+    // 先等监听生效，避免首次读取与订阅之间漏掉跨窗口停止事件。
+    void subscription.then(() => {
+      if (!disposed) void refresh()
+    })
     return () => {
       disposed = true
       void subscription.then((off) => off?.())

@@ -42,15 +42,20 @@ vi.mock("@/hooks/use-platform", () => ({
 }))
 
 const handlers = new Map<string, (p: unknown) => void>()
+let stateSubscription: Promise<void> | undefined
 vi.mock("@/lib/platform", () => ({
   isLocalDesktop: () => where.local,
-  subscribe: vi.fn((event: string, handler: (p: unknown) => void) => {
+  subscribe: vi.fn(async (event: string, handler: (p: unknown) => void) => {
+    if (event === "computer://state" && stateSubscription) {
+      await stateSubscription
+    }
     handlers.set(event, handler)
-    return Promise.resolve(() => {})
+    return () => {}
   }),
 }))
 
 import { ComputerSettingsSection } from "./computer-settings"
+import { subscribe } from "@/lib/platform"
 import enMessages from "@/i18n/messages/en.json"
 import {
   computerStatus,
@@ -120,6 +125,7 @@ function mount() {
 }
 
 beforeEach(() => {
+  stateSubscription = undefined
   vi.clearAllMocks()
   handlers.clear()
   mockGet.mockResolvedValue(record())
@@ -693,6 +699,41 @@ describe("ComputerSettingsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Turn on" }))
     await waitFor(() => expect(mockSetAutoShare).toHaveBeenCalledWith(true))
     await waitFor(() => expect(toggle).toBeChecked())
+  })
+
+  it("sees a stop during subscription setup without waiting for focus", async () => {
+    let ready!: () => void
+    stateSubscription = new Promise<void>((resolve) => {
+      ready = resolve
+    })
+    mockGet.mockResolvedValue(record({ autoShareAll: true }))
+    const status = {
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: true,
+      autoSharePaused: false,
+    } as const
+    mockStatus.mockResolvedValue({ ...status, shared: [] })
+    mount()
+    await waitFor(() =>
+      expect(subscribe).toHaveBeenCalledWith(
+        "computer://state",
+        expect.any(Function)
+      )
+    )
+    mockStatus.mockResolvedValue({
+      ...status,
+      shared: [],
+      autoSharePaused: true,
+      autoShareEpoch: 9,
+    })
+    await act(async () => ready())
+    expect(
+      await screen.findByRole("button", { name: "Resume auto-share" })
+    ).toBeEnabled()
   })
 
   it("resumes a paused session without writing the persistent grant", async () => {
