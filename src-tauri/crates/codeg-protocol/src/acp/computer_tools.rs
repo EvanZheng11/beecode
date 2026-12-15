@@ -3,7 +3,7 @@
 //! `computer_verify`, and the actions `computer_click`, `computer_drag`,
 //! `computer_scroll`, `computer_type`, `computer_press_key`,
 //! `computer_hold_key`, `computer_set_value`, `computer_restore`,
-//! `computer_invoke_menu`) carried by codeg-mcp.
+//! `computer_invoke_menu`, `computer_batch`) carried by codeg-mcp.
 //!
 //! The same split as the browser tools: nothing here decides whether a window
 //! may be read. That is `crate::computer::agent` and the target table, and it
@@ -569,6 +569,79 @@ impl ComputerActOutcome {
     }
 }
 
+pub const MAX_BATCH_ACTIONS: usize = 16;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComputerBatchRequest {
+    pub actions: Vec<ComputerActRequest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<ActDelivery>,
+    #[serde(default)]
+    pub return_state: bool,
+}
+
+impl ComputerBatchRequest {
+    /// 在分派前校验批次范围。服务仍须逐步复查窗口授权和引用。
+    pub fn validate(&self, target_id: &str) -> Result<(), String> {
+        use crate::computer::targets::SCREEN_TARGET_ID;
+        use ComputerActRequest::*;
+
+        if target_id.trim().is_empty() || target_id.trim() == SCREEN_TARGET_ID {
+            return Err("A batch requires one window target.".into());
+        }
+        if !(1..=MAX_BATCH_ACTIONS).contains(&self.actions.len()) {
+            return Err(format!("A batch requires 1 to {MAX_BATCH_ACTIONS} actions."));
+        }
+        let mut generation = None;
+        for (index, action) in self.actions.iter().enumerate() {
+            let current = match action {
+                Click { target, .. } => Some(target.generation()),
+                Scroll { target, .. } => target.as_ref().map(|t| t.generation()),
+                Type { target, .. } | SetValue { target, .. } => Some(target.generation.as_str()),
+                Key { target, repeat: 1, .. } => target.as_ref().map(|t| t.generation.as_str()),
+                _ => return Err(format!("Action {} is unsupported in a batch.", index + 1)),
+            };
+            if let Some(current) = current {
+                if current.trim().is_empty() || generation.is_some_and(|value| value != current) {
+                    return Err(format!(
+                        "Action {} must use the shared generation.",
+                        index + 1
+                    ));
+                }
+                generation = Some(current);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputerBatchOutcome {
+    pub target_id: String,
+    // 按请求顺序返回尝试过的动作，包括导致停止的那一步。
+    pub results: Vec<ComputerActOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<ComputerSnapshotOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl ComputerBatchOutcome {
+    pub fn refused(target_id: &str, error: &str, note: impl Into<String>) -> Self {
+        Self {
+            target_id: target_id.to_string(),
+            results: Vec::new(),
+            snapshot: None,
+            error: Some(error.to_string()),
+            note: Some(note.into()),
+        }
+    }
+}
+
 /// What `computer_screenshot` answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -726,6 +799,10 @@ pub trait ComputerToolAccess: Send + Sync {
         request: ComputerActRequest,
         delivery: Option<ActDelivery>,
     ) -> ComputerActOutcome;
+
+    async fn batch(&self, target_id: &str, _request: ComputerBatchRequest) -> ComputerBatchOutcome {
+        ComputerBatchOutcome::refused(target_id, ERROR_UNAVAILABLE, NO_DESKTOP_NOTE)
+    }
 
     /// Start an installed application — by its key, or by its name — in the
     /// background. Its windows are not shared by it.
