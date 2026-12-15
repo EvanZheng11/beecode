@@ -86,6 +86,7 @@ import {
   computerShareScreen,
   computerShareWindow,
   computerShareWindows,
+  computerStop,
   computerWindowThumbnail,
 } from "@/lib/computer/computer-api"
 import {
@@ -165,6 +166,7 @@ function WindowTile({
   level,
   viaApp,
   viaScreen,
+  autoSharing = false,
   pending,
   disabled,
   pictures,
@@ -176,6 +178,8 @@ function WindowTile({
   viaApp: boolean
   /** Shared with the entire screen: its level is the screen's. */
   viaScreen: boolean
+  /** 自动共享生效中：隐藏会被下次刷新覆盖的逐窗降级控件。 */
+  autoSharing?: boolean
   /** The level a change on its way for this window is going to. */
   pending: GrantLevel | null
   disabled: boolean
@@ -184,6 +188,7 @@ function WindowTile({
   onLevel: (next: GrantLevel) => void
 }) {
   const t = useTranslations("ComputerUse.picker")
+  const tComputer = useTranslations("ComputerUse")
   const appName = w.appName || t("unnamedApp")
   return (
     <div
@@ -220,13 +225,30 @@ function WindowTile({
             {w.title || t("untitled")}
           </p>
         </div>
-        <LevelControl
-          label={t("levelLabel", { app: appName })}
-          level={level}
-          pending={pending}
-          disabled={disabled || viaApp || viaScreen}
-          onLevel={onLevel}
-        />
+        {autoSharing ? (
+          <p
+            className={cn(
+              "text-2xs font-medium",
+              level === "control"
+                ? "text-tone-danger"
+                : level === "read"
+                  ? "text-primary-text"
+                  : "text-muted-foreground"
+            )}
+          >
+            {level === "none"
+              ? t("levelNone")
+              : tComputer(`level.${level === "control" ? "control" : "read"}`)}
+          </p>
+        ) : (
+          <LevelControl
+            label={t("levelLabel", { app: appName })}
+            level={level}
+            pending={pending}
+            disabled={disabled || viaApp || viaScreen}
+            onLevel={onLevel}
+          />
+        )}
       </div>
     </div>
   )
@@ -415,9 +437,13 @@ export function ComputerWindowPicker({
   const {
     status,
     error: permissionError,
+    refresh: refreshStatus,
     request,
     requesting,
   } = useComputerStatus(open && computerAvailable())
+  const autoShareAll = status?.autoShareAll === true
+  const autoSharePaused = status?.autoSharePaused === true
+  const autoSharing = autoShareAll && !autoSharePaused
   const permissions = status?.permissions
   const screenRecording = permissions?.required
     ? permissions.screenRecording
@@ -530,8 +556,14 @@ export function ComputerWindowPicker({
     setError(null)
     setNotice(null)
     try {
-      await computerRevokeAll()
-      setComputerSharedSince([], mark)
+      if (autoSharing) {
+        await computerStop()
+        setComputerSharedSince([], mark)
+        await refreshStatus()
+      } else {
+        await computerRevokeAll()
+        setComputerSharedSince([], mark)
+      }
     } catch (e) {
       setError(toErrorMessage(e))
     } finally {
@@ -619,7 +651,7 @@ export function ComputerWindowPicker({
             )}
           </p>
           <div className="flex items-center gap-1.5">
-            {anyShared && (
+            {(anyShared || autoSharing) && (
               <Button
                 size="sm"
                 variant="destructive"
@@ -629,33 +661,37 @@ export function ComputerWindowPicker({
                 {t("stopSharingAll")}
               </Button>
             )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={changing || screenShared || shareable.length === 0}
-                >
-                  {bulk ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <Layers className="size-3.5" />
-                  )}
-                  {t("shareAll")}
-                  <ChevronDown className="size-3 opacity-60" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-56">
-                <DropdownMenuItem onSelect={() => void shareAll("read")}>
-                  <Eye className="size-3.5" />
-                  {t("shareAllRead")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void shareAll("control")}>
-                  <MousePointerClick className="size-3.5" />
-                  {t("shareAllControl")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {!autoSharing && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      changing || screenShared || shareable.length === 0
+                    }
+                  >
+                    {bulk ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Layers className="size-3.5" />
+                    )}
+                    {t("shareAll")}
+                    <ChevronDown className="size-3 opacity-60" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-56">
+                  <DropdownMenuItem onSelect={() => void shareAll("read")}>
+                    <Eye className="size-3.5" />
+                    {t("shareAllRead")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void shareAll("control")}>
+                    <MousePointerClick className="size-3.5" />
+                    {t("shareAllControl")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             <Button
               size="icon-sm"
               variant="ghost"
@@ -669,8 +705,24 @@ export function ComputerWindowPicker({
           </div>
         </div>
 
-        {(screenRecording === false || error || notice) && (
+        {(autoSharing ||
+          (autoShareAll && autoSharePaused) ||
+          screenRecording === false ||
+          error ||
+          notice) && (
           <div className="space-y-2 px-6 pb-3">
+            {autoSharing && (
+              <div className="rounded-xl border border-primary/20 bg-primary-soft px-3 py-2 text-xs text-primary-text">
+                {t("autoShareActive")}
+              </div>
+            )}
+
+            {autoShareAll && autoSharePaused && (
+              <div className="rounded-xl border border-tone-warning/30 bg-tone-warning/10 px-3 py-2 text-xs text-tone-warning">
+                {t("autoSharePaused")}
+              </div>
+            )}
+
             {screenRecording === false && (
               <div className="flex items-center gap-2.5 rounded-xl border border-tone-warning/30 bg-tone-warning/5 px-3 py-2">
                 <TriangleAlert className="size-4 shrink-0 text-tone-warning" />
@@ -755,31 +807,33 @@ export function ComputerWindowPicker({
                             {t("count", { count: group.windows.length })}
                           </span>
                         </p>
-                        <div
-                          className="flex items-center gap-2"
-                          title={t("wholeAppHint", { app: group.appName })}
-                        >
-                          <span className="text-2xs text-muted-foreground">
-                            {t("wholeApp")}
-                          </span>
-                          <div className="w-48">
-                            <LevelControl
-                              label={t("appLevelLabel", {
-                                app: group.appName,
-                              })}
-                              level={app.level}
-                              pending={
-                                busyApp?.key === group.key
-                                  ? busyApp.level
-                                  : null
-                              }
-                              disabled={changing || screenShared}
-                              onLevel={(next) =>
-                                void setAppLevel(group, app.appId, next)
-                              }
-                            />
+                        {!autoSharing && (
+                          <div
+                            className="flex items-center gap-2"
+                            title={t("wholeAppHint", { app: group.appName })}
+                          >
+                            <span className="text-2xs text-muted-foreground">
+                              {t("wholeApp")}
+                            </span>
+                            <div className="w-48">
+                              <LevelControl
+                                label={t("appLevelLabel", {
+                                  app: group.appName,
+                                })}
+                                level={app.level}
+                                pending={
+                                  busyApp?.key === group.key
+                                    ? busyApp.level
+                                    : null
+                                }
+                                disabled={changing || screenShared}
+                                onLevel={(next) =>
+                                  void setAppLevel(group, app.appId, next)
+                                }
+                              />
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                       <div className={GRID}>
                         {group.windows.map((w) => (
@@ -789,6 +843,7 @@ export function ComputerWindowPicker({
                             level={levelOf(w)}
                             viaApp={stateOf(w).wholeApp}
                             viaScreen={stateOf(w).wholeScreen}
+                            autoSharing={autoSharing}
                             pending={
                               busy?.targetId === w.targetId ? busy.level : null
                             }

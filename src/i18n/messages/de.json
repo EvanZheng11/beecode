@@ -6241,7 +6241,7 @@
     "refresh": "Aktualisieren",
     "tooltipShared": "Computernutzung · {count, plural, one {# Fenster freigegeben} other {# Fenster freigegeben}}",
     "stop": "Freigabe beenden",
-    "stopHint": "Beendet sofort die Freigabe aller Fenster und bricht ab, was Agenten gerade tun. Gib ein Fenster erneut frei, wenn sie weitermachen sollen.",
+    "stopHint": "Teilen aller Fenster jetzt beenden und laufende Agenten-Aktionen abbrechen. Wenn automatisches Teilen aktiv ist, bleibt es für diese Sitzung pausiert, bis Sie es fortsetzen oder manuell teilen.",
     "indicator": {
       "actOne": "Agenten können in {app} handeln",
       "actMany": "Agenten können in {count, plural, one {# Fenster} other {# Fenstern}} handeln",
@@ -6325,7 +6325,7 @@
     },
     "picker": {
       "title": "Ein Fenster für Agenten freigeben",
-      "description": "Agenten in jeder Unterhaltung können die Fenster lesen, die du freigibst, und in denen klicken und tippen, in denen du sie handeln lässt. Eine Freigabe endet, wenn du sie beendest, das Fenster geschlossen wird oder es so lange ungenutzt bleibt wie in den Einstellungen festgelegt.",
+      "description": "Agenten in jedem Gespräch können geteilte Fenster lesen und in freigegebenen Fenstern klicken und tippen. Im manuellen Modus endet das Teilen, wenn Sie es stoppen, das Fenster schließen oder die in den Einstellungen festgelegte Zeit verstreicht.",
       "count": "{count, plural, one {# Fenster} other {# Fenster}}",
       "sharedCount": "{count, plural, one {# freigegeben} other {# freigegeben}}",
       "loading": "Fenster werden geladen …",
@@ -6363,7 +6363,9 @@
       "skipped": "{count, plural, one {# Fenster konnte nicht freigegeben werden; es wurde vielleicht geschlossen.} other {# Fenster konnten nicht freigegeben werden; sie wurden vielleicht geschlossen.}}",
       "unshareable": "{count, plural, one {# Fenster lässt sich nicht freigeben} other {# Fenster lassen sich nicht freigeben}}",
       "noneShareable": "Keines dieser Fenster lässt sich freigeben.",
-      "codegWhy": "Fenster von BeeCode werden nie freigegeben: Ein Agent, der BeeCode bedienen könnte, könnte seine eigenen Anfragen genehmigen oder sich weitere Fenster freigeben. Dasselbe gilt für andere BeeCode-Instanzen."
+      "codegWhy": "Fenster von BeeCode werden nie freigegeben: Ein Agent, der BeeCode bedienen könnte, könnte seine eigenen Anfragen genehmigen oder sich weitere Fenster freigeben. Dasselbe gilt für andere BeeCode-Instanzen.",
+      "autoShareActive": "Automatisches Teilen aller verfügbaren Fenster ist aktiv: Geeignete Fenster werden automatisch zum Lesen und Steuern freigegeben. Einzelne Fenster- und App-Schalter sind deaktiviert; pausieren Sie über Teilen beenden oder ändern Sie dies in den Einstellungen.",
+      "autoSharePaused": "Automatisches Teilen aller verfügbaren Fenster ist für diesen Lauf pausiert. Sie können Fenster manuell teilen oder das automatische Teilen in der Statusleiste oder den Einstellungen fortsetzen."
     },
     "settings": {
       "pageTitle": "Computernutzung",
@@ -6405,7 +6407,7 @@
       "description": "Wie lange ein Fenster freigegeben bleibt, welche Apps nie freigegeben werden, das Tastenkürzel und die schwebende Leiste, die alle Freigaben auf einmal beenden, und ob Agenten ein Fenster nach vorn holen dürfen, um darin zu handeln.",
       "ttl": {
         "label": "Freigabe ungenutzter Fenster beenden nach",
-        "hint": "Ein freigegebenes Fenster wird nicht mehr geteilt, wenn es so lange kein Agent gelesen hat.",
+        "hint": "Gilt nur für manuelles Teilen: Ein manuell geteiltes Fenster wird nicht mehr geteilt, wenn kein Agent es so lange gelesen hat.",
         "minutes": "{minutes} Minuten",
         "never": "Nie (bis ich sie beende)"
       },
@@ -6460,14 +6462,14 @@
       },
       "delivery": {
         "label": "Standard-Eingabemodus",
-        "hint": "Wie Klicks, Scrollen, Texteingabe und Tasten von Agenten ein Fenster erreichen, wenn sie nichts anderes verlangen. Hintergrund lässt das Fenster, wo es ist, und Maus und Tastatur dir; Vordergrund holt das Fenster für jede Aktion nach vorn.",
-        "hintOff": "Immer Hintergrund, solange Agenten keine Fenster nach vorn holen dürfen.",
+        "hint": "Wie Klicks, Scrollen, Tippen und Tasten ein Fenster erreichen, wenn Agenten nichts anderes angeben. Hintergrund (Hintergrund zuerst): nutzt zuerst Elementreferenzen und direkte Wertzuweisung und holt nur in den Vordergrund, wenn erlaubt und nachweislich unzugestellt; Vordergrund: holt das Fenster für unterstützte Aktionen nach vorn.",
+        "hintOff": "Reiner Hintergrundmodus: Wenn Fenster nicht in den Vordergrund geholt werden dürfen, bleiben Aktionen im Hintergrund; reine Vordergrund-Eingaben, Menüs, Linux-Fensterwiederherstellung und Ganzbild-Klicks werden ohne stilles Umschalten abgelehnt.",
         "background": "Hintergrund",
         "foreground": "Vordergrund"
       },
       "launch": {
         "label": "Agenten Anwendungen öffnen und Fenster verschieben lassen",
-        "hint": "Ist dies aktiv, darf ein Agent eine installierte Anwendung im Hintergrund starten – nie BeeCode oder eine der nie freigegebenen – und ein Fenster, in dem er handeln darf, verschieben oder in der Größe ändern. Das Starten einer Anwendung gibt keines ihrer Fenster frei: Das entscheidest weiterhin du."
+        "hint": "Wenn aktiviert, kann ein Agent eine installierte App im Hintergrund starten (niemals BeeCode oder Apps auf der Nie-teilen-Liste) und ein zur Steuerung freigegebenes Fenster verschieben oder skalieren. Im manuellen Modus werden dabei keine Fenster geteilt; bei aktivem automatischem Teilen werden neue geeignete Fenster beim nächsten Auflisten freigegeben."
       },
       "clipboard": {
         "label": "Agenten die Zwischenablage nutzen lassen",
@@ -6482,7 +6484,27 @@
       "saving": "Wird gespeichert …",
       "saved": "Einstellungen zur Computernutzung gespeichert",
       "saveFailed": "Einstellungen zur Computernutzung konnten nicht gespeichert werden",
-      "loadFailed": "Laden fehlgeschlagen: {detail}"
+      "loadFailed": "Laden fehlgeschlagen: {detail}",
+      "autoShareAll": {
+        "label": "Alle verfügbaren Fenster automatisch teilen",
+        "hint": "Wenn aktiviert, erhalten alle geeigneten Apps auf diesem Computer — einschließlich später geöffneter Fenster — automatisch Lese- und Steuerungszugriff ohne Einzelabfrage (ausgenommen BeeCode und die Nie-teilen-Liste). Das Beenden des Teilens pausiert es nur für diesen Lauf; ein Neustart von BeeCode aktiviert es gemäß dieser Einstellung wieder. Solange der Hauptschalter aus ist, sind alle Freigaben inaktiv.",
+        "confirmTitle": "Automatisches Teilen für alle verfügbaren Fenster aktivieren?",
+        "confirmDescription": "Alle geeigneten Anwendungen auf diesem Computer — aktuelle und künftig geöffnete Fenster — erhalten automatisch Lese- und Steuerungszugriff für jede Sitzung mit Computer-Werkzeugen, bis Sie dies ausschalten oder das Teilen beenden (BeeCode und die Nie-teilen-Liste bleiben ausgeschlossen).",
+        "confirmAction": "Aktivieren",
+        "cancel": "Abbrechen",
+        "saveFailed": "Einstellung für automatisches Teilen konnte nicht aktualisiert werden",
+        "activeNotice": "Automatisches Teilen ist aktiv: Geeignete Fenster werden beim Auflisten durch Agenten automatisch freigegeben.",
+        "pausedNotice": "Automatisches Teilen ist für diesen Lauf pausiert (z. B. nach Teilen beenden). Ein Neustart aktiviert es wieder, oder Sie können es jetzt fortsetzen bzw. ausschalten.",
+        "disabledMasterNotice": "Der Hauptschalter für Computerbedienung ist ausgeschaltet; alle Freigaben und automatischen Berechtigungen sind inaktiv.",
+        "resume": "Automatisches Teilen fortsetzen",
+        "stop": "Teilen beenden & pausieren"
+      }
+    },
+    "autoShare": {
+      "active": "Alle verfügbaren Fenster werden automatisch geteilt",
+      "paused": "Automatisches Teilen für diesen Lauf pausiert (Neustart aktiviert es wieder oder jetzt fortsetzen)",
+      "resume": "Automatisches Teilen fortsetzen",
+      "resumeFailed": "Automatisches Teilen konnte nicht fortgesetzt werden"
     }
   },
   "LogsSettings": {

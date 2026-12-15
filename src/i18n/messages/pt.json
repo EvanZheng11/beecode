@@ -6241,7 +6241,7 @@
     "refresh": "Atualizar",
     "tooltipShared": "Uso do computador · {count, plural, one {# janela compartilhada} other {# janelas compartilhadas}}",
     "stop": "Parar de compartilhar",
-    "stopHint": "Para de compartilhar todas as janelas agora e interrompe o que os agentes estiverem fazendo. Compartilhe uma janela de novo quando quiser que continuem.",
+    "stopHint": "Parar de compartilhar todas as janelas agora e interromper o que os agentes estiverem fazendo. Se o compartilhamento automático estiver ativado, ele fica pausado nesta execução até você retomar ou compartilhar manualmente.",
     "indicator": {
       "actOne": "Os agentes podem agir em {app}",
       "actMany": "Os agentes podem agir em {count, plural, one {# janela} other {# janelas}}",
@@ -6325,7 +6325,7 @@
     },
     "picker": {
       "title": "Compartilhar uma janela com os agentes",
-      "description": "Os agentes de qualquer conversa podem ler as janelas que você compartilhar, e clicar e digitar naquelas em que você deixar que ajam. O compartilhamento termina quando você o interrompe, a janela fecha ou fica sem uso pelo tempo definido nos ajustes.",
+      "description": "Agentes em qualquer conversa podem ler as janelas compartilhadas e clicar ou digitar nas que você permitir controlar. No modo manual, o compartilhamento termina ao parar, fechar a janela ou atingir o tempo limite nas Configurações.",
       "count": "{count, plural, one {# janela} other {# janelas}}",
       "sharedCount": "{count, plural, one {# compartilhada} other {# compartilhadas}}",
       "loading": "Carregando janelas…",
@@ -6363,7 +6363,9 @@
       "skipped": "{count, plural, one {# janela não pôde ser compartilhada; talvez tenha sido fechada.} other {# janelas não puderam ser compartilhadas; talvez tenham sido fechadas.}}",
       "unshareable": "{count, plural, one {# janela não pode ser compartilhada} other {# janelas não podem ser compartilhadas}}",
       "noneShareable": "Nenhuma destas janelas pode ser compartilhada.",
-      "codegWhy": "As janelas do BeeCode nunca são compartilhadas: um agente que pudesse operar o BeeCode poderia aprovar os próprios pedidos ou compartilhar mais janelas consigo mesmo. O mesmo vale para outras cópias do BeeCode."
+      "codegWhy": "As janelas do BeeCode nunca são compartilhadas: um agente que pudesse operar o BeeCode poderia aprovar os próprios pedidos ou compartilhar mais janelas consigo mesmo. O mesmo vale para outras cópias do BeeCode.",
+      "autoShareActive": "O compartilhamento automático de todas as janelas disponíveis está ativo: janelas elegíveis são compartilhadas automaticamente para leitura e controle. Controles por janela e por aplicativo ficam desabilitados; use Parar compartilhamento para pausar ou altere nas Configurações.",
+      "autoSharePaused": "O compartilhamento automático está pausado nesta execução. Você pode compartilhar janelas manualmente ou retomar pela barra de status ou Configurações."
     },
     "settings": {
       "pageTitle": "Uso do computador",
@@ -6405,7 +6407,7 @@
       "description": "Por quanto tempo uma janela continua compartilhada, quais apps nunca são compartilhados, o atalho e a barra flutuante que param todo o compartilhamento de uma vez, e se os agentes podem trazer uma janela para a frente para agir nela.",
       "ttl": {
         "label": "Parar de compartilhar janelas sem uso após",
-        "hint": "Uma janela compartilhada deixa de ser compartilhada quando nenhum agente a lê por esse tempo.",
+        "hint": "Aplica-se apenas ao compartilhamento manual: uma janela compartilhada manualmente deixa de ser compartilhada se nenhum agente a ler por esse tempo.",
         "minutes": "{minutes} minutos",
         "never": "Nunca (até eu parar)"
       },
@@ -6460,14 +6462,14 @@
       },
       "delivery": {
         "label": "Modo de entrada padrão",
-        "hint": "Como cliques, rolagem, digitação e teclas dos agentes chegam a uma janela quando eles não pedem um nem outro. Segundo plano deixa a janela onde está e o ponteiro e o teclado com você; Primeiro plano traz a janela para a frente a cada ação.",
-        "hintOff": "Sempre Segundo plano enquanto os agentes não puderem trazer janelas para a frente.",
+        "hint": "Como cliques, rolagens, digitação e teclas chegam à janela quando o agente não especifica. Segundo plano (segundo plano primeiro): usa referências de elementos e definição direta primeiro, trazendo à frente só se permitido e confirmado não entregue; Primeiro plano: traz a janela à frente nas ações suportadas.",
+        "hintOff": "Modo somente segundo plano: quando não é permitido trazer janelas à frente, as ações permanecem em segundo plano e entradas em primeiro plano, menus obrigatórios, restauração no Linux e cliques na tela inteira são recusados sem alternância silenciosa.",
         "background": "Segundo plano",
         "foreground": "Primeiro plano"
       },
       "launch": {
         "label": "Permitir que os agentes abram aplicativos e movam janelas",
-        "hint": "Com isto ativado, um agente pode iniciar em segundo plano um aplicativo instalado — nunca o BeeCode nem um dos aplicativos nunca compartilhados — e mover ou redimensionar uma janela em que você o deixa agir. Iniciar um aplicativo não compartilha nenhuma das janelas dele: isso continua sendo decisão sua."
+        "hint": "Com isto ativado, um agente pode iniciar um aplicativo instalado em segundo plano (nunca o BeeCode ou os da lista de nunca compartilhar) e mover ou redimensionar uma janela permitida. No modo manual, iniciar um aplicativo não compartilha suas janelas; com compartilhamento automático ativado, novas janelas elegíveis são compartilhadas na próxima listagem."
       },
       "clipboard": {
         "label": "Permitir que os agentes usem a área de transferência",
@@ -6482,7 +6484,27 @@
       "saving": "Salvando…",
       "saved": "Ajustes de uso do computador salvos",
       "saveFailed": "Falha ao salvar os ajustes de uso do computador",
-      "loadFailed": "Falha ao carregar: {detail}"
+      "loadFailed": "Falha ao carregar: {detail}",
+      "autoShareAll": {
+        "label": "Compartilhar automaticamente todas as janelas disponíveis",
+        "hint": "Quando ativado, todos os aplicativos elegíveis neste computador — incluindo janelas abertas depois — recebem acesso automático de leitura e controle sem confirmação por janela (exceto o BeeCode e a lista de nunca compartilhar). Parar o compartilhamento pausa apenas nesta execução; reiniciar o BeeCode retoma esta preferência. Enquanto o botão principal estiver desligado, todo compartilhamento fica inativo.",
+        "confirmTitle": "Ativar compartilhamento automático de todas as janelas disponíveis?",
+        "confirmDescription": "Todos os aplicativos elegíveis neste computador — janelas atuais e futuras — receberão automaticamente acesso de leitura e controle para todas as sessões com ferramentas de computador até você desativar ou parar o compartilhamento (BeeCode e a lista de nunca compartilhar continuam excluídos).",
+        "confirmAction": "Ativar",
+        "cancel": "Cancelar",
+        "saveFailed": "Falha ao atualizar o compartilhamento automático",
+        "activeNotice": "Compartilhamento automático ativo: janelas elegíveis são concedidas automaticamente quando agentes listam janelas.",
+        "pausedNotice": "Compartilhamento automático pausado nesta execução (por exemplo, após Parar compartilhamento). Reiniciar o BeeCode reativará, ou você pode retomar agora ou desligar.",
+        "disabledMasterNotice": "O botão principal do uso do computador está desligado; todo compartilhamento está inativo.",
+        "resume": "Retomar compartilhamento automático",
+        "stop": "Parar e pausar"
+      }
+    },
+    "autoShare": {
+      "active": "Compartilhando automaticamente todas as janelas disponíveis",
+      "paused": "Compartilhamento automático pausado nesta execução (reiniciar retoma, ou retome agora)",
+      "resume": "Retomar compartilhamento automático",
+      "resumeFailed": "Falha ao retomar o compartilhamento automático"
     }
   },
   "LogsSettings": {

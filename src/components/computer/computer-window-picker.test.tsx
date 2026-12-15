@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -26,6 +33,7 @@ const api = vi.hoisted(() => ({
   computerShareWindows:
     vi.fn<(ids: string[], level: string) => Promise<ShareManyResult>>(),
   computerRevokeAll: vi.fn(async () => {}),
+  computerStop: vi.fn(async () => {}),
   computerWindowThumbnail: vi.fn(async () => null),
   computerStatus: vi.fn<() => Promise<ComputerStatus>>(),
   computerRequestPermission: vi.fn(async () => ({
@@ -610,3 +618,52 @@ async function openMenu(trigger: Element) {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
+
+describe("ComputerWindowPicker auto-share mode", () => {
+  it("hides per-window/per-app controls and share-all when auto-share is active, and stops via computerStop", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    const w1 = window("control")
+    setComputerShared([sharedOf(w1, "control")])
+    api.computerListShareableWindows.mockResolvedValue([w1])
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: true,
+      autoSharePaused: false,
+    })
+
+    mount()
+    expect(
+      await screen.findByText(/Auto-share all available windows is active/i)
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Share all/i })).toBeNull()
+    expect(
+      screen.queryByRole("group", { name: "What agents may do with TextEdit" })
+    ).toBeNull()
+
+    const stopBtn = screen.getByRole("button", { name: "Stop sharing all" })
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(api.computerStop).toHaveBeenCalledTimes(1))
+    expect(api.computerRevokeAll).not.toHaveBeenCalled()
+  })
+
+  it("shows paused notice and keeps manual controls when auto-share is paused", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    const w1 = window("none")
+    api.computerListShareableWindows.mockResolvedValue([w1])
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: true,
+      autoSharePaused: true,
+    })
+
+    mount()
+    expect(
+      await screen.findByText(
+        /Auto-share all available windows is paused for this run/i
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("group", { name: "What agents may do with TextEdit" })
+    ).toBeInTheDocument()
+  })
+})

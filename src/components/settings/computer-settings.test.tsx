@@ -13,6 +13,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("@/lib/computer/computer-api", () => ({
   getComputerToolsSettings: vi.fn(),
   setComputerToolsPreferences: vi.fn(),
+  setComputerAutoShareAll: vi.fn(),
+  computerStop: vi.fn(async () => {}),
+  computerStatus: vi.fn(),
   computerAvailable: vi.fn(() => true),
   useComputerAvailable: vi.fn(() => true),
   computerServerPlatform: vi.fn(() => where.serverPlatform),
@@ -49,14 +52,20 @@ vi.mock("@/lib/platform", () => ({
 import { ComputerSettingsSection } from "./computer-settings"
 import enMessages from "@/i18n/messages/en.json"
 import {
+  computerStatus,
+  computerStop,
   computerStopKeyStatus,
   getComputerToolsSettings,
+  setComputerAutoShareAll,
   setComputerToolsPreferences,
 } from "@/lib/computer/computer-api"
 import type { ComputerToolsSettings, DefaultBlock } from "@/lib/computer/types"
 
 const mockGet = vi.mocked(getComputerToolsSettings)
 const mockSet = vi.mocked(setComputerToolsPreferences)
+const mockSetAutoShare = vi.mocked(setComputerAutoShareAll)
+const mockStop = vi.mocked(computerStop)
+const mockStatus = vi.mocked(computerStatus)
 const mockStopKey = vi.mocked(computerStopKeyStatus)
 
 const DEFAULT_KEY = "Control+Alt+Escape"
@@ -648,5 +657,101 @@ describe("ComputerSettingsSection", () => {
     expect(mode()).toHaveTextContent("Background")
     fireEvent.click(front)
     expect(mode()).toHaveTextContent("Foreground")
+  })
+
+  it("requires confirmation before enabling auto-share all, and cancel does not write", async () => {
+    mount()
+    const toggle = await screen.findByRole("switch", {
+      name: "Automatically share all available windows",
+    })
+    await waitFor(() => expect(toggle).not.toBeDisabled())
+    expect(toggle).not.toBeChecked()
+
+    fireEvent.click(toggle)
+    expect(
+      screen.getByText("Turn on auto-share for all available windows?")
+    ).toBeInTheDocument()
+    expect(mockSetAutoShare).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(mockSetAutoShare).not.toHaveBeenCalled()
+    expect(toggle).not.toBeChecked()
+
+    mockSetAutoShare.mockResolvedValueOnce(record({ autoShareAll: true }))
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: true,
+      autoSharePaused: false,
+    })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }))
+    await waitFor(() => expect(mockSetAutoShare).toHaveBeenCalledWith(true))
+    await waitFor(() => expect(toggle).toBeChecked())
+  })
+
+  it("shows paused state and resumes by turning auto-share off then on", async () => {
+    mockGet.mockResolvedValue(record({ autoShareAll: true }))
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: true,
+      autoSharePaused: true,
+    })
+    mount()
+    const resumeBtn = await screen.findByRole("button", {
+      name: "Resume auto-share",
+    })
+    mockSetAutoShare
+      .mockResolvedValueOnce(record({ autoShareAll: false }))
+      .mockResolvedValueOnce(record({ autoShareAll: true }))
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: true,
+      autoSharePaused: false,
+    })
+    fireEvent.click(resumeBtn)
+    await waitFor(() => expect(mockSetAutoShare).toHaveBeenCalledTimes(2))
+    expect(mockSetAutoShare.mock.calls).toEqual([[false], [true]])
+  })
+
+  it("stops and pauses auto-share from settings and hides auto-share on remote/web", async () => {
+    mockGet.mockResolvedValue(record({ autoShareAll: true }))
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: true,
+      autoSharePaused: false,
+    })
+    const { unmount } = mount()
+    const stopBtn = await screen.findByRole("button", {
+      name: "Stop sharing & pause",
+    })
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(mockStop).toHaveBeenCalledTimes(1))
+    unmount()
+
+    where.local = false
+    where.serverPlatform = "windows"
+    mount()
+    await screen.findByRole("switch", { name: "Let agents use the clipboard" })
+    expect(
+      screen.queryByRole("switch", {
+        name: "Automatically share all available windows",
+      })
+    ).toBeNull()
   })
 })
