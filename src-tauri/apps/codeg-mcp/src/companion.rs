@@ -8568,8 +8568,11 @@ mod tests {
 
     #[tokio::test]
     async fn computer_batch_rejects_invalid_steps_before_broker_dispatch() {
-        let valid = json!({"action": "click", "ref": 15});
+        let valid = json!({"action": "set_value", "ref": 15, "value": "example"});
         for invalid in [
+            json!({"action": "click", "ref": 15, "count": 2, "modifiers": ["shift"]}),
+            json!({"action": "scroll", "direction": "down", "amount": 26}),
+            json!({"action": "click", "ref": 15, "submit": true}),
             json!({"action": "batch", "actions": []}),
             json!({"action": "click", "ref": 15, "targetId": "w9"}),
             json!({"action": "click", "ref": 15, "generation": "9.9"}),
