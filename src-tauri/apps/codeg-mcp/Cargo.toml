@@ -15,6 +15,8 @@ name = "codeg-mcp"
 path = "src/main.rs"
 
 [dependencies]
+base64 = { workspace = true }
+image = { workspace = true }
 codeg-base = { workspace = true }
 codeg-protocol = { workspace = true }
 futures-util = { workspace = true }
