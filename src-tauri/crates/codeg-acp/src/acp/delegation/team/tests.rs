@@ -693,6 +693,7 @@ async fn terminal_cancel_holds_queued_switch_until_teardown_and_live_connection_
         let cancel = tokio::spawn({
             let broker = broker.clone();
             let call = call.clone();
+            let attempt = attempt.clone();
             async move {
                 match entry {
                     "task" => {
@@ -716,7 +717,10 @@ async fn terminal_cancel_holds_queued_switch_until_teardown_and_live_connection_
             .await
             .unwrap()
             .unwrap();
-        assert!(broker.team_call_live(Some(&call), None).await, "{entry}");
+        assert!(
+            broker.team_call_live(&attempt, Some(&call), None).await,
+            "{entry}"
+        );
         user(&broker, json!({"op":"get","conversationId":cid}))
             .await
             .unwrap();
@@ -766,6 +770,147 @@ async fn terminal_cancel_holds_queued_switch_until_teardown_and_live_connection_
         } else {
             assert_eq!(run.attempts[0].status, Phase::Canceled);
             assert_eq!(run.attempts[1].candidate, 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn startup_switch_and_configuration_fallback_wait_for_child_reap() {
+    use crate::acp::delegation::{
+        spawner::{TeamAccess, TeamLaunchOptions, TeamSetupError},
+        types::DelegationRequest,
+    };
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    for manual in [true, false] {
+        let db = Arc::new(fresh_in_memory_db().await);
+        let cid =
+            seed_conversation(&db, seed_folder(&db, "/project").await, AgentType::Codex).await;
+        let mock = Arc::new(MockSpawner::new());
+        let broker =
+            DelegationBroker::new(mock.clone(), Arc::new(DbDepthLookup { db: db.clone() }))
+                .with_remote_db(db.clone());
+        broker
+            .set_config(DelegationConfig {
+                enabled: true,
+                ..Default::default()
+            })
+            .await;
+        *mock.team_parent.lock().await = Some(("parent".into(), cid));
+        *mock.team_setup.lock().await = Some(if manual {
+            Ok(())
+        } else {
+            Err(TeamSetupError::CandidateUnavailable(
+                "测试候选不可用".into(),
+            ))
+        });
+        let pid = Arc::new(AtomicU32::new(123));
+        *mock.team_child_pid.lock().await = Some(pid.clone());
+        mock.queue_spawn(Ok("startup-child".into())).await;
+        let gate = mock.install_spawn_gate().await;
+
+        let mut r = run();
+        r.plan.tasks.truncate(1);
+        r.tasks.retain(|key, _| key == "T1");
+        r.settings.fallback = Fallback::Same;
+        let mut attempt = r.reserve().remove(0);
+        let switch = json!({"op":"switch","taskId":"T1","candidate":1,"runId":r.id,
+            "revision":r.revision,"conversationId":cid,"operationId":id()});
+        let saved = Session {
+            run: Some(r),
+            connection: "parent".into(),
+            ..Default::default()
+        };
+        write(&db.conn, &session_key(cid), &saved).await.unwrap();
+
+        let launch = tokio::spawn({
+            let broker = broker.clone();
+            let attempt_id = attempt.id.clone();
+            async move {
+                broker
+                    .start_team_delegation(
+                        DelegationRequest {
+                            parent_connection_id: "parent".into(),
+                            parent_conversation_id: cid,
+                            parent_tool_use_id: attempt_id.clone(),
+                            agent_type: AgentType::Codex,
+                            task: "正文不应入队".into(),
+                            working_dir: None,
+                            requested_working_dir: None,
+                            external_handle: Some(attempt_id),
+                            assistant: None,
+                            remote: None,
+                            asked: None,
+                        },
+                        TeamLaunchOptions {
+                            access: TeamAccess::Write,
+                            model: None,
+                            effort: None,
+                            config_values: Default::default(),
+                            strict_effort: false,
+                        },
+                    )
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while mock.spawn_args.lock().await.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        if manual {
+            user(&broker, switch).await.unwrap();
+        }
+        gate.send(()).unwrap();
+
+        let report = launch.await.unwrap();
+        assert_eq!(mock.disconnects.lock().await.as_slice(), &["startup-child"]);
+        assert!(mock.send_args.lock().await.is_empty());
+        assert!(report.task_id.is_none() && report.child_conversation_id.is_none());
+        let unavailable = report.error_code.as_deref() == Some("team_candidate_unavailable");
+        assert_eq!(unavailable, !manual);
+        assert!(broker.team_call_live(&attempt.id, None, None).await);
+        let saved: Session = read(&db.conn, &session_key(cid)).await.unwrap();
+        let mut run = saved.run.unwrap();
+        assert!(run.reserve().is_empty());
+
+        if manual {
+            // disconnect 已返回，旧进程 5 秒内仍未回收，换模转为人工核实。
+            scheduler::apply_report(&broker, &mut attempt, report).await;
+            assert_eq!(attempt.status, Phase::Uncertain);
+            run.attempts[0] = attempt.clone();
+            scheduler::finish(&mut run, &attempt, unavailable);
+            assert!(run.reserve().is_empty());
+            assert!(
+                scheduler::confirm_stopped(&broker, &mut run, "T1", &attempt.id)
+                    .await
+                    .is_err()
+            );
+            pid.store(0, Ordering::SeqCst);
+            scheduler::confirm_stopped(&broker, &mut run, "T1", &attempt.id)
+                .await
+                .unwrap();
+            assert!(run.reserve().is_empty());
+        } else {
+            // 配置错误仍可自动换模，但要等旧进程回收。
+            let mut apply = std::pin::pin!(scheduler::apply_report(&broker, &mut attempt, report));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), apply.as_mut())
+                    .await
+                    .is_err()
+            );
+            pid.store(0, Ordering::SeqCst);
+            apply.await;
+        }
+
+        if unavailable {
+            assert_eq!(attempt.status, Phase::Failed);
+            run.attempts[0] = attempt.clone();
+            scheduler::finish(&mut run, &attempt, unavailable);
+            assert_eq!(run.reserve()[0].candidate, 1);
         }
     }
 }

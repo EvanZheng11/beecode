@@ -79,7 +79,7 @@ use crate::acp::delegation::live_reply::{ChildLiveReplyLookup, NoopChildLiveRepl
 use crate::acp::delegation::meta_writer::{
     build_delegation_meta, is_synthetic_parent_tool_use_id, DelegationMetaWriter, NoopMetaWriter,
 };
-use crate::acp::delegation::spawner::{ConnectionSpawner, DelegationLink};
+use crate::acp::delegation::spawner::{ConnectionSpawner, DelegationLink, TeamChild, TeamSpawn};
 use crate::acp::delegation::types::{
     AgentDelegationDefaults, AssistantRef, BlockedKind, BlockedOn, DelegationAssistant,
     DelegationError, DelegationOutcome, DelegationProgress, DelegationRequest,
@@ -516,7 +516,7 @@ struct PendingInner {
     /// kill, and cannot spawn a second child onto that session.
     teardown_pending: HashSet<String>,
     // disconnect 从连接表移除条目后，旧成员的进程仍可能尚未回收。
-    team_child_pids: HashMap<String, Arc<std::sync::atomic::AtomicU32>>,
+    team_children: HashMap<String, Arc<OnceLock<TeamChild>>>,
 }
 
 /// One in-flight `handle_request` setup tracked for parent-cancel coverage.
@@ -3668,21 +3668,30 @@ impl DelegationBroker {
             || inner.teardown_pending.contains(call)
     }
 
-    pub(super) async fn team_call_live(&self, call: Option<&str>, child: Option<i32>) -> bool {
+    pub(super) async fn team_call_live(
+        &self,
+        attempt: &str,
+        call: Option<&str>,
+        child: Option<i32>,
+    ) -> bool {
+        let inner = self.pending.inner.lock().await;
+        if inner
+            .team_children
+            .get(attempt)
+            .is_some_and(|child| child.get().is_none_or(TeamChild::may_be_live))
+        {
+            return true;
+        }
         if let Some(id) = call {
-            let mut inner = self.pending.inner.lock().await;
-            inner.team_child_pids.retain(|_, pid| {
-                pid.load(std::sync::atomic::Ordering::SeqCst) != 0
-            });
             if inner.running.contains_key(id)
                 || inner.setups.contains_key(id)
                 || inner.resuming.contains(id)
                 || inner.teardown_pending.contains(id)
-                || inner.team_child_pids.contains_key(id)
             {
                 return true;
             }
         }
+        drop(inner);
         match child {
             Some(id) => self.spawner.has_live_connection_for_conversation(id).await,
             None => false,
@@ -3946,6 +3955,22 @@ impl DelegationBroker {
         let verify_preferences = team
             .as_ref()
             .map(|_| (preferred_mode_id.clone(), preferred_config_values.clone()));
+        let team_spawn = if let Some(options) = &team {
+            let child = Arc::new(OnceLock::new());
+            let mut inner = self.pending.inner.lock().await;
+            inner
+                .team_children
+                .retain(|_, child| child.get().is_none_or(TeamChild::may_be_live));
+            inner
+                .team_children
+                .insert(req.parent_tool_use_id.clone(), child.clone());
+            Some(TeamSpawn {
+                access: options.access,
+                child,
+            })
+        } else {
+            None
+        };
         let child_connection_id = match self
             .spawner
             .spawn(
@@ -3954,12 +3979,20 @@ impl DelegationBroker {
                 req.working_dir.clone(),
                 preferred_mode_id,
                 preferred_config_values,
-                team.as_ref().map(|options| options.access),
+                team_spawn.clone(),
             )
             .await
         {
             Ok(id) => id,
             Err(e) => {
+                if team_spawn.is_some_and(|spawn| spawn.child.get().is_none()) {
+                    self.pending
+                        .inner
+                        .lock()
+                        .await
+                        .team_children
+                        .remove(&req.parent_tool_use_id);
+                }
                 self.drop_inflight(inflight_id).await;
                 return report_err(
                     req.agent_type,
@@ -4083,20 +4116,8 @@ impl DelegationBroker {
         } else {
             None
         };
-        let team_child_pid = match (team_launch, self.remote_manager.as_ref()) {
-            (true, Some(manager)) => manager
-                .connections
-                .lock()
-                .await
-                .get(&child_connection_id)
-                .map(|connection| connection.child_pid.clone()),
-            _ => None,
-        };
         let prompt_boundary = {
             let mut inner = self.pending.inner.lock().await;
-            if let Some(pid) = team_child_pid {
-                inner.team_child_pids.insert(call_id.clone(), pid);
-            }
             inner.reserve(&call_id, &child_connection_id, inflight_id)
         };
 

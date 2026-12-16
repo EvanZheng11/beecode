@@ -15,7 +15,9 @@ use crate::acp::connection::{
     SteerOutcome,
 };
 use crate::acp::agent_mentions::strip_route_separator_from_prompt;
-use crate::acp::delegation::spawner::{TeamAccess, TeamLaunchOptions, TeamSelection, TeamSetupError};
+use crate::acp::delegation::spawner::{
+    TeamAccess, TeamChild, TeamLaunchOptions, TeamSelection, TeamSetupError, TeamSpawn,
+};
 use crate::acp::error::AcpError;
 use crate::acp::feedback::{
     bounded_feedback_batch, FeedbackItem, FeedbackStatus, PendingFeedback,
@@ -1263,12 +1265,43 @@ impl ConnectionManager {
         agent_type: AgentType,
         working_dir: Option<String>,
         session_id: Option<String>,
+        runtime_env: BTreeMap<String, String>,
+        owner_window_label: String,
+        emitter: EventEmitter,
+        preferred_mode_id: Option<String>,
+        preferred_config_values: BTreeMap<String, String>,
+        seed: crate::acp::connection::SpawnSeed,
+    ) -> Result<SpawnOutcome, AcpError> {
+        self.spawn_agent_seeded_with_team(
+            purpose,
+            agent_type,
+            working_dir,
+            session_id,
+            runtime_env,
+            owner_window_label,
+            emitter,
+            preferred_mode_id,
+            preferred_config_values,
+            seed,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn spawn_agent_seeded_with_team(
+        &self,
+        purpose: crate::acp::ext_launch::LaunchPurpose,
+        agent_type: AgentType,
+        working_dir: Option<String>,
+        session_id: Option<String>,
         mut runtime_env: BTreeMap<String, String>,
         owner_window_label: String,
         emitter: EventEmitter,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
         mut seed: crate::acp::connection::SpawnSeed,
+        team: Option<TeamSpawn>,
     ) -> Result<SpawnOutcome, AcpError> {
         let require_existing_session = seed.require_existing_session;
         let read_only = seed.team == Some(TeamAccess::Read);
@@ -1395,6 +1428,18 @@ impl ConnectionManager {
             seed,
         )
         .await?;
+
+        if let Some(team) = team {
+            // 只读握手也可能失败并断开，必须在等待握手前捕获凭据。
+            let connections = self.connections.lock().await;
+            let child = connections
+                .get(&connection_id)
+                .map_or(TeamChild::Unconfirmed, |conn| TeamChild::Tracked {
+                    pid: conn.child_pid.clone(),
+                    commands: conn.cmd_tx.clone(),
+                });
+            let _ = team.child.set(child);
+        }
 
         // When dedup is active, hold the lock until the agent's
         // SessionStarted has applied (so external_id is populated for the
@@ -7974,7 +8019,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
-        team: Option<TeamAccess>,
+        team: Option<TeamSpawn>,
     ) -> Result<String, crate::acp::delegation::spawner::SpawnerError> {
         use crate::acp::delegation::spawner::SpawnerError;
         // 在实际新建子连接前再次按父连接验门禁，不取消已运行子任务。
@@ -8021,7 +8066,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
 
         let connection_id = self
             .manager
-            .spawn_agent_seeded(
+            .spawn_agent_seeded_with_team(
                 crate::acp::ext_launch::LaunchPurpose::Session,
                 agent_type,
                 effective_working_dir,
@@ -8032,9 +8077,10 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
                 preferred_mode_id,
                 preferred_config_values,
                 crate::acp::connection::SpawnSeed {
-                    team,
+                    team: team.as_ref().map(|team| team.access),
                     ..Default::default()
                 },
+                team,
             )
             .await
             .map_err(|e| SpawnerError::Spawn(e.to_string()))?
