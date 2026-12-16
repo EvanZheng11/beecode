@@ -3812,7 +3812,7 @@ pub fn render_computer_apps_result(outcome: &Value) -> Value {
                 }
                 out.push('\n');
             }
-            out.push_str("\nUse computer_list_windows to see their windows.");
+            out.push_str("\nUse computer_list_windows to see their windows. On Linux use computer_launch_app to reopen an app in the system tray.");
             out
         }
         _ => outcome
@@ -4352,7 +4352,7 @@ pub fn render_computer_launch_result(outcome: &Value) -> Value {
     let s = |k: &str| app.get(k).and_then(Value::as_str).unwrap_or("");
     let pid = app.get("pid").and_then(Value::as_u64).unwrap_or(0);
     let mut text = if pid > 0 {
-        format!("Started {} (pid {pid}, {}).", s("name"), s("key"))
+        format!("Opened {} (pid {pid}, {}).", s("name"), s("key"))
     } else {
         format!("Started {} ({}).", s("name"), s("key"))
     };

@@ -22,7 +22,7 @@ default = ["exec"]
 # The executor (`helper`): what the helper binary runs. codeg depends on this
 # package without it, so nothing that touches Accessibility, event posting or
 # screen capture is linked into codeg — and neither is `x11rb`.
-exec = ["dep:x11rb"]
+exec = ["dep:x11rb", "dep:zbus"]
 
 [dependencies]
 codeg-protocol = { workspace = true }
@@ -63,6 +63,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["tokio"], optional = true }
 # X11's window states and held modifiers (`helper::x11win`). Pure Rust; the
 # version the driver itself uses.
 x11rb = { workspace = true, optional = true }

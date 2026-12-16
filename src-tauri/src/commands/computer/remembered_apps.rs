@@ -344,13 +344,12 @@ pub(crate) mod desktop {
                 let mut policy = service.policy.lock().unwrap_or_else(|p| p.into_inner());
                 if !settings.enabled
                     || !policy.enabled
-                    || policy.auto_share_all
                     || policy.auto_share_paused
                     || service.targets.shared_screen().is_some()
                     || service.stopped_since(stop)
                 {
                     return Err(AppCommandError::configuration_invalid(
-                        "请启用电脑操作并恢复共享，关闭自动共享所有窗口后再记住应用",
+                        "请启用电脑操作、恢复共享并停止整屏共享后再记住应用",
                     ));
                 }
                 let entry = service
@@ -381,12 +380,14 @@ pub(crate) mod desktop {
                     level,
                     executable_identity: identity.to_owned(),
                 });
-                // 保存期间按下停止也会暂停这笔授权，包括第一次记住应用。
-                policy.remember_pending = Some(PendingGrant {
-                    key: key.to_owned(),
-                    images,
-                    stop,
-                });
+                // 全局共享优先，只保存关闭全局开关后要使用的偏好。
+                if !policy.auto_share_all {
+                    policy.remember_pending = Some(PendingGrant {
+                        key: key.to_owned(),
+                        images,
+                        stop,
+                    });
+                }
                 Ok(PendingRemember(&service))
             },
         )

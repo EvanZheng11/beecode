@@ -469,7 +469,7 @@ impl SharingPolicy {
         let before = self.blocklist.entries();
         let after = next.blocklist.entries();
         let fence = mode_changed
-            || self.remembered_apps != next.remembered_apps
+            || (!next.auto_share_all && self.remembered_apps != next.remembered_apps)
             || (self.enabled && !next.enabled)
             || (self.auto_share_all && before != after)
             || after.iter().any(|entry| !before.contains(entry));
@@ -804,7 +804,7 @@ impl ComputerService {
             let was_auto = policy.auto_share_all;
             let fence = policy.update(after, self.local_desktop);
             let pending = policy.remember_pending.take();
-            let remembered_changed = self.local_desktop
+            let remembered_changed = self.local_desktop && !policy.auto_share_all
                 && (pending.is_some() || before.remembered_apps != after.remembered_apps);
             (
                 was_auto != policy.auto_share_all,
@@ -2206,6 +2206,16 @@ impl ComputerService {
                 return ComputerLaunchOutcome::refused(r.slug, r.note);
             }
         };
+        #[cfg(target_os = "linux")]
+        let tray = found.is_tray_item();
+        #[cfg(not(target_os = "linux"))]
+        let tray = false;
+        // 查找程序会等待驱动和托盘总线，投递之前重新核对用户当前的设置。
+        let config = match self.usable().await {
+            Ok(config) if config.launch_enabled => config,
+            Ok(_) => return ComputerLaunchOutcome::refused(ERROR_UNAVAILABLE, LAUNCH_OFF_NOTE),
+            Err(r) => return ComputerLaunchOutcome::refused(r.slug, r.note),
+        };
         // Judged by who the application is and by every word of the command
         // that starts it: a command carries arguments, or a wrapper.
         let blocklist = blocklist_of(&config);
@@ -2243,6 +2253,18 @@ impl ComputerService {
                 ),
             );
         }
+        if tray {
+            let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
+            if policy.auto_share_paused {
+                return ComputerLaunchOutcome::refused(ERROR_STOPPED, STOPPED_NOTE);
+            }
+            if !config.allow_foreground {
+                return ComputerLaunchOutcome::refused(
+                    ERROR_FOREGROUND_NOT_ALLOWED,
+                    "Opening a tray window needs foreground access. No window was activated.",
+                );
+            }
+        }
         if self.stopped_since(stop) {
             return ComputerLaunchOutcome::refused(ERROR_STOPPED, STOPPED_NOTE);
         }
@@ -2254,6 +2276,9 @@ impl ComputerService {
             .to_string();
         match self.backend.launch_app(found, stop).await {
             Ok(raw) => {
+                if self.stopped_since(stop) {
+                    return ComputerLaunchOutcome::refused(ERROR_STOPPED, STOPPED_NOTE);
+                }
                 self.record_app(&raw.name, ComputerAction::Launch, ActivityOutcome::Done);
                 ComputerLaunchOutcome {
                     app: Some(AgentAppRef {
@@ -2262,7 +2287,11 @@ impl ComputerService {
                         pid: raw.pid.unwrap_or(0),
                     }),
                     error: None,
-                    note: Some(LAUNCHED_NOTE.to_string()),
+                    note: Some(if tray {
+                        "The existing tray app has a visible window. Use computer_list_windows for fresh window IDs and grants.".to_string()
+                    } else {
+                        LAUNCHED_NOTE.to_string()
+                    }),
                 }
             }
             Err(e) => {
@@ -3330,6 +3359,30 @@ mod tests {
         assert!(targets.shared_apps().is_empty());
         assert!(targets.shared()[0].remembered);
         assert_eq!(targets.shared()[0].level, GrantLevel::Read);
+    }
+
+    #[test]
+    fn remembered_preferences_wait_for_global_sharing_to_end() {
+        let mut config = ComputerToolsConfig {
+            enabled: true,
+            auto_share_all: true,
+            ..Default::default()
+        };
+        let mut policy = SharingPolicy::of(&config, true);
+        config.remembered_apps.push(RememberedApp {
+            key: "test.app".into(),
+            name: "Test".into(),
+            level: GrantLevel::Read,
+            executable_identity: "fixture".into(),
+        });
+        assert!(!policy.update(&config, true));
+        assert!(policy.auto_share_active());
+        assert!(policy.remembered("test.app").is_none());
+        config.auto_share_all = false;
+        assert!(policy.update(&config, true));
+        assert_eq!(policy.remembered("test.app").unwrap().level, GrantLevel::Read);
+        assert!(policy.pause_auto_share());
+        assert!(policy.remembered("test.app").is_none());
     }
 
     #[test]

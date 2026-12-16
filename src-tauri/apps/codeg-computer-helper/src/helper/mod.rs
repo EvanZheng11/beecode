@@ -41,6 +41,8 @@ pub mod mcp;
 pub mod ops;
 pub mod screen;
 pub mod session;
+#[cfg(target_os = "linux")]
+mod tray;
 pub mod tree;
 #[cfg(all(target_os = "linux", feature = "exec"))]
 pub mod x11win;
@@ -940,14 +942,25 @@ async fn handle_op(
         HelperOp::Permissions => value(state.permissions(true).await),
         HelperOp::ListApps => {
             let driver = state.driver(stop).await?;
-            value(state.list_apps(&driver).await?)
+            let apps = state.list_apps(&driver).await?;
+            #[cfg(target_os = "linux")]
+            let apps = tray::include_running(apps).await;
+            value(apps)
         }
         HelperOp::FindApp { name, key } => {
+            #[cfg(target_os = "linux")]
+            if let Some(tray) = tray::find(name.as_deref(), key.as_deref()).await? {
+                return value(tray);
+            }
             let driver = state.driver(stop).await?;
             value(ops::find_app(&driver, name.as_deref(), key.as_deref()).await?)
         }
         HelperOp::LaunchApp { app } => {
             let driver = state.driver(stop).await?;
+            #[cfg(target_os = "linux")]
+            if app.is_tray_item() {
+                return value(tray::restore(state, &driver, &app.app, stop).await?);
+            }
             value(ops::launch_app(&driver, &app).await?)
         }
         HelperOp::ListWindows { pid } => {
