@@ -973,6 +973,17 @@ impl TargetTable {
     /// under its grant, as a change of level does.
     fn grant_with(entry: &mut TargetEntry, shared: &ComputerGrant) -> Option<ComputerGrantPayload> {
         let (level, scope) = (shared.level, shared.scope);
+        // 自动授权转入手动整屏时换发权限，旧截图、元素和在途读取均不能沿用。
+        if scope == GrantScope::Screen
+            && entry.grant.as_ref().is_some_and(|g| {
+                matches!(
+                    g.scope,
+                    GrantScope::AutoWindow | GrantScope::RememberedWindow
+                )
+            })
+        {
+            entry.grant = None;
+        }
         match entry.grant.as_mut() {
             Some(grant) if grant.scope == scope && grant.level == level => return None,
             Some(grant) => {
@@ -3816,6 +3827,43 @@ mod tests {
     }
 
     #[test]
+    fn switching_automatic_windows_to_screen_invalidates_prior_reads() {
+        for remembered in [false, true] {
+            let table = TargetTable::new();
+            let me = me();
+            let list = Blocklist::new(&[]);
+            let (entries, _) = table.observe_with_remembered(
+                &[window(10, 111, 5, "One")],
+                None,
+                (!remembered).then_some((1_000, &me, &list)),
+                1_000,
+                |_| Some(GrantLevel::Control),
+            );
+            let id = &entries[0].target_id;
+            let ticket = table.begin_read(id, 1_100, None, &me, &list).unwrap();
+            let mark = ReadMark::Capture {
+                width: 100,
+                height: 100,
+                native_width: 100,
+                native_height: 100,
+                full_size: true,
+                window_bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 100.0,
+                },
+            };
+            let generation = table.finish_read(&ticket, &me, &list, Some(mark)).unwrap();
+            let click = click_at(&generation, 10.0, 20.0);
+            assert!(act(&table, id, &click).is_ok());
+            share_screen(&table, GrantLevel::Control, 3_000);
+            assert!(act(&table, id, &click).is_err());
+            assert!(table.finish_read(&ticket, &me, &list, None).is_err());
+        }
+    }
+
+    #[test]
     fn a_read_only_screen_never_gives_a_new_window_automatic_control() {
         let table = TargetTable::new();
         let me = me();
@@ -3824,11 +3872,8 @@ mod tests {
         let first = window(10, 111, 5, "One");
         table.observe_with_policy(std::slice::from_ref(&first), None, automatic);
         share_screen(&table, GrantLevel::Read, 2_000);
-        let (entries, _) = table.observe_with_policy(
-            &[first, window(20, 222, 7, "Two")],
-            None,
-            automatic,
-        );
+        let (entries, _) =
+            table.observe_with_policy(&[first, window(20, 222, 7, "Two")], None, automatic);
         assert_eq!(entries.len(), 2);
         for entry in entries {
             let grant = entry.grant.unwrap();

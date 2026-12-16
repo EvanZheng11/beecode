@@ -3,7 +3,7 @@
 
 use codeg_lib::acp::computer_tools::{
     ComputerBatchRequest, ComputerToolAccess, ComputerToolsConfig, ComputerToolsRuntimeConfig,
-    SnapshotRequest,
+    ComputerWindowsOutcome, SnapshotRequest,
 };
 use codeg_lib::acp::InternalEventBus;
 use codeg_lib::commands::computer::{
@@ -22,6 +22,26 @@ fn active_window() -> String {
         .unwrap();
     assert!(result.status.success());
     String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+// 服务启动后由异步任务打开 Helper，只等待该初始状态。
+async fn first_listing(tools: &McpComputerTools, pid: Option<u32>) -> ComputerWindowsOutcome {
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            let list = tools.list_windows(pid).await;
+            if list.error.is_none()
+                || !list
+                    .note
+                    .as_deref()
+                    .is_some_and(|s| s.contains("switched off"))
+            {
+                break list;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("电脑服务未就绪")
 }
 
 #[tokio::test]
@@ -82,8 +102,13 @@ async fn entire_screen_x11() {
         .await
         .unwrap();
     assert_eq!(read.screen.unwrap().level, GrantLevel::Read);
-    let windows = tools.list_windows(None).await;
-    assert_eq!(windows.screen.unwrap().target_id, "d1");
+    let windows = first_listing(&tools, None).await;
+    assert_eq!(
+        windows.screen.map(|s| s.target_id).as_deref(),
+        Some("d1"),
+        "{:?}",
+        windows.note
+    );
     let capture = |result: codeg_lib::acp::computer_tools::ComputerCaptureOutcome| {
         result
             .capture
@@ -297,22 +322,7 @@ async fn real_background_batch() {
                 config.clone(),
             );
             let tools = McpComputerTools::new(service.clone());
-            let list = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-                loop {
-                    let list = tools.list_windows(Some(pid)).await;
-                    if list.error.is_none()
-                        || !list
-                            .note
-                            .as_deref()
-                            .is_some_and(|s| s.contains("switched off"))
-                    {
-                        break list;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("电脑服务未就绪");
+            let list = first_listing(&tools, Some(pid)).await;
             let id = &list
                 .windows
                 .iter()
