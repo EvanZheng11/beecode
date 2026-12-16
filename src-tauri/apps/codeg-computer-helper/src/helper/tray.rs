@@ -88,10 +88,11 @@ async fn items() -> Vec<Item> {
 
 pub(super) async fn include_running(mut apps: Vec<RawApp>) -> Vec<RawApp> {
     for Item { app, .. } in items().await {
-        if !apps
-            .iter()
-            .any(|old| old.pid == app.pid && old.key() == app.key())
-        {
+        if let Some(old) = apps.iter_mut().find(|old| old.pid == app.pid) {
+            if old.key().is_none() {
+                *old = app;
+            }
+        } else {
             apps.push(app);
         }
     }
@@ -99,12 +100,18 @@ pub(super) async fn include_running(mut apps: Vec<RawApp>) -> Vec<RawApp> {
 }
 
 fn matches(app: &RawApp, name: Option<&str>, key: Option<&str>) -> bool {
+    let wechat = app.key() == Some("/opt/wechat/wechat");
     if let Some(key) = key {
-        return app.key() == Some(key.trim());
+        let key = key.trim();
+        return app.key() == Some(key)
+            || (wechat && matches!(key, "wechat" | "/usr/bin/wechat"));
     }
     name.is_some_and(|name| {
-        app.name.eq_ignore_ascii_case(name.trim())
-            || (name.trim() == "微信" && app.key() == Some("/opt/wechat/wechat"))
+        let name = name.trim();
+        if name == "微信" || name.eq_ignore_ascii_case("wechat") {
+            return wechat;
+        }
+        app.name.eq_ignore_ascii_case(name)
     })
 }
 
@@ -142,7 +149,7 @@ async fn activate(
     item: &Item,
     check: impl FnOnce() -> Result<(), HelperError>,
 ) -> Result<(), HelperError> {
-    let failed = |_: zbus::Error| HelperError::failed("托盘未确认唤回请求，请重新查看窗口状态。 ");
+    let failed = |_: zbus::Error| HelperError::failed("托盘未确认唤回请求，请重新查看窗口状态。");
     let proxy = Proxy::new(&item.bus, item.owner.as_str(), item.path.as_str(), ITEM)
         .await
         .map_err(failed)?;
@@ -212,6 +219,17 @@ pub(super) async fn restore(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "只读核对本机微信托盘的真实所有者，不调用 Activate"]
+    async fn wechat_tray_matches_running_process() {
+        let pid = std::env::var("BEE_WECHAT_TEST_PID").unwrap().parse::<u32>().unwrap();
+        let target = find(Some("微信"), None).await.unwrap().unwrap();
+        assert!(target.is_tray_item());
+        assert_eq!(target.app.pid, pid);
+        assert_eq!(target.app.started_at, process_start(pid));
+        assert_eq!(target.app.key(), Some("/opt/wechat/wechat"));
+    }
+
     #[test]
     fn resolves_registered_owner_paths_without_trusting_a_display_title() {
         assert_eq!(
@@ -221,9 +239,13 @@ mod tests {
         assert_eq!(endpoint(":1.12@/Tray"), (":1.12", "/Tray"));
         assert_eq!(endpoint(":1.12/Tray"), (":1.12", "/Tray"));
         let mut app = running(std::process::id()).unwrap();
+        app.name = "wechat".into();
         assert!(!matches(&app, Some("微信"), None));
+        assert!(!matches(&app, Some("wechat"), None));
         app.path = Some("/opt/wechat/wechat".into());
         assert!(matches(&app, Some("微信"), None));
+        assert!(matches(&app, None, Some("wechat")));
+        assert!(matches(&app, None, Some("/usr/bin/wechat")));
         assert!(!matches(&app, Some("微信"), Some("/other/app")));
     }
 }

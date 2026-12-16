@@ -36,6 +36,7 @@ This file provides guidance to coding agents when working with code in this repo
 | 电脑操作 → 按应用长期共享 | 只在本机确认，重启后按应用身份匹配，排除名单和暂停优先，可在设置撤销 | `src/components/settings/computer-settings.test.tsx`、`src/components/computer/computer-window-picker.test.tsx`，重启应用后验证新窗口和撤权 |
 | 电脑操作 → 增量快照、局部截图、会话协调 | 无有效基准时提供完整状态，局部图坐标仍可定位，竞争会话不能交错输入 | `cargo test -p codeg-mcp -p codeg-acp --lib computer`、`bash scripts/test-computer-x11.sh` |
 | Linux 服务器包 → `beecode-virtual-desktop.sh` | 使用独立显示器和数据目录，退出后释放该会话资源 | `bash scripts/test-virtual-desktop.sh`，按 `docs/virtual-desktop.md` 验收真实服务 |
+| 电脑操作 → Linux 托盘应用、微信小程序 | 只剩托盘时按真实进程唤回，已有可见窗口时不切换；小程序单独识别，继承微信排除名单 | `bash scripts/test-computer-x11.sh`、`codeg-computer-helper` 中的 `wechat_tray_matches_running_process` 和 `running_wechat_mini_program_is_identified_on_local_x11` |
 
 ## 项目概述
 

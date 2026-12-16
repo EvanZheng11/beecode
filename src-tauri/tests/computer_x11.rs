@@ -24,6 +24,73 @@ fn active_window() -> String {
 }
 
 #[tokio::test]
+#[ignore = "需要独立的 Xvfb 和托盘测试应用"]
+async fn tray_window_is_restored_once() {
+    let pid: u32 = std::env::var("BEECODE_TEST_TRAY_PID")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let count =
+        std::path::PathBuf::from(std::env::var_os("CODEG_HOME").unwrap()).join("tray-activations");
+    let config = ComputerToolsRuntimeConfig::new();
+    let mut settings = ComputerToolsConfig {
+        enabled: true,
+        launch_enabled: true,
+        allow_foreground: false,
+        ..Default::default()
+    };
+    config.set(settings.clone()).await;
+    let broadcaster = Arc::new(WebEventBroadcaster::new());
+    let bus = Arc::new(InternalEventBus::new(Default::default()));
+    let emitter = EventEmitter::web_only(broadcaster.clone(), bus);
+    let service = ComputerService::start(
+        ComputerHost::Server {
+            broadcaster,
+            emitter,
+        },
+        config.clone(),
+    );
+    let tools = McpComputerTools::new(service.clone());
+    let app = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            if let Some(entry) = tools
+                .list_apps()
+                .await
+                .apps
+                .into_iter()
+                .find(|a| a.app.pid == pid && !a.app.key.is_empty())
+            {
+                break entry.app;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        }
+    })
+    .await
+    .expect("未发现托盘测试应用");
+    assert!(tools.list_windows(Some(pid)).await.windows.is_empty());
+    let denied = tools.launch_app(None, Some(app.key.clone())).await;
+    assert_eq!(
+        denied.error.as_deref(),
+        Some("computer_foreground_not_allowed")
+    );
+    assert!(!count.exists());
+    settings.allow_foreground = true;
+    config.set(settings).await;
+    for _ in 0..2 {
+        let result = tools.launch_app(None, Some(app.key.clone())).await;
+        assert_eq!(result.app.map(|a| a.pid), Some(pid), "{:?}", result.note);
+        let windows = tools.list_windows(Some(pid)).await;
+        assert!(windows
+            .windows
+            .iter()
+            .any(|w| w.app.pid == pid && w.on_screen && w.level == GrantLevel::None));
+        assert_eq!(std::fs::read_to_string(&count).unwrap(), "activate\n");
+    }
+    service.stop().await;
+    config.set(ComputerToolsConfig::default()).await;
+}
+
+#[tokio::test]
 #[ignore = "需要独立 Xvfb、测试输入框及已构建的 Helper"]
 async fn real_background_batch() {
     let pid: u32 = std::env::var("BEECODE_TEST_TARGET_PID")

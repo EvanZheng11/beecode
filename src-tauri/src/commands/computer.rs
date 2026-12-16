@@ -803,8 +803,14 @@ impl ComputerService {
             let mut policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
             let was_auto = policy.auto_share_all;
             let fence = policy.update(after, self.local_desktop);
+            // 托盘激活会先等待窗口列表和总线。撤销权限时同步作废在途请求。
+            #[cfg(target_os = "linux")]
+            let fence = fence
+                || (before.launch_enabled && !after.launch_enabled)
+                || (before.allow_foreground && !after.allow_foreground);
             let pending = policy.remember_pending.take();
-            let remembered_changed = self.local_desktop && !policy.auto_share_all
+            let remembered_changed = self.local_desktop
+                && !policy.auto_share_all
                 && (pending.is_some() || before.remembered_apps != after.remembered_apps);
             (
                 was_auto != policy.auto_share_all,
