@@ -19,6 +19,8 @@ import type {
   SharedWindow,
 } from "@/lib/computer/types"
 
+const platformState = vi.hoisted(() => ({ local: true }))
+
 const api = vi.hoisted(() => ({
   computerAvailable: vi.fn(() => false),
   useComputerAvailable: () => api.computerAvailable(),
@@ -50,7 +52,7 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock("@/lib/computer/computer-api", () => api)
 vi.mock("@/lib/platform", () => ({
-  isLocalDesktop: () => true,
+  isLocalDesktop: () => platformState.local,
   subscribe: vi.fn(() => Promise.resolve(() => {})),
 }))
 
@@ -118,6 +120,7 @@ function status(screenRecording: boolean): ComputerStatus {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  platformState.local = true
   resetComputerStoreForTest()
   api.computerAvailable.mockReturnValue(false)
   api.getComputerToolsSettings.mockResolvedValue(toolsSettings())
@@ -936,5 +939,174 @@ describe("ComputerWindowPicker remembered apps", () => {
       await Promise.resolve()
     })
     expect(api.computerForgetApp).toHaveBeenCalledWith("com.apple.TextEdit")
+  })
+
+  it("saves and revokes long-term access while auto-share is on, without marking it active", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    const text = window("control", { targetId: "w1" })
+    const mail = window("control", {
+      targetId: "w2",
+      appName: "Mail",
+      appKey: "com.apple.mail",
+      pid: 7,
+      title: "Inbox",
+    })
+    const listed = [text, mail]
+    api.computerListShareableWindows.mockResolvedValue(listed)
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: true,
+      autoSharePaused: false,
+      shared: listed.map((w) => sharedOf(w, "control")),
+    })
+    const rememberedText = {
+      key: text.appKey,
+      name: "TextEdit",
+      level: "control" as const,
+    }
+    api.getComputerToolsSettings.mockResolvedValue(
+      toolsSettings({ rememberedApps: [rememberedText] })
+    )
+    api.computerRememberApp.mockResolvedValue(
+      toolsSettings({
+        rememberedApps: [
+          rememberedText,
+          { key: "com.apple.mail", name: "Mail", level: "read" },
+        ],
+      })
+    )
+    api.computerForgetApp.mockImplementation(async (key: string) =>
+      toolsSettings({
+        rememberedApps:
+          key === "com.apple.TextEdit"
+            ? [{ key: "com.apple.mail", name: "Mail", level: "read" }]
+            : [rememberedText],
+      })
+    )
+    setComputerShared(listed.map((w) => sharedOf(w, "control")))
+
+    mount()
+    expect(
+      await screen.findByText(/Long-term app permissions are saved for 1 app/)
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Long-term app permissions are active/)
+    ).toBeNull()
+    expect(
+      screen.getByText("Saved (not active while auto-share is on): Act")
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("group", { name: "What agents may do with TextEdit" })
+    ).toBeNull()
+    expect(
+      screen.queryByRole("group", {
+        name: "What agents may do with all of TextEdit",
+      })
+    ).toBeNull()
+    expect(
+      screen.getByRole("button", { name: "Stop sharing all" })
+    ).toBeEnabled()
+
+    await openMenu(screen.getByRole("button", { name: /Remember long-term/ }))
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("menuitem", {
+          name: "Remember for reading across restarts",
+        })
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const dialog = await screen.findByRole("alertdialog")
+    expect(
+      within(dialog).getByText(
+        /Auto-share all available windows is currently on/
+      )
+    ).toBeInTheDocument()
+    expect(api.computerRememberApp).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Remember long-term" })
+      )
+      await Promise.resolve()
+    })
+    expect(api.computerRememberApp).toHaveBeenCalledWith("w2", "read")
+    expect(
+      await screen.findByText(/Long-term app permissions are saved for 2 app/)
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText("Saved (not active while auto-share is on): Read")
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Long-term app permissions are active/)
+    ).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Revoke long-term access for TextEdit",
+        })
+      )
+      await Promise.resolve()
+    })
+    expect(api.computerForgetApp).toHaveBeenCalledWith("com.apple.TextEdit")
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Long-term app permissions are saved for 1 app/)
+      ).toBeInTheDocument()
+    )
+  })
+
+  it("keeps long-term saving blocked while paused, with screen shared, or on a remote client", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    const mail = window("none", {
+      targetId: "w2",
+      appName: "Mail",
+      appKey: "com.apple.mail",
+      pid: 7,
+      title: "Inbox",
+    })
+    api.computerListShareableWindows.mockResolvedValue([mail])
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: true,
+      autoSharePaused: true,
+    })
+    const first = mount()
+    await levelsOf("Mail")
+    expect(
+      screen.getByRole("button", { name: /Remember long-term/ })
+    ).toBeDisabled()
+    first.unmount()
+    resetComputerStoreForTest()
+
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: false,
+      autoSharePaused: false,
+      screenOffered: true,
+    })
+    setComputerShared(
+      [{ ...sharedOf(mail, "control"), wholeScreen: true }],
+      [],
+      { level: "control", grantedAt: 0, lastUsedAt: 0, windows: 1 }
+    )
+    const second = mount()
+    expect(
+      await screen.findByRole("button", { name: /Remember long-term/ })
+    ).toBeDisabled()
+    second.unmount()
+    resetComputerStoreForTest()
+
+    platformState.local = false
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: false,
+      autoSharePaused: false,
+    })
+    mount()
+    await levelsOf("Mail")
+    expect(
+      screen.queryByRole("button", { name: /Remember long-term/ })
+    ).toBeNull()
   })
 })

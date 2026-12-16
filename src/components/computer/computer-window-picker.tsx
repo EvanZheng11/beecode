@@ -764,11 +764,12 @@ export function ComputerWindowPicker({
     }
   }
 
-  /** 自动共享优先或已暂停、总开关关闭时，桌面端拒绝新增长期记住。 */
-  const canRemember =
-    status?.enabled !== false && !autoShareAll && !autoSharePaused
+  /** 全局自动共享优先但不阻止保存长期授权；已暂停或总开关关闭时桌面端仍拒绝。 */
+  const canRemember = status?.enabled !== false && !autoSharePaused
   const rememberedPausedNotice =
     autoSharePaused && !autoShareAll && rememberedApps.length > 0
+  const rememberedSavedNotice =
+    autoShareAll && !autoSharePaused && rememberedApps.length > 0
   const rememberedActiveNotice =
     rememberedActive && rememberedApps.length > 0 && !autoSharing
 
@@ -795,6 +796,11 @@ export function ComputerWindowPicker({
                 {
                   app: confirmRemember?.group.appName ?? t("unnamedApp"),
                 }
+              )}
+              {autoSharing && (
+                <span className="mt-2 block">
+                  {t("rememberConfirmAutoShare")}
+                </span>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -892,6 +898,7 @@ export function ComputerWindowPicker({
         {(autoSharing ||
           (autoShareAll && autoSharePaused) ||
           rememberedPausedNotice ||
+          rememberedSavedNotice ||
           rememberedActiveNotice ||
           screenRecording === false ||
           error ||
@@ -900,6 +907,12 @@ export function ComputerWindowPicker({
             {autoSharing && (
               <div className="rounded-xl border border-primary/20 bg-primary-soft px-3 py-2 text-xs text-primary-text">
                 {t("autoShareActive")}
+              </div>
+            )}
+
+            {rememberedSavedNotice && (
+              <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                {t("rememberedSaved", { count: rememberedApps.length })}
               </div>
             )}
 
@@ -1021,8 +1034,8 @@ export function ComputerWindowPicker({
                             {t("count", { count: group.windows.length })}
                           </span>
                         </p>
-                        {!autoSharing && (
-                          <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!autoSharing && (
                             <div
                               className="flex items-center gap-2"
                               title={
@@ -1058,19 +1071,31 @@ export function ComputerWindowPicker({
                                 />
                               </div>
                             </div>
-                            {desktopHere &&
-                              (remembered ? (
-                                <div className="flex items-center gap-1.5">
-                                  {(autoSharePaused || activeRemembered) && (
-                                    <span
-                                      className={
-                                        autoSharePaused
-                                          ? "rounded-full bg-tone-warning/10 px-2 py-0.5 text-2xs font-medium text-tone-warning"
-                                          : "rounded-full bg-primary-soft px-2 py-0.5 text-2xs font-medium text-primary-text"
-                                      }
-                                    >
-                                      {autoSharePaused
-                                        ? t("rememberedPausedBadge")
+                          )}
+                          {desktopHere &&
+                            (remembered ? (
+                              <div className="flex items-center gap-1.5">
+                                {(autoShareAll ||
+                                  autoSharePaused ||
+                                  activeRemembered) && (
+                                  <span
+                                    className={
+                                      autoSharePaused ||
+                                      (autoShareAll && !activeRemembered)
+                                        ? "rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground"
+                                        : "rounded-full bg-primary-soft px-2 py-0.5 text-2xs font-medium text-primary-text"
+                                    }
+                                  >
+                                    {autoSharePaused
+                                      ? t("rememberedPausedBadge")
+                                      : autoShareAll
+                                        ? t("rememberedSavedBadge", {
+                                            level: t(
+                                              remembered.level === "control"
+                                                ? "levelControl"
+                                                : "levelRead"
+                                            ),
+                                          })
                                         : t("rememberedBadge", {
                                             level: t(
                                               activeRemembered?.level ===
@@ -1079,75 +1104,74 @@ export function ComputerWindowPicker({
                                                 : "levelRead"
                                             ),
                                           })}
-                                    </span>
-                                  )}
+                                  </span>
+                                )}
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  disabled={changing}
+                                  aria-label={t("forgetLongTermLabel", {
+                                    app: group.appName,
+                                  })}
+                                  onClick={() =>
+                                    void forgetApp(group, remembered)
+                                  }
+                                >
+                                  {rememberedBusyHere &&
+                                  busyRemember?.action === "forget"
+                                    ? t("forgetting")
+                                    : t("forgetLongTerm")}
+                                </Button>
+                              </div>
+                            ) : (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
                                   <Button
                                     type="button"
                                     size="xs"
-                                    variant="ghost"
-                                    disabled={changing}
-                                    aria-label={t("forgetLongTermLabel", {
-                                      app: group.appName,
-                                    })}
-                                    onClick={() =>
-                                      void forgetApp(group, remembered)
+                                    variant="outline"
+                                    disabled={
+                                      changing || screenShared || !canRemember
                                     }
                                   >
                                     {rememberedBusyHere &&
-                                    busyRemember?.action === "forget"
-                                      ? t("forgetting")
-                                      : t("forgetLongTerm")}
+                                    busyRemember?.action === "remember" ? (
+                                      <Loader2 className="size-3 animate-spin" />
+                                    ) : (
+                                      <Layers className="size-3" />
+                                    )}
+                                    {t("remember")}
+                                    <ChevronDown className="size-3 opacity-60" />
                                   </Button>
-                                </div>
-                              ) : (
-                                <DropdownMenu>
-                                  <DropdownMenuTrigger asChild>
-                                    <Button
-                                      type="button"
-                                      size="xs"
-                                      variant="outline"
-                                      disabled={
-                                        changing || screenShared || !canRemember
-                                      }
-                                    >
-                                      {rememberedBusyHere &&
-                                      busyRemember?.action === "remember" ? (
-                                        <Loader2 className="size-3 animate-spin" />
-                                      ) : (
-                                        <Layers className="size-3" />
-                                      )}
-                                      {t("remember")}
-                                      <ChevronDown className="size-3 opacity-60" />
-                                    </Button>
-                                  </DropdownMenuTrigger>
-                                  <DropdownMenuContent align="end">
-                                    <DropdownMenuItem
-                                      onSelect={() =>
-                                        setConfirmRemember({
-                                          group,
-                                          level: "read",
-                                        })
-                                      }
-                                    >
-                                      <Eye className="size-3.5" />
-                                      {t("rememberRead")}
-                                    </DropdownMenuItem>
-                                    <DropdownMenuItem
-                                      onSelect={() =>
-                                        setConfirmRemember({
-                                          group,
-                                          level: "control",
-                                        })
-                                      }
-                                    >
-                                      <MousePointerClick className="size-3.5" />
-                                      {t("rememberControl")}
-                                    </DropdownMenuItem>
-                                  </DropdownMenuContent>
-                                </DropdownMenu>
-                              ))}
-                          </div>
-                        )}
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem
+                                    onSelect={() =>
+                                      setConfirmRemember({
+                                        group,
+                                        level: "read",
+                                      })
+                                    }
+                                  >
+                                    <Eye className="size-3.5" />
+                                    {t("rememberRead")}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onSelect={() =>
+                                      setConfirmRemember({
+                                        group,
+                                        level: "control",
+                                      })
+                                    }
+                                  >
+                                    <MousePointerClick className="size-3.5" />
+                                    {t("rememberControl")}
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            ))}
+                        </div>
                       </div>
                       <div className={GRID}>
                         {group.windows.map((w) => {

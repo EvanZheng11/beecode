@@ -889,6 +889,36 @@ describe("ComputerSettingsSection", () => {
     expect(screen.getByText("TextEdit")).toBeInTheDocument()
   })
 
+  it("marks remembered apps saved but inactive while auto-share is on", async () => {
+    mockGet.mockResolvedValue(
+      record({
+        autoShareAll: true,
+        rememberedApps: [
+          { key: "com.apple.TextEdit", name: "TextEdit", level: "read" },
+        ],
+      })
+    )
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "windows",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: true,
+      autoSharePaused: false,
+    })
+    mount()
+    expect(
+      await screen.findByText(
+        /Saved, not active: auto-share all available windows takes precedence/
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Long-term app permissions are active/)
+    ).toBeNull()
+    expect(screen.getByText("Read only (long-term)")).toBeInTheDocument()
+  })
+
   it("shows paused long-term access and resumes it with the current epoch", async () => {
     mockGet.mockResolvedValue(
       record({

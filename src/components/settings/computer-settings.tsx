@@ -735,6 +735,14 @@ export function ComputerSettingsSection() {
                     {t("rememberedApps.activeNotice")}
                   </p>
                 )}
+              {rememberedApps.length > 0 &&
+                enabled &&
+                !autoSharePaused &&
+                autoShareAll && (
+                  <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                    {t("rememberedApps.savedNotice")}
+                  </p>
+                )}
             </div>
           </SettingRow>
         </SettingCard>
