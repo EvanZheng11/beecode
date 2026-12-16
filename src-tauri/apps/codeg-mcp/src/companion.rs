@@ -392,7 +392,8 @@ impl CompanionFeatures {
             "delegate_to_agent"
             | "get_delegation_status"
             | "cancel_delegation"
-            | "resume_delegation" => self.delegation,
+            | "resume_delegation"
+            | "agent_team" => self.delegation,
             // A message into a running child travels its live-feedback
             // channel, so it follows that switch as well as delegation's.
             "steer_delegation" => self.delegation && self.feedback,
@@ -1119,6 +1120,30 @@ async fn build_tools_call_spawn(
         return LineAction::Respond(err(id, -32602, format!("unknown tool: {name}")));
     }
     match name.as_str() {
+        "agent_team" => {
+            use codeg_protocol::acp::delegation::transport::{
+                client_agent_team_round_trip, BrokerAgentTeamRequest,
+            };
+            let req = BrokerAgentTeamRequest {
+                token: ctx.token.clone(),
+                arguments,
+            };
+            let round_trip =
+                Box::pin(async move { client_agent_team_round_trip(&socket, &req).await });
+            register_and_spawn(inflight, id, None, round_trip, |outcome| {
+                let error = outcome.get("error").and_then(Value::as_str);
+                let text = match error {
+                    Some(error) => error.to_owned(),
+                    None => outcome["result"].to_string(),
+                };
+                json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": error.is_some(),
+                    "structuredContent": outcome,
+                })
+            })
+            .await
+        }
         "delegate_to_agent" => {
             // MCP clients (Codex / Claude Code) generally do NOT populate
             // `_meta.tool_use_id` when calling an MCP server. We still surface it
@@ -5327,8 +5352,7 @@ mod tests {
     use super::*;
 
     fn ctx() -> CompanionContext {
-        // Delegation-only by default so the existing delegation-focused tests
-        // keep seeing exactly the three delegation tools.
+        // 委派相关测试默认只启用委派能力。
         ctx_with(CompanionFeatures {
             delegation: true,
             feedback: false,
@@ -5387,17 +5411,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tools_list_returns_four_delegation_tools() {
+    async fn tools_list_returns_delegation_tools() {
         let line = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
         let resp = unwrap_respond(dispatch_for_test(line).await);
         let result = resp.result.unwrap();
         let tools = result["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"delegate_to_agent"));
         assert!(names.contains(&"get_delegation_status"));
         assert!(names.contains(&"cancel_delegation"));
         assert!(names.contains(&"resume_delegation"));
+        assert!(names.contains(&"agent_team"));
         // resume_delegation requires only task_id; reason is optional and
         // there is deliberately NO task-text parameter (no new iterations).
         let resume = tools
@@ -6069,7 +6094,7 @@ mod tests {
             dispatch_for_test(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await,
         );
         assert!(!names.contains(&"check_user_feedback".to_string()));
-        assert_eq!(names.len(), 4);
+        assert_eq!(names.len(), 5);
     }
 
     #[tokio::test]
@@ -6080,7 +6105,7 @@ mod tests {
         assert!(names.contains(&"check_user_feedback".to_string()));
         // Delegation and feedback together add `steer_delegation`.
         assert!(names.contains(&"steer_delegation".to_string()));
-        assert_eq!(names.len(), 6);
+        assert_eq!(names.len(), 7);
     }
 
     #[tokio::test]
@@ -6206,6 +6231,17 @@ mod tests {
         let e = resp.error.unwrap();
         assert_eq!(e.code, -32602);
         assert!(e.message.contains("unknown tool"));
+    }
+
+    #[tokio::test]
+    async fn agent_team_rejected_as_unknown_when_delegation_off() {
+        let line = json!({
+            "jsonrpc": "2.0", "id": 36, "method": "tools/call",
+            "params": { "name": "agent_team", "arguments": {"op": "status"} }
+        })
+        .to_string();
+        let resp = unwrap_respond(dispatch_with_features(FEEDBACK_ONLY, &line).await);
+        assert_eq!(resp.error.unwrap().code, -32602);
     }
 
     #[tokio::test]
@@ -8948,21 +8984,40 @@ mod tests {
     /// budget — a little over 58 KB of tool JSON — and silently drops the
     /// largest tools once a session goes over it: issue #1363's assistant lost
     /// `dispatch`, `plan_create`, `routine_create` and twenty more that way.
-    /// Every tool here together has to stay well inside it, with room for what
-    /// `tools/list` adds at runtime (the assistant roster, `submit_result`).
-    /// Over the cap: say less in the descriptions, don't raise it.
+    /// 按实际注入的两种工具组合检查。个人助手启动时关闭委派，其余能力
+    /// 按全部打开估算，为 tools/list 运行时附加的内容预留空间。
     #[test]
     fn the_tool_list_fits_antigravitys_eager_budget() {
         const CAP_BYTES: usize = 56_000;
         let tools: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
-        let total: usize = tools
-            .iter()
-            .map(|t| serde_json::to_string(t).unwrap().len())
-            .sum();
-        assert!(
-            total <= CAP_BYTES,
-            "the codeg-mcp tool list is {total} bytes, over {CAP_BYTES}"
-        );
+        for personal_agent in [false, true] {
+            let features = CompanionFeatures {
+                delegation: !personal_agent,
+                personal_agent,
+                feedback: true,
+                ask: true,
+                sessions: true,
+                tasks: true,
+                result: true,
+                automations: true,
+                taskboard: true,
+                browser: true,
+                browser_eval: true,
+                computer: true,
+                computer_launch: true,
+                computer_clipboard: true,
+                extension_tools: true,
+            };
+            let offered: Vec<_> = tools
+                .iter()
+                .filter(|tool| features.allows_tool(tool["name"].as_str().unwrap()))
+                .collect();
+            let total = serde_json::to_vec(&offered).unwrap().len();
+            assert!(
+                total <= CAP_BYTES,
+                "the codeg-mcp tool list with personal_agent={personal_agent} is {total} bytes, over {CAP_BYTES}"
+            );
+        }
     }
 
     /// Every `enum` in the embedded tool schema must hold non-empty strings so
@@ -10016,6 +10071,59 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn agent_team_round_trips_arguments_and_broker_errors() {
+        use codeg_protocol::acp::delegation::transport::BrokerMessage;
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let (sock, seen) = fake_listener(&dir, |msg| match msg {
+            BrokerMessage::AgentTeam(req) => {
+                assert_eq!(req.token, "tok");
+                if req.arguments["op"] == "propose" {
+                    assert_eq!(
+                        req.arguments["plan"]["members"][0]["candidates"],
+                        json!([])
+                    );
+                    assert_eq!(
+                        req.arguments["plan"]["members"][1]["candidates"][0]["agent"],
+                        "codex"
+                    );
+                    assert_eq!(req.arguments["plan"]["tasks"][0]["memberId"], "review");
+                    Some(json!({"result": {"status": "pending"}}))
+                } else {
+                    assert_eq!(req.arguments, json!({"op": "approve"}));
+                    Some(json!({"error": "仅限用户核准"}))
+                }
+            }
+            _ => None,
+        });
+        let ctx = ctx_on(&sock);
+        let call = |arguments| {
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "agent_team", "arguments": arguments }
+            })
+            .to_string()
+        };
+        let propose = call(json!({"op": "propose", "plan": {
+            "goal": "核对变更",
+            "members": [
+                {"id": "review", "name": "审核员", "bot": "review-bot", "candidates": []},
+                {"id": "check", "name": "复验员", "candidates": [{"agent": "codex"}]}
+            ],
+            "tasks": [
+                {"id": "1", "memberId": "review", "title": "审核", "prompt": "核对报告", "dependsOn": [], "access": "read"}
+            ]
+        }}));
+        let result = drive_call(&ctx, &propose).await;
+        assert_eq!(result["isError"], false);
+        assert_eq!(result["structuredContent"]["result"]["status"], "pending");
+        let result = drive_call(&ctx, &call(json!({"op": "approve"}))).await;
+        assert_eq!(result["isError"], true);
+        assert_eq!(result["content"][0]["text"], "仅限用户核准");
+        assert_eq!(*seen.lock().await, vec!["agent_team", "agent_team"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn an_assistant_call_is_refused_locally_by_a_parent_that_predates_assistants() {
         use codeg_protocol::acp::delegation::transport::BrokerMessage;
         let dir = tempfile::tempdir_in("/tmp").unwrap();
@@ -10177,8 +10285,11 @@ mod tests {
 
     #[test]
     fn remote_schema_has_independent_targets_and_only_requires_task() {
-        let schema: Value = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
-        let delegate = &schema[0]["inputSchema"];
+        let tools: Vec<Value> = serde_json::from_str(TOOL_SCHEMA_JSON).unwrap();
+        let delegate = &tools
+            .iter()
+            .find(|tool| tool["name"] == "delegate_to_agent")
+            .unwrap()["inputSchema"];
         assert_eq!(delegate["required"], json!(["task"]));
         for name in [
             "remote_connection_id",

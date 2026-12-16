@@ -31,9 +31,10 @@ use crate::acp::computer_tools::{
 };
 use crate::acp::delegation::assistants::assistant_not_found_message;
 use crate::acp::delegation::broker::{DelegationBroker, StatusWait};
+use crate::acp::delegation::team;
 use crate::acp::delegation::transport::{
-    read_frame, validate_computer_share, write_frame, BrokerAskError, BrokerAskOutcome,
-    BrokerAskRequest, BrokerBrowserActRequest, BrokerBrowserCaptureRequest,
+    read_frame, validate_computer_share, write_frame, BrokerAgentTeamRequest, BrokerAskError,
+    BrokerAskOutcome, BrokerAskRequest, BrokerBrowserActRequest, BrokerBrowserCaptureRequest,
     BrokerBrowserConsoleRequest, BrokerBrowserEvalRequest, BrokerBrowserSnapshotRequest,
     BrokerBrowserTabOpRequest, BrokerBrowserTabsRequest, BrokerCancelRequest,
     BrokerCancelTaskRequest, BrokerCommitFeedbackRequest, BrokerComputerActRequest,
@@ -71,6 +72,8 @@ use serde_json::Value;
 /// `wait_ms = 0` opts out of the ceiling and blocks until the task is terminal.
 const STATUS_WAIT_MAX_MS: u64 = 60_000;
 
+const TEAM_DELEGATION_BLOCKED: &str =
+    "团队会话的派工由 Agent Team 管理，请用 agent_team 查看状态或提交方案。";
 
 /// The bound-but-not-yet-served socket handed from [`DelegationListener::bind`]
 /// to [`DelegationListener::accept_loop`]. A UDS listener on unix; on Windows,
@@ -535,6 +538,12 @@ impl DelegationListener {
                 BrokerResponse { outcome }
             },
             BrokerMessage::Call(req) => report_response(self.process(req).await)?,
+            BrokerMessage::AgentTeam(req) => BrokerResponse {
+                outcome: match self.process_agent_team(req).await {
+                    Ok(result) => serde_json::json!({ "result": result }),
+                    Err(error) => serde_json::json!({ "error": error }),
+                },
+            },
             BrokerMessage::Status(req) => {
                 // A status long-poll — especially `wait_ms = 0` (block until
                 // terminal) — can park for the whole lifetime of the child.
@@ -1086,6 +1095,9 @@ impl DelegationListener {
         else {
             return cancel("parent has no active conversation");
         };
+        if !team::allows_ordinary(&self.broker, parent_conversation_id).await {
+            return report_failed("team_delegation_blocked", TEAM_DELEGATION_BLOCKED);
+        }
         self.broker
             .resume_delegation(ResumeDelegationRequest {
                 parent_connection_id: entry.parent_connection_id,
@@ -1769,6 +1781,33 @@ impl DelegationListener {
         serde_json::json!({ "assistants": roster })
     }
 
+    async fn process_agent_team(&self, req: BrokerAgentTeamRequest) -> Result<Value, String> {
+        let entry = self
+            .tokens
+            .lookup(&req.token)
+            .await
+            .ok_or("invalid token")?;
+        let conversation_id = self
+            .parent_lookup
+            .current_conversation_id(&entry.parent_connection_id)
+            .await
+            .ok_or("parent has no active conversation")?;
+        if !matches!(
+            req.arguments.get("op").and_then(Value::as_str),
+            Some("propose" | "status" | "inbox" | "send" | "recall" | "accept" | "dispute" | "decide")
+        ) {
+            return Err("agent_team 操作无效或仅限用户执行".into());
+        }
+        team::agent(
+            &self.broker,
+            &entry.parent_connection_id,
+            conversation_id,
+            &entry.working_dir,
+            req.arguments,
+        )
+        .await
+    }
+
     async fn process(&self, req: BrokerRequest) -> DelegationTaskReport {
         // 1. Token + parent_connection_id consistency check. Treat both as
         //    "canceled" since the LLM can't usefully react to either —
@@ -1795,6 +1834,9 @@ impl DelegationListener {
             Some(id) => id,
             None => return cancel("parent has no active conversation"),
         };
+        if !team::allows_ordinary(&self.broker, parent_conversation_id).await {
+            return report_failed("team_delegation_blocked", TEAM_DELEGATION_BLOCKED);
+        }
 
         // 3. Parse the delegate_to_agent arguments. Schema validation lives
         //    on the LLM side; we only enforce what the broker can't. An
@@ -3167,6 +3209,43 @@ mod tests {
         assert_eq!(report.status, TaskStatus::Canceled);
         assert_eq!(report.error_code.as_deref(), Some("canceled"));
         assert!(report.message.unwrap().contains("invalid token"));
+    }
+
+    #[tokio::test]
+    async fn agent_team_requires_active_session_and_rejects_user_operations() {
+        let tokens = Arc::new(TokenRegistry::default());
+        let broker = make_broker(Arc::new(MockSpawner::new())).await;
+        let listener = make_listener(Arc::clone(&broker), Arc::clone(&tokens), None);
+        let request = |op| BrokerAgentTeamRequest {
+            token: "tok".into(),
+            arguments: json!({"op": op}),
+        };
+        assert_eq!(
+            listener.process_agent_team(request("status")).await,
+            Err("invalid token".into())
+        );
+        tokens
+            .register(
+                "tok".into(),
+                TokenEntry {
+                    agent_hosts_tools: false,
+                    parent_connection_id: "parent-conn".into(),
+                    working_dir: PathBuf::from("/tmp"),
+                },
+            )
+            .await;
+        assert_eq!(
+            listener.process_agent_team(request("status")).await,
+            Err("parent has no active conversation".into())
+        );
+        let listener = make_listener(broker, tokens, Some(1));
+        for op in ["approve", "settings", "enable"] {
+            assert!(listener
+                .process_agent_team(request(op))
+                .await
+                .unwrap_err()
+                .contains("仅限用户"));
+        }
     }
 
     #[tokio::test]
