@@ -555,10 +555,10 @@ export function TeamCards({
             const attempts = run.attempts.filter(
               (attempt) => attempt.taskId === work.id
             )
-            const latest = attempts.at(-1)
-            const completed = attempts
-              .filter((attempt) => attempt.status === "completed")
-              .at(-1)
+            const latest = attempts[attempts.length - 1]
+            const completed = [...attempts]
+              .reverse()
+              .find((attempt) => attempt.status === "completed")
             return (
               <li
                 key={work.id}

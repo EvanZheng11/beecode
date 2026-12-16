@@ -741,7 +741,7 @@ function TeamTaskList({
         const attempts = (run.attempts ?? []).filter(
           (item) => item.taskId === task.id
         )
-        const attempt = attempts.at(-1) ?? null
+        const attempt = attempts[attempts.length - 1] ?? null
         const completedAttempt = [...attempts]
           .reverse()
           .find((item) => item.status === "completed")
