@@ -65,7 +65,7 @@ function makeRun(status: TeamRun["status"], proposed?: TeamPlan): TeamRun {
         taskId: "t1",
         memberId: "m1",
         candidate: 0,
-        status: "running",
+        status: "completed",
         result: "两种关闭顺序的事件号记录",
       },
     ],
@@ -166,7 +166,11 @@ describe("TeamCards", () => {
     expect(onAction).toHaveBeenCalledWith({ op: "pause" })
 
     fireEvent.click(screen.getByRole("button", { name: "accept" }))
-    expect(onAction).toHaveBeenCalledWith({ op: "accept", taskId: "t1" })
+    expect(onAction).toHaveBeenCalledWith({
+      op: "accept",
+      taskId: "t1",
+      attemptId: "a1",
+    })
 
     fireEvent.click(screen.getByRole("button", { name: "verify" }))
     expect(onAction).toHaveBeenCalledWith({
@@ -197,6 +201,61 @@ describe("TeamCards", () => {
       to: "all",
       body: "先别改代码",
     })
+  })
+
+  it("验收只提交当前任务最后一条 completed 执行编号", () => {
+    const onAction = vi.fn()
+    const run = makeRun("running")
+    run.attempts.push(
+      {
+        id: "a2",
+        taskId: "t1",
+        memberId: "m1",
+        candidate: 1,
+        status: "completed",
+        result: "新证据",
+      },
+      {
+        id: "a3",
+        taskId: "t1",
+        memberId: "m1",
+        candidate: 2,
+        status: "running",
+      },
+      {
+        id: "a9",
+        taskId: "t2",
+        memberId: "m2",
+        candidate: 0,
+        status: "completed",
+      }
+    )
+    render(
+      <TeamCards
+        conversationId={7}
+        snapshot={{ enabled: true, settings, run }}
+        onAction={onAction}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: "accept" }))
+    expect(onAction).toHaveBeenCalledWith({
+      op: "accept",
+      taskId: "t1",
+      attemptId: "a2",
+    })
+  })
+
+  it("没有已完成执行时不允许验收", () => {
+    const run = makeRun("running")
+    run.attempts[0]!.status = "running"
+    render(
+      <TeamCards
+        conversationId={7}
+        snapshot={{ enabled: true, settings, run }}
+        onAction={() => {}}
+      />
+    )
+    expect(screen.getByRole("button", { name: "accept" })).toBeDisabled()
   })
 
   it("历史执行入口保留 runId 和 attemptId", () => {

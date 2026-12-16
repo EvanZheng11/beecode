@@ -555,6 +555,9 @@ export function TeamCards({
             const attempts = run.attempts.filter(
               (attempt) => attempt.taskId === work.id
             )
+            const completed = attempts
+              .filter((attempt) => attempt.status === "completed")
+              .at(-1)
             return (
               <li
                 key={work.id}
@@ -572,9 +575,14 @@ export function TeamCards({
                     type="button"
                     size="xs"
                     variant="ghost"
-                    disabled={busy || status !== "review"}
+                    disabled={busy || status !== "review" || !completed}
                     onClick={() =>
-                      void onAction({ op: "accept", taskId: work.id })
+                      completed &&
+                      void onAction({
+                        op: "accept",
+                        taskId: work.id,
+                        attemptId: completed.id,
+                      })
                     }
                   >
                     {t("accept")}

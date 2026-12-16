@@ -53,6 +53,30 @@ describe("findTeamAttempt", () => {
     )
   })
 
+  it("按执行编号命中后端写入 parentToolUseId 的执行", () => {
+    expect(findTeamAttempt(run, { attemptId: "a1" })?.work?.id).toBe("t1")
+    expect(
+      findTeamAttempt(run, {
+        attemptId: "a1",
+        delegationId: "d1",
+        childConversationId: 101,
+      })?.attempt.id
+    ).toBe("a1")
+  })
+
+  it("多个标识不一致时拒绝复用，而不是命中其中任意一个", () => {
+    expect(findTeamAttempt(run, { attemptId: "a1", delegationId: "d2" })).toBe(
+      null
+    )
+    expect(
+      findTeamAttempt(run, { attemptId: "a1", childConversationId: 999 })
+    ).toBe(null)
+    expect(
+      findTeamAttempt(run, { delegationId: "d1", childConversationId: 999 })
+    ).toBe(null)
+    expect(findTeamAttempt(run, { attemptId: "a2" })).toBe(null)
+  })
+
   it("没有快照、没有标识或没命中时返回空，避免串到普通委派", () => {
     expect(findTeamAttempt(undefined, { delegationId: "d1" })).toBe(null)
     expect(findTeamAttempt(run, {})).toBe(null)

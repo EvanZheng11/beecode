@@ -483,7 +483,6 @@ function DelegationRunRow({
   onNavigate: () => void
 }) {
   const viewerHost = useSessionViewerHost()
-  const conversationId = viewerHost?.parentConversationId ?? null
   const t = useTranslations("Folder.chat.liveRuns")
   if (run.binding) {
     return (
@@ -503,15 +502,10 @@ function DelegationRunRow({
         viewerHost && childConnectionId
           ? () => {
               onNavigate()
-              if (
-                conversationId != null &&
-                tryOpenTeamViewerFromDelegation(conversationId, {
-                  delegationId: childConnectionId,
-                })
-              ) {
-                return
-              }
-              viewerHost.open({ kind: "unboundDelegation", childConnectionId })
+              viewerHost.open({
+                kind: "unboundDelegation",
+                childConnectionId,
+              })
             }
           : null
       }
@@ -565,7 +559,10 @@ function BoundDelegationRunRow({
         if (
           conversationId != null &&
           tryOpenTeamViewerFromDelegation(conversationId, {
-            delegationId: binding.parentToolUseId,
+            // 团队派工把 attemptId 当作 parentToolUseId；taskId 是委派编号。
+            attemptId: binding.parentToolUseId,
+            delegationId: binding.taskId,
+            childConversationId,
           })
         ) {
           return

@@ -11,7 +11,7 @@
 import { useCallback, useSyncExternalStore } from "react"
 
 import type { SessionViewerRequest } from "@/components/message/session-viewer-host-context"
-import { findTeamAttempt } from "@/lib/live-runs"
+import { findTeamAttempt, type TeamAttemptHints } from "@/lib/live-runs"
 import type { TeamRun } from "@/lib/agent-team-types"
 
 export interface TeamViewerAttemptRef {
@@ -130,10 +130,7 @@ export function useTeamViewerTarget(conversationId: number) {
  */
 export function tryOpenTeamViewerFromDelegation(
   conversationId: number | null | undefined,
-  hints: {
-    delegationId?: string | null
-    childConversationId?: number | null
-  },
+  hints: TeamAttemptHints,
   fallback: SessionViewerRequest | null = null
 ): boolean {
   if (conversationId == null || conversationId <= 0) return false

@@ -13,6 +13,13 @@ const mocks = vi.hoisted(() => ({
   detach: vi.fn(),
 }))
 
+const teamViewer = vi.hoisted(() => ({
+  tryOpenTeamViewerFromDelegation: vi.fn(() => false),
+}))
+vi.mock("@/components/agent-team/viewer-store", () => ({
+  tryOpenTeamViewerFromDelegation: teamViewer.tryOpenTeamViewerFromDelegation,
+}))
+
 vi.mock("@/contexts/acp-connections-context", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/contexts/acp-connections-context")
@@ -68,6 +75,9 @@ import {
 } from "./live-runs-chip"
 import { SessionViewerHost } from "./session-viewer-host"
 import { SessionViewerHostContext } from "./session-viewer-host-context"
+const { tryOpenTeamViewerFromDelegation } =
+  await import("@/components/agent-team/viewer-store")
+const mockedTeamOpen = vi.mocked(tryOpenTeamViewerFromDelegation)
 
 const m = enMessages.Folder.chat
 
@@ -137,12 +147,60 @@ beforeEach(() => {
   mocks.detach.mockClear()
   mocks.openFilePreview.mockReset()
   mocks.getConversation.mockReset()
+  mockedTeamOpen.mockReset()
+  mockedTeamOpen.mockReturnValue(false)
 })
 
 describe("LiveRunsChip", () => {
   it("says how many are running, every row counted", () => {
     renderChip(<LiveRunsChip runs={runs()} interactive />)
     expect(screen.getByRole("button", { name: "3 running" })).toBeVisible()
+  })
+
+  it("团队委派行按执行编号、委派编号和子会话编号分别查找团队抽屉", async () => {
+    const binding = {
+      parentConnectionId: "parent-1",
+      parentToolUseId: "a1",
+      childConnectionId: "child-team",
+      childConversationId: 101,
+      agentType: "codex",
+      status: "running",
+      task: "查证停更",
+      taskId: "d1",
+      assistantId: null,
+      assistantName: null,
+      botUid: null,
+    } satisfies NonNullable<LiveRunsList["delegations"][number]["binding"]>
+    renderChip(
+      <StaticDelegationProvider
+        value={{
+          findByParentToolUseId: (id) => (id === "a1" ? binding : undefined),
+          findByChildConversationId: (id) => (id === 101 ? binding : undefined),
+          findByTaskId: (id) => (id === "d1" ? binding : undefined),
+          bindingsForParent: () => [binding],
+        }}
+      >
+        <SessionViewerHostContext.Provider
+          value={{ open: () => {}, parentConversationId: 7 }}
+        >
+          <LiveRunsChip
+            runs={runs({
+              tasks: [],
+              subagents: [],
+              delegations: [{ childConnectionId: "child-team", binding }],
+            })}
+            interactive
+          />
+        </SessionViewerHostContext.Provider>
+      </StaticDelegationProvider>
+    )
+    await userEvent.click(screen.getByRole("button", { name: "1 running" }))
+    await userEvent.click(await screen.findByText("查证停更"))
+    expect(mockedTeamOpen).toHaveBeenCalledWith(7, {
+      attemptId: "a1",
+      delegationId: "d1",
+      childConversationId: 101,
+    })
   })
 
   it("opens the list, a group per kind headed by what it holds", async () => {
