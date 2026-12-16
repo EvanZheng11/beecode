@@ -123,6 +123,7 @@ pub fn build_router_with_srn(
             "/list_child_conversations",
             post(handlers::conversations::list_child_conversations),
         )
+        .route("/agent_team", post(handlers::agent_team::agent_team))
         .route(
             "/get_delegation_settings",
             post(handlers::delegation::get_delegation_settings),
