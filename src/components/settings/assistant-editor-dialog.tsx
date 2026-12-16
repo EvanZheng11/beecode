@@ -62,6 +62,7 @@ import {
   RequiredOptionsSection,
   useRequiredOptionsGate,
 } from "./required-agent-options"
+import { TeamCandidateEditor } from "./team-candidate-editor"
 
 /** Field limits, mirrored from the backend (`assistant_service`). */
 export const NAME_MAX = 40
@@ -518,6 +519,10 @@ function AssistantEditorBody({
               />
             ) : null}
           </SettingCard>
+
+          {assistant ? (
+            <TeamCandidateEditor assistant={assistant} disabled={saving} />
+          ) : null}
 
           <SettingCard>
             <SettingRow
