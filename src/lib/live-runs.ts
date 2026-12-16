@@ -54,6 +54,15 @@ export interface LiveRunDelegationBinding {
   status: "running" | "ok" | "err"
 }
 
+/** 一条真实团队执行投影出的入口行；不带伪造的工具调用。 */
+export interface TeamAttemptRun {
+  runId: string
+  attempt: TeamAttempt
+  member: TeamMember
+  work: TeamWork | null
+  taskStatus: TeamRun["tasks"][string] | null
+}
+
 /** One of the agent's own sub-agents still running. */
 export interface LiveSubAgentRun {
   /** Stable React key. */
@@ -94,7 +103,9 @@ export interface LiveRuns<
   claudeConversationId?: string
   subagents: LiveSubAgentRun[]
   delegations: LiveDelegationRun<B>[]
-  /** Rows in all three — what the chip says. */
+  /** 真实团队执行；旧接口未提供时视为空。 */
+  team?: readonly TeamAttemptRun[]
+  /** Rows in all kinds — what the chip says. */
   count: number
 }
 
@@ -115,6 +126,8 @@ export interface LiveRunsInput<
   delegatedChildren: readonly string[]
   /** This connection's delegation bindings, finished ones included. */
   delegationBindings: readonly B[]
+  /** 由会话的 useAgentTeam 快照投影出的执行，而不是从工具调用猜出来的。 */
+  team?: readonly TeamAttemptRun[]
 }
 
 export function collectLiveRuns<B extends LiveRunDelegationBinding>(
@@ -207,6 +220,15 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
     delegations.push({ childConnectionId: child, binding })
   }
 
+  const team = (input.team ?? []).filter((item) => isTeamAttemptActive(item))
+  const seenTeam = new Set<string>()
+  const uniqueTeam = team.filter((item) => {
+    const key = `${item.runId}:${item.attempt.id}`
+    if (!item.attempt.id || seenTeam.has(key)) return false
+    seenTeam.add(key)
+    return true
+  })
+
   return {
     tasks,
     ...(backgroundCommands.size ? { backgroundCommands } : {}),
@@ -215,8 +237,90 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
       : {}),
     subagents,
     delegations,
-    count: tasks.length + subagents.length + delegations.length,
+    ...(uniqueTeam.length ? { team: uniqueTeam } : {}),
+    count:
+      tasks.length + subagents.length + delegations.length + uniqueTeam.length,
   }
+}
+
+const EMPTY_TEAM_ATTEMPTS: readonly TeamAttemptRun[] = []
+
+/** 从真实团队快照投影入口行：一个执行一条，成员不存在则不产生入口。 */
+export function collectTeamAttempts(
+  run: TeamRun | undefined
+): readonly TeamAttemptRun[] {
+  if (!run) return EMPTY_TEAM_ATTEMPTS
+  const members = new Map(
+    (run.plan?.members ?? []).map((member) => [member.id, member])
+  )
+  const works = new Map((run.plan?.tasks ?? []).map((work) => [work.id, work]))
+  const seen = new Set<string>()
+  const out: TeamAttemptRun[] = []
+  for (const attempt of run.attempts ?? []) {
+    if (!attempt.id || seen.has(attempt.id)) continue
+    const member = members.get(attempt.memberId)
+    if (!member) continue
+    seen.add(attempt.id)
+    out.push({
+      runId: run.id,
+      attempt,
+      member,
+      work: works.get(attempt.taskId) ?? null,
+      taskStatus: run.tasks?.[attempt.taskId] ?? null,
+    })
+  }
+  return out
+}
+
+/** 仍占用执行资源的尝试才进“运行中”；已完成的待验收任务不占执行名额。 */
+export function isTeamAttemptActive(item: TeamAttemptRun): boolean {
+  return (
+    item.attempt.status === "starting" ||
+    item.attempt.status === "running" ||
+    // 失联执行尚未确认停机，按仍占用资源处理。
+    item.attempt.status === "uncertain"
+  )
+}
+
+export type TeamAttemptViewStatus =
+  | "starting"
+  | "running"
+  | "waiting"
+  | "ok"
+  | "err"
+
+export function teamAttemptStatus(item: TeamAttemptRun): TeamAttemptViewStatus {
+  if (item.taskStatus === "held" || item.taskStatus === "blocked") {
+    return "waiting"
+  }
+  switch (item.attempt.status) {
+    case "starting":
+      return "starting"
+    case "running":
+    case "uncertain":
+      return "running"
+    case "completed":
+      return "ok"
+    case "failed":
+    case "canceled":
+      return "err"
+    default:
+      return "waiting"
+  }
+}
+
+/** 只有任务处于 review 且最后一次执行成功，旧证据才算当前可验收证据。 */
+export function teamAcceptAttempt(
+  run: TeamRun,
+  taskId: string,
+  taskStatus: TeamRun["tasks"][string] | undefined
+): TeamAttempt | null {
+  if (taskStatus !== "review") return null
+  const attempts = (run.attempts ?? []).filter(
+    (attempt) => attempt.taskId === taskId
+  )
+  const latest = attempts[attempts.length - 1]
+  return latest?.status === "completed" ? latest : null
 }
 
 /** 一次团队执行对应的成员和任务，供各入口解析到同一个成员抽屉。 */

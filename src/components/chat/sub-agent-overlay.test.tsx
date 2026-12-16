@@ -15,9 +15,11 @@ import type { DelegationCardSource } from "@/hooks/use-delegation-card-model"
 
 const teamViewer = vi.hoisted(() => ({
   tryOpenTeamViewerFromDelegation: vi.fn(() => false),
+  openTeamViewerAttempt: vi.fn(() => true),
 }))
 vi.mock("@/components/agent-team/viewer-store", () => ({
   tryOpenTeamViewerFromDelegation: teamViewer.tryOpenTeamViewerFromDelegation,
+  openTeamViewerAttempt: teamViewer.openTeamViewerAttempt,
 }))
 const { tryOpenTeamViewerFromDelegation } =
   await import("@/components/agent-team/viewer-store")

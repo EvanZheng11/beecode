@@ -3212,6 +3212,7 @@ const ConversationTabView = memo(function ConversationTabView({
           isActive={isActive}
           sendSignal={sendSignal}
           liveRuns={liveRuns}
+          teamSnapshot={teamSnapshot}
           detailLoading={detailLoading}
           detailError={detailError}
           acpLoadError={acpLoadError}

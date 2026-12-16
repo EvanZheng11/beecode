@@ -6,6 +6,7 @@ import {
   clearTeamViewerRun,
   closeTeamViewer,
   openTeamViewer,
+  openTeamViewerAttempt,
   openTeamViewerSource,
   setTeamViewerRun,
   tryOpenTeamViewerFromDelegation,
@@ -66,6 +67,26 @@ describe("viewer-store", () => {
     expect(target.current?.focusMessageId).toBe("msg-1")
     expect(target.current?.runId).toBe(null)
     expect(target.current?.attemptId).toBe(null)
+  })
+
+  it("从真实执行行打开时固定 runId 与 attemptId，不伪造工具调用", () => {
+    const target = currentTarget(7)
+    act(() => {
+      expect(
+        openTeamViewerAttempt(7, {
+          runId: run.id,
+          attempt: run.attempts[0]!,
+          member: run.plan.members[0]!,
+          work: null,
+          taskStatus: "running",
+        })
+      ).toBe(true)
+    })
+    expect(target.current?.memberId).toBe("m1")
+    expect(target.current?.runId).toBe("run-1")
+    expect(target.current?.attemptId).toBe("a1")
+    expect(target.current?.fallback).toBeNull()
+    act(() => closeTeamViewer(7))
   })
 
   it("只有命中真实执行记录时才路由到团队", () => {

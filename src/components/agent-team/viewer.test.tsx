@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import { NextIntlClientProvider } from "next-intl"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -134,16 +141,8 @@ function snapshot(): TeamSnapshot {
         strictEffort: false,
         candidates: {},
       },
-      tasks: { t1: "running", t2: "running" },
+      tasks: { t1: "review", t2: "running" },
       attempts: [
-        {
-          id: "a1b",
-          taskId: "t1",
-          memberId: "m1",
-          candidate: 1,
-          status: "completed",
-          result: "补证完成",
-        },
         {
           id: "a1",
           taskId: "t1",
@@ -153,6 +152,14 @@ function snapshot(): TeamSnapshot {
           childConversationId: 101,
           status: "failed",
           actual: { agent: "codeg", model: "claude" },
+        },
+        {
+          id: "a1b",
+          taskId: "t1",
+          memberId: "m1",
+          candidate: 1,
+          status: "completed",
+          result: "补证完成",
         },
         {
           id: "a2",
@@ -268,7 +275,7 @@ describe("TeamViewerHost", () => {
     expect(member).toHaveAttribute("data-child-conversation", "102")
   })
 
-  it("团队总览验收带当前任务最后一条 completed 执行编号", () => {
+  it("团队总览只验收 review 中最后一次 completed 执行", () => {
     renderHost()
     open()
     fireEvent.click(screen.getByTestId("team-accept-t1"))
@@ -279,7 +286,38 @@ describe("TeamViewerHost", () => {
     })
   })
 
+  it("新执行失败或仍在运行时旧证据不能验收", () => {
+    for (const status of ["running", "failed"] as const) {
+      state.snapshot = snapshot()
+      const run = state.snapshot!.run!
+      run.attempts.push({
+        id: "a1c",
+        taskId: "t1",
+        memberId: "m1",
+        candidate: 2,
+        status,
+      })
+      renderHost()
+      open()
+      const accept = screen.getByTestId("team-accept-t1")
+      expect(accept).toBeDisabled()
+      fireEvent.click(accept)
+      expect(state.act).not.toHaveBeenCalledWith(
+        expect.objectContaining({ op: "accept", taskId: "t1" })
+      )
+      expect(screen.queryByText(/补证完成/)).toBeNull()
+      cleanup()
+    }
+  })
+
   it("AC2 筛选、回执、撤回和广播发送都走真实 act", async () => {
+    state.snapshot!.run!.attempts.push({
+      id: "a1-failed",
+      taskId: "t1",
+      memberId: "m1",
+      candidate: 2,
+      status: "failed",
+    })
     renderHost()
     open()
     fireEvent.click(screen.getByTestId("team-recall-msg-1"))
@@ -367,6 +405,13 @@ describe("TeamViewerHost", () => {
 
   it("AC2 跨工具切换确认后按候选序号下发", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
+    state.snapshot!.run!.attempts.push({
+      id: "a1-switch",
+      taskId: "t1",
+      memberId: "m1",
+      candidate: 0,
+      status: "running",
+    })
     renderHost()
     open()
     fireEvent.change(screen.getByTestId("team-model-t1"), {

@@ -231,7 +231,51 @@ describe("TeamCards", () => {
     })
   })
 
-  it("验收只提交当前任务最后一条 completed 执行编号", () => {
+  it("新执行仍在运行时禁用验收，不展示旧证据", () => {
+    const onAction = vi.fn()
+    const run = makeRun("running")
+    run.attempts.push({
+      id: "a2",
+      taskId: "t1",
+      memberId: "m1",
+      candidate: 1,
+      status: "running",
+    })
+    render(
+      <TeamCards
+        conversationId={7}
+        snapshot={{ enabled: true, settings, run }}
+        onAction={onAction}
+      />
+    )
+    expect(screen.getByRole("button", { name: "accept" })).toBeDisabled()
+    expect(screen.queryByText(/两种关闭顺序的事件号记录/)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "accept" }))
+    expect(onAction).not.toHaveBeenCalled()
+  })
+
+  it("新执行失败时旧 completed 证据不能验收", () => {
+    const onAction = vi.fn()
+    const run = makeRun("running")
+    run.attempts.push({
+      id: "a2",
+      taskId: "t1",
+      memberId: "m1",
+      candidate: 1,
+      status: "failed",
+    })
+    render(
+      <TeamCards
+        conversationId={7}
+        snapshot={{ enabled: true, settings, run }}
+        onAction={onAction}
+      />
+    )
+    expect(screen.getByRole("button", { name: "accept" })).toBeDisabled()
+    expect(screen.queryByText(/两种关闭顺序的事件号记录/)).toBeNull()
+  })
+
+  it("review 中只有最后一次 completed 执行可验收", () => {
     const onAction = vi.fn()
     const run = makeRun("running")
     run.attempts.push(
@@ -240,22 +284,15 @@ describe("TeamCards", () => {
         taskId: "t1",
         memberId: "m1",
         candidate: 1,
-        status: "completed",
-        result: "新证据",
+        status: "failed",
       },
       {
         id: "a3",
         taskId: "t1",
         memberId: "m1",
         candidate: 2,
-        status: "running",
-      },
-      {
-        id: "a9",
-        taskId: "t2",
-        memberId: "m2",
-        candidate: 0,
         status: "completed",
+        result: "最新证据",
       }
     )
     render(
@@ -269,8 +306,22 @@ describe("TeamCards", () => {
     expect(onAction).toHaveBeenCalledWith({
       op: "accept",
       taskId: "t1",
-      attemptId: "a2",
+      attemptId: "a3",
     })
+    expect(screen.getByText(/最新证据/)).toBeTruthy()
+  })
+
+  it("任务不是 review 时即使有 completed 执行也不允许验收", () => {
+    const run = makeRun("running")
+    run.tasks.t1 = "accepted"
+    render(
+      <TeamCards
+        conversationId={7}
+        snapshot={{ enabled: true, settings, run }}
+        onAction={() => {}}
+      />
+    )
+    expect(screen.getByRole("button", { name: "accept" })).toBeDisabled()
   })
 
   it("没有已完成执行时不允许验收", () => {

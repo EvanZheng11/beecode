@@ -4656,6 +4656,7 @@
         "count": "{count} running",
         "awaiting": "A sub-agent is waiting for you",
         "groupDelegations": "Delegations",
+        "groupTeam": "Team",
         "background": "Background",
         "delegatedFallback": "Delegated sub-agent"
       }

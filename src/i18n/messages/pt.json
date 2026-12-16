@@ -4656,6 +4656,7 @@
         "count": "{count} em execução",
         "awaiting": "Um subagente está aguardando você",
         "groupDelegations": "Delegações",
+        "groupTeam": "Equipe",
         "background": "Segundo plano",
         "delegatedFallback": "Subagente delegado"
       }

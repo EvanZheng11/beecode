@@ -15,9 +15,11 @@ const mocks = vi.hoisted(() => ({
 
 const teamViewer = vi.hoisted(() => ({
   tryOpenTeamViewerFromDelegation: vi.fn(() => false),
+  openTeamViewerAttempt: vi.fn(() => true),
 }))
 vi.mock("@/components/agent-team/viewer-store", () => ({
   tryOpenTeamViewerFromDelegation: teamViewer.tryOpenTeamViewerFromDelegation,
+  openTeamViewerAttempt: teamViewer.openTeamViewerAttempt,
 }))
 
 vi.mock("@/contexts/acp-connections-context", async (importOriginal) => ({

@@ -4656,6 +4656,7 @@
         "count": "{count} 個執行中",
         "awaiting": "有子智慧體在等你處理",
         "groupDelegations": "委派",
+        "groupTeam": "團隊",
         "background": "背景",
         "delegatedFallback": "委派的子智慧體"
       }

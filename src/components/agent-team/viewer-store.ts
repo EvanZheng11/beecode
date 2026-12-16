@@ -11,7 +11,11 @@
 import { useCallback, useSyncExternalStore } from "react"
 
 import type { SessionViewerRequest } from "@/components/message/session-viewer-host-context"
-import { findTeamAttempt, type TeamAttemptHints } from "@/lib/live-runs"
+import {
+  findTeamAttempt,
+  type TeamAttemptHints,
+  type TeamAttemptRun,
+} from "@/lib/live-runs"
 import type { TeamRun } from "@/lib/agent-team-types"
 
 export interface TeamViewerAttemptRef {
@@ -68,6 +72,23 @@ export function openTeamViewer(
     nonce: (current?.nonce ?? 0) + 1,
   })
   emit(conversationId)
+}
+
+/**
+ * 从真实快照的执行行打开成员抽屉。入口侧不需要先在 viewer-store 注册
+ * run：入口持有的 runId + attemptId 已经足以定位原始执行。没有独立子会话
+ * 时也不伪造工具调用，团队抽屉只展示快照里真实存在的任务与证据。
+ */
+export function openTeamViewerAttempt(
+  conversationId: number,
+  item: TeamAttemptRun
+): boolean {
+  if (conversationId <= 0 || !item.attempt.id || !item.member.id) return false
+  openTeamViewer(conversationId, item.member.id, null, {
+    runId: item.runId,
+    attemptId: item.attempt.id,
+  })
+  return true
 }
 
 /** 从团队记录点「来源」：切到成员并定位原消息，同时清掉原视图的筛选。 */

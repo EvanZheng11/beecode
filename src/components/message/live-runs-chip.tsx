@@ -24,7 +24,10 @@ import { useTranslations } from "next-intl"
 import { Activity, Bot } from "lucide-react"
 
 import { AsyncTaskRow, RUN_ROW_BOX } from "@/components/chat/async-task-row"
-import { tryOpenTeamViewerFromDelegation } from "@/components/agent-team/viewer-store"
+import {
+  openTeamViewerAttempt,
+  tryOpenTeamViewerFromDelegation,
+} from "@/components/agent-team/viewer-store"
 import { useSharedNow } from "@/components/message/activity/use-live-elapsed"
 import {
   Popover,
@@ -47,10 +50,13 @@ import {
 import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
 import { blockingPrompts } from "@/lib/blocking-prompts"
 import { formatElapsedLabel } from "@/lib/format-elapsed"
-import type {
-  LiveDelegationRun,
-  LiveRuns,
-  LiveSubAgentRun,
+import {
+  teamAttemptStatus,
+  type LiveDelegationRun,
+  type LiveRuns,
+  type LiveSubAgentRun,
+  type TeamAttemptRun,
+  type TeamAttemptViewStatus,
 } from "@/lib/live-runs"
 import { cn } from "@/lib/utils"
 
@@ -239,9 +245,81 @@ export function LiveRunsGroups({
           ))}
         </RunGroup>
       )}
+      {(runs.team?.length ?? 0) > 0 && (
+        <RunGroup title={t("groupTeam")} count={runs.team!.length}>
+          {runs.team!.map((item) => (
+            <TeamRunRow
+              key={`${item.runId}:${item.attempt.id}`}
+              item={item}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </RunGroup>
+      )}
     </>
   )
 }
+
+/** 团队运行中的执行，按快照里的 runId + attemptId 打开原抽屉。 */
+const TeamRunRow = memo(function TeamRunRow({
+  item,
+  onNavigate,
+}: {
+  item: TeamAttemptRun
+  onNavigate: () => void
+}) {
+  const t = useTranslations("TeamViewer")
+  const viewer = useSessionViewerHost()
+  const conversationId = viewer?.parentConversationId ?? null
+  const status: TeamAttemptViewStatus = teamAttemptStatus(item)
+  const description = item.work?.title ?? null
+  const body = (
+    <>
+      <Bot aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+      <span
+        className="min-w-0 truncate font-medium text-foreground"
+        title={item.member.name}
+      >
+        {item.member.name}
+      </span>
+      {description ? (
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">
+          {description}
+        </span>
+      ) : null}
+      <span className="ms-auto shrink-0">
+        <StatusBadge status={status} />
+      </span>
+    </>
+  )
+  const onOpen =
+    conversationId != null && viewer
+      ? () => {
+          openTeamViewerAttempt(conversationId, item)
+          onNavigate()
+        }
+      : undefined
+  return onOpen ? (
+    <button
+      type="button"
+      data-testid="team-live-run-row"
+      data-run-id={item.runId}
+      data-attempt-id={item.attempt.id}
+      aria-label={t("viewMember", { name: item.member.name })}
+      onClick={onOpen}
+      className="flex w-full items-center gap-2 px-3 py-1.5 text-start transition-colors hover:bg-accent/60"
+    >
+      {body}
+    </button>
+  ) : (
+    <div
+      data-testid="team-live-run-row"
+      className="flex w-full items-center gap-2 px-3 py-1.5"
+    >
+      {body}
+    </div>
+  )
+})
 
 function RunGroup({
   title,

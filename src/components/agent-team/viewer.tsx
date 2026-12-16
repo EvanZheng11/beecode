@@ -14,6 +14,7 @@ import { useTranslations } from "next-intl"
 import { toast } from "sonner"
 
 import { toErrorMessage } from "@/lib/app-error"
+import { teamAcceptAttempt } from "@/lib/live-runs"
 import type {
   TeamAction,
   TeamAttempt,
@@ -742,13 +743,13 @@ function TeamTaskList({
           (item) => item.taskId === task.id
         )
         const attempt = attempts[attempts.length - 1] ?? null
-        const completedAttempt = [...attempts]
-          .reverse()
-          .find((item) => item.status === "completed")
+        const status = run.tasks?.[task.id] ?? "waiting"
+        const acceptAttempt = teamAcceptAttempt(run, task.id, status)
+        // 证据只取最后一次执行；新执行失败或仍在运行时不展示旧结果。
+        const evidence = attempt?.status === "completed" ? attempt.result : null
         const member = run.plan?.members.find(
           (item) => item.id === (attempt?.memberId ?? task.memberId)
         )
-        const status = run.tasks?.[task.id] ?? "waiting"
         return (
           <div
             key={task.id}
@@ -771,14 +772,14 @@ function TeamTaskList({
                 type="button"
                 size="xs"
                 variant="ghost"
-                disabled={busy || !completedAttempt}
+                disabled={busy || !acceptAttempt}
                 data-testid={`team-accept-${task.id}`}
                 onClick={() =>
-                  completedAttempt &&
+                  acceptAttempt &&
                   void dispatch({
                     op: "accept",
                     taskId: task.id,
-                    attemptId: completedAttempt.id,
+                    attemptId: acceptAttempt.id,
                   })
                 }
               >
@@ -836,9 +837,9 @@ function TeamTaskList({
                 />
               ) : null}
             </div>
-            {attempt?.result ? (
+            {evidence ? (
               <p className="mt-1 truncate text-2xs text-muted-foreground">
-                {attempt.result}
+                {evidence}
               </p>
             ) : null}
           </div>

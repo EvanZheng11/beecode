@@ -4736,6 +4736,7 @@
         "count": "{count} قيد التشغيل",
         "awaiting": "وكيل فرعي ينتظر ردك",
         "groupDelegations": "المهام المفوَّضة",
+        "groupTeam": "الفريق",
         "background": "في الخلفية",
         "delegatedFallback": "وكيل فرعي مفوَّض"
       }

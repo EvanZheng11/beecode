@@ -4656,6 +4656,7 @@
         "count": "{count} 件実行中",
         "awaiting": "対応待ちのサブエージェントがあります",
         "groupDelegations": "委任",
+        "groupTeam": "チーム",
         "background": "バックグラウンド",
         "delegatedFallback": "委任したサブエージェント"
       }

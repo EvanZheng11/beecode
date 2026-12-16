@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { openTeamViewer } from "@/components/agent-team/viewer"
+import { teamAcceptAttempt } from "@/lib/live-runs"
 import { resolveRecipient } from "./recipient"
 import type {
   TeamAction,
@@ -556,9 +557,10 @@ export function TeamCards({
               (attempt) => attempt.taskId === work.id
             )
             const latest = attempts[attempts.length - 1]
-            const completed = [...attempts]
-              .reverse()
-              .find((attempt) => attempt.status === "completed")
+            const acceptAttempt = teamAcceptAttempt(run, work.id, status)
+            // 新执行一旦开始或失败，旧执行的证据不再代表当前任务。
+            const evidence =
+              latest?.status === "completed" ? latest.result : null
             return (
               <li
                 key={work.id}
@@ -576,13 +578,13 @@ export function TeamCards({
                     type="button"
                     size="xs"
                     variant="ghost"
-                    disabled={busy || status !== "review" || !completed}
+                    disabled={busy || !acceptAttempt}
                     onClick={() =>
-                      completed &&
+                      acceptAttempt &&
                       void onAction({
                         op: "accept",
                         taskId: work.id,
-                        attemptId: completed.id,
+                        attemptId: acceptAttempt.id,
                       })
                     }
                   >
@@ -672,11 +674,7 @@ export function TeamCards({
                   ))}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  {t("evidence")}:{" "}
-                  {attempts
-                    .map((attempt) => attempt.result)
-                    .filter(Boolean)
-                    .join(" · ") || t("noEvidence")}
+                  {t("evidence")}: {evidence || t("noEvidence")}
                 </div>
               </li>
             )
