@@ -100,7 +100,10 @@ impl ScreenWindow {
 }
 
 /// The windows on the screen, judged by `rules`.
-pub async fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperError> {
+async fn windows(
+    _driver: &DriverProc,
+    rules: &ScreenRules,
+) -> Result<Vec<ScreenWindow>, HelperError> {
     #[cfg(any(target_os = "macos", windows))]
     let blocklist = Blocklist::from_entries(&rules.blocklist);
     #[cfg(any(target_os = "macos", windows))]
@@ -186,10 +189,7 @@ pub async fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperErr
     }
     #[cfg(target_os = "linux")]
     {
-        let rules = rules.clone();
-        tokio::task::spawn_blocking(move || x11::windows(&rules))
-            .await
-            .map_err(|e| HelperError::failed(format!("读取 X11 窗口失败：{e}")))?
+        x11::windows(_driver, rules).await
     }
     #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
@@ -366,9 +366,9 @@ pub async fn capture(
     for _ in 0..CAPTURE_ATTEMPTS {
         #[cfg(target_os = "linux")]
         let size = x11_size().ok_or_else(|| HelperError::failed("无法确认本机 X11 屏幕尺寸"))?;
-        let before = windows(rules).await?;
+        let before = windows(driver, rules).await?;
         let picture = take_picture(driver).await?;
-        let after = windows(rules).await?;
+        let after = windows(driver, rules).await?;
         #[cfg(target_os = "linux")]
         if size != (picture.screen_width, picture.screen_height) || x11_size() != Some(size) {
             return Err(HelperError::failed(
@@ -672,7 +672,7 @@ pub async fn act(
              nothing was sent. Pick a point away from the corners.",
         ));
     }
-    let windows = windows(rules).await?;
+    let windows = windows(driver, rules).await?;
     if landings.iter().any(|l| !lands_allowed(&windows, l.screen)) {
         return Err(HelperError::new(
             HelperErrorCode::OutOfTarget,
