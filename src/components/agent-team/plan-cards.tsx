@@ -619,7 +619,10 @@ export function TeamCards({
                       size="xs"
                       variant="link"
                       onClick={() =>
-                        openTeamViewer(conversationId, attempt.memberId)
+                        openTeamViewer(conversationId, attempt.memberId, null, {
+                          runId: run.id,
+                          attemptId: attempt.id,
+                        })
                       }
                     >
                       {t("viewMember", {

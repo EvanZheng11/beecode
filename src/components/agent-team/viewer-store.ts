@@ -14,6 +14,11 @@ import type { SessionViewerRequest } from "@/components/message/session-viewer-h
 import { findTeamAttempt } from "@/lib/live-runs"
 import type { TeamRun } from "@/lib/agent-team-types"
 
+export interface TeamViewerAttemptRef {
+  runId: string
+  attemptId: string
+}
+
 export interface TeamViewerTarget {
   conversationId: number
   /** null 表示整个团队；有值时是成员 ID。 */
@@ -22,6 +27,9 @@ export interface TeamViewerTarget {
   fallback?: SessionViewerRequest | null
   /** 从「来源」跳回时要定位的消息。 */
   focusMessageId?: string | null
+  /** 指定历史执行；缺省时成员视图取该成员最近一次执行。 */
+  runId?: string | null
+  attemptId?: string | null
   nonce: number
 }
 
@@ -46,7 +54,8 @@ function emit(conversationId: number): void {
 export function openTeamViewer(
   conversationId: number,
   memberId?: string | null,
-  fallback: SessionViewerRequest | null = null
+  fallback: SessionViewerRequest | null = null,
+  attempt: TeamViewerAttemptRef | null = null
 ): void {
   const current = targets.get(conversationId)
   targets.set(conversationId, {
@@ -54,6 +63,8 @@ export function openTeamViewer(
     memberId: memberId ?? null,
     fallback,
     focusMessageId: null,
+    runId: attempt?.runId ?? null,
+    attemptId: attempt?.attemptId ?? null,
     nonce: (current?.nonce ?? 0) + 1,
   })
   emit(conversationId)
@@ -71,6 +82,8 @@ export function openTeamViewerSource(
     memberId,
     fallback: null,
     focusMessageId: messageId,
+    runId: null,
+    attemptId: null,
     nonce: (current?.nonce ?? 0) + 1,
   })
   emit(conversationId)
@@ -124,8 +137,13 @@ export function tryOpenTeamViewerFromDelegation(
   fallback: SessionViewerRequest | null = null
 ): boolean {
   if (conversationId == null || conversationId <= 0) return false
-  const match = findTeamAttempt(runs.get(conversationId), hints)
+  const run = runs.get(conversationId)
+  if (!run) return false
+  const match = findTeamAttempt(run, hints)
   if (!match) return false
-  openTeamViewer(conversationId, match.member.id, fallback)
+  openTeamViewer(conversationId, match.member.id, fallback, {
+    runId: run.id,
+    attemptId: match.attempt.id,
+  })
   return true
 }
