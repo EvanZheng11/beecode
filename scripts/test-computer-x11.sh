@@ -11,9 +11,11 @@ root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 mkdir -p "$root/acp-binaries"
 cp -R "$driver" "$root/acp-binaries/"
-cargo build --locked -p codeg-computer-helper --bin codeg-computer-helper
-helper=$(realpath "${CARGO_TARGET_DIR:-target}/debug/codeg-computer-helper")
-test -x "$helper"
+# 桌面构建会在默认输出目录写入 sidecar 占位文件，测试单独构建真实 Helper。
+helper_target="${CARGO_TARGET_DIR:-target}/computer-x11-helper"
+cargo build --locked --target-dir "$helper_target" -p codeg-computer-helper --bin codeg-computer-helper
+helper=$(realpath "$helper_target/debug/codeg-computer-helper")
+test -s "$helper" && test -x "$helper" || { echo '测试 Helper 不可执行或为空' >&2; exit 1; }
 cargo test --locked --no-default-features --features server-bin --test computer_x11 --no-run --message-format=json > "$root/build.jsonl"
 exe=$(node -e 'const parts = require("fs").readFileSync(0,"utf8").trim().split("\n").map(JSON.parse); console.log(parts.find(p=>p.target?.name==="computer_x11" && p.executable).executable)' < "$root/build.jsonl")
 env -i HOME="$root" XDG_RUNTIME_DIR="$root" CODEG_HOME="$root" CODEG_COMPUTER_HELPER_BIN="$helper" \
