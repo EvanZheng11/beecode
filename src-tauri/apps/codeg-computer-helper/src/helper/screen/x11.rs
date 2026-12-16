@@ -25,14 +25,7 @@ pub(super) async fn windows(
         let owners = read_owners(&conn)?;
         // 驱动返回应用清单后才会加上启动时间。先记录 XRes 所见进程的
         // 启动时间，避免在查询期间复用 PID 时把旧应用身份赋给新进程。
-        let starts = owners
-            .pids
-            .values()
-            .copied()
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .filter_map(|pid| process_start(pid).map(|start| (pid, start)))
-            .collect();
+        let starts = owners.start_times();
         Ok::<_, HelperError>((conn, screen, starts))
     })
     .await
@@ -273,6 +266,16 @@ struct Owners {
 }
 
 impl Owners {
+    fn start_times(&self) -> HashMap<u32, u64> {
+        self.pids
+            .values()
+            .copied()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .filter_map(|pid| process_start(pid).map(|start| (pid, start)))
+            .collect()
+    }
+
     fn pid(&self, id: Window) -> Option<u32> {
         let base = self
             .clients
@@ -290,15 +293,20 @@ impl Owners {
     }
 
     fn associate_apps(&mut self, starts: &HashMap<u32, u64>, apps: Vec<RawApp>) {
+        // 空列表代表两次采样间进程稳定但驱动没有别名；缺少键代表身份未核实。
+        self.driver_apps = starts
+            .iter()
+            .map(|(&pid, &start)| ((pid, start), Vec::new()))
+            .collect();
         for app in apps {
-            if let Some(start) = app
-                .started_at
-                .filter(|start| starts.get(&app.pid) == Some(start))
-            {
-                self.driver_apps
-                    .entry((app.pid, start))
-                    .or_default()
-                    .push(app);
+            let Some(&start) = starts.get(&app.pid) else {
+                continue;
+            };
+            let key = (app.pid, start);
+            if app.started_at != Some(start) {
+                self.driver_apps.remove(&key);
+            } else if let Some(aliases) = self.driver_apps.get_mut(&key) {
+                aliases.push(app);
             }
         }
     }
@@ -310,11 +318,9 @@ impl Owners {
         let Some(start) = exe.started_at else {
             return false;
         };
-        let apps = self
-            .driver_apps
+        self.driver_apps
             .get(&(pid, start))
-            .map_or(&[][..], Vec::as_slice);
-        app_allowed(exe, apps, rules, blocklist)
+            .is_some_and(|apps| app_allowed(exe, apps, rules, blocklist))
     }
 }
 
@@ -325,9 +331,10 @@ fn app_allowed(exe: &RawApp, apps: &[RawApp], rules: &ScreenRules, blocklist: &B
     if apps.iter().any(|app| {
         rules.me.owns(app)
             || blocklist.matches(app)
-            || app.path.as_deref().is_some_and(|launch| {
-                blocklist.matches_command(launch)
-            })
+            || app
+                .path
+                .as_deref()
+                .is_some_and(|launch| blocklist.matches_command(launch))
     }) {
         return false;
     }
@@ -347,6 +354,13 @@ fn app_allowed(exe: &RawApp, apps: &[RawApp], rules: &ScreenRules, blocklist: &B
 }
 
 fn shared_runtime(name: &str) -> bool {
+    if name.starts_with("mono-")
+        || name
+            .strip_prefix("python")
+            .is_some_and(|suffix| suffix.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        return true;
+    }
     let family = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     matches!(
         family,
@@ -523,7 +537,8 @@ mod tests {
 
     fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperError> {
         let (conn, screen) = connect()?;
-        window_map(&conn, screen, rules, &HashMap::new(), Vec::new())
+        let starts = read_owners(&conn)?.start_times();
+        window_map(&conn, screen, rules, &starts, Vec::new())
     }
 
     #[test]
@@ -557,6 +572,11 @@ mod tests {
         app.bundle_id = Some("python3.desktop".into());
         app.path = Some("/usr/bin/env python3".into());
         assert!(!allowed(&exe, &[app], &rules));
+        for program in ["python3.13t", "python3.12-dbg", "mono-sgen", "mono-boehm"] {
+            exe.name = program.into();
+            exe.path = Some(format!("/usr/bin/{program}"));
+            assert!(!allowed(&exe, &[], &rules), "{program}");
+        }
         for program in ["zenity", "xmessage"] {
             exe.name = program.into();
             exe.path = Some(format!("/usr/bin/{program}"));
@@ -693,8 +713,17 @@ mod tests {
             if frame != root {
                 assert!(!row(&blocked, frame).allowed);
             }
+            let new_process = window_map(
+                &conn,
+                screen,
+                &rules,
+                &HashMap::new(),
+                vec![driver_app.clone()],
+            )
+            .unwrap();
+            assert!(!row(&new_process, normal).allowed);
             let stale = mapped(start.wrapping_add(1), driver_app.clone());
-            assert!(row(&stale, normal).allowed);
+            assert!(!row(&stale, normal).allowed);
             let stale = mapped(
                 start,
                 RawApp {
@@ -702,7 +731,7 @@ mod tests {
                     ..driver_app.clone()
                 },
             );
-            assert!(row(&stale, normal).allowed);
+            assert!(!row(&stale, normal).allowed);
         }
         rules.blocklist.clear();
         let blacklisted_path = exe.path.unwrap();
