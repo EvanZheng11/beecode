@@ -8117,8 +8117,26 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
 
         let state = state.read().await;
         let current = state.config_options.as_deref().unwrap_or_default();
+        let overrides = [model, effort];
         let mut required = preferred_values.clone();
-        for (id, value) in [model, effort].into_iter().flatten() {
+        for (id, _) in overrides.iter().flatten() {
+            required.remove(id);
+        }
+        // 先确认原有限制仍然生效，权限不符时不得按候选不可用自动切换。
+        if preferred_mode.is_some_and(|mode| {
+            state
+                .modes
+                .as_ref()
+                .map(|modes| modes.current_mode_id.as_str())
+                != Some(mode)
+        }) || !unapplied_config_ids(current, &required, &state.asserted_config_values, |_| false)
+            .is_empty()
+        {
+            return Err(TeamSetupError::Blocked(
+                "工具未保留委派所需的原有设置".into(),
+            ));
+        }
+        for (id, value) in overrides.into_iter().flatten() {
             if !unapplied_config_ids(
                 current,
                 &BTreeMap::from([(id.clone(), value)]),
@@ -8131,26 +8149,12 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
                     "工具未保留候选设置 {id}"
                 )));
             }
-            required.remove(&id);
         }
         if options.strict_effort
             && confirmed_team_selection(current, TeamSelector::Effort).is_none()
         {
             return Err(TeamSetupError::CandidateUnavailable(
                 "无法核实当前推理强度".into(),
-            ));
-        }
-        if preferred_mode.is_some_and(|mode| {
-            state
-                .modes
-                .as_ref()
-                .map(|modes| modes.current_mode_id.as_str())
-                != Some(mode)
-        }) || !unapplied_config_ids(current, &required, &state.asserted_config_values, |_| false)
-            .is_empty()
-        {
-            return Err(TeamSetupError::Blocked(
-                "工具未保留委派所需的原有设置".into(),
             ));
         }
         Ok(())

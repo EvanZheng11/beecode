@@ -79,8 +79,33 @@ pub(super) struct Member {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "Member::serialize_candidates")]
     pub candidates: Vec<Candidate>,
+    // 方案会返回给 MCP，此处只保存服务端生成的引用。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_snapshot_id: Option<String>,
+}
+
+impl Member {
+    fn serialize_candidates<S: serde::Serializer>(
+        candidates: &[Candidate],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        // 旧方案可能曾把完整助手配置存成候选，返回方案时也只输出模型和强度。
+        let candidates: Vec<_> = candidates
+            .iter()
+            .cloned()
+            .map(|mut candidate| {
+                candidate.config_values = None;
+                candidate
+            })
+            .collect();
+        candidates.serialize(serializer)
+    }
+
+    pub(super) fn assistant_snapshot_key(snapshot_id: &str) -> String {
+        format!("agent_team.assistant_snapshot.v1.{snapshot_id}")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Default)]

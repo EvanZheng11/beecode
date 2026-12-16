@@ -1,7 +1,9 @@
 use super::{Candidate, Member};
 use crate::acp::delegation::broker::DelegationBroker;
 use crate::acp::delegation::spawner::TeamLaunchOptions;
-use crate::acp::delegation::types::{DelegationRequest, DelegationTarget, DelegationTaskReport};
+use crate::acp::delegation::types::{
+    DelegationAssistant, DelegationRequest, DelegationTarget, DelegationTaskReport,
+};
 use crate::models::AgentType;
 
 #[allow(clippy::too_many_arguments)]
@@ -23,20 +25,7 @@ pub(super) async fn launch(
     let agent_type = AgentType::from_wire(&candidate.agent)
         .ok_or_else(|| format!("team_invalid_agent: 未知工具 {}", candidate.agent))?;
     require_supported_access(agent_type, read_only)?;
-    let assistant = if let Some(uid) = &member.bot {
-        let (original_agent, mut assistant) = broker
-            .resolve_bot(uid)
-            .await
-            .ok_or_else(|| format!("team_assistant_not_found: 找不到助手 {uid}"))?;
-        if agent_type != original_agent {
-            check_assistant_tool_change(&assistant.agent_options)?;
-            // 模型和强度 ID 只在原工具内有意义，目标工具使用自身候选。
-            assistant.agent_options = Default::default();
-        }
-        Some(assistant)
-    } else {
-        None
-    };
+    let assistant = assistant_for_launch(broker, member, agent_type).await?;
     let asked = member
         .bot
         .clone()
@@ -59,10 +48,44 @@ pub(super) async fn launch(
         read_only,
         model: candidate.model.clone(),
         effort: candidate.effort.clone(),
-        config_values: candidate.config_values.clone().unwrap_or_default(),
+        config_values: Default::default(),
         strict_effort: strict,
     };
     Ok(broker.start_team_delegation(req, options).await)
+}
+
+pub(super) async fn assistant_for_launch(
+    broker: &DelegationBroker,
+    member: &Member,
+    agent_type: AgentType,
+) -> Result<Option<DelegationAssistant>, String> {
+    let Some(uid) = &member.bot else {
+        return Ok(None);
+    };
+    let unavailable =
+        || "team_assistant_snapshot_missing: 助手快照不可用，请重新组队并核准".to_owned();
+    let snapshot_id = member
+        .assistant_snapshot_id
+        .as_deref()
+        .ok_or_else(unavailable)?;
+    let key = Member::assistant_snapshot_key(snapshot_id);
+    let snapshot: Option<(AgentType, DelegationAssistant)> = super::read(super::db(broker)?, &key)
+        .await
+        .map_err(|_| unavailable())?;
+    let (original_agent, mut assistant) = snapshot
+        .filter(|(_, assistant)| assistant.bot_uid.as_ref() == Some(uid))
+        .ok_or_else(unavailable)?;
+    broker
+        .resolve_bot(uid)
+        .await
+        .filter(|(_, current)| current.id == assistant.id)
+        .ok_or_else(|| format!("team_assistant_not_found: 找不到助手 {uid}"))?;
+    if agent_type != original_agent {
+        check_assistant_tool_change(&assistant.agent_options)?;
+        // 模型和强度 ID 只在原工具内有意义，目标工具使用自身候选。
+        assistant.agent_options = Default::default();
+    }
+    Ok(Some(assistant))
 }
 
 fn require_supported_access(agent: AgentType, read_only: bool) -> Result<(), String> {
