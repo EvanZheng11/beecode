@@ -738,9 +738,13 @@ function TeamTaskList({
         {t("tasks")}
       </h4>
       {tasks.map((task) => {
-        const attempt = [...(run.attempts ?? [])]
+        const attempts = (run.attempts ?? []).filter(
+          (item) => item.taskId === task.id
+        )
+        const attempt = attempts.at(-1) ?? null
+        const completedAttempt = [...attempts]
           .reverse()
-          .find((item) => item.taskId === task.id)
+          .find((item) => item.status === "completed")
         const member = run.plan?.members.find(
           (item) => item.id === (attempt?.memberId ?? task.memberId)
         )
@@ -767,9 +771,16 @@ function TeamTaskList({
                 type="button"
                 size="xs"
                 variant="ghost"
-                disabled={busy}
+                disabled={busy || !completedAttempt}
                 data-testid={`team-accept-${task.id}`}
-                onClick={() => void dispatch({ op: "accept", taskId: task.id })}
+                onClick={() =>
+                  completedAttempt &&
+                  void dispatch({
+                    op: "accept",
+                    taskId: task.id,
+                    attemptId: completedAttempt.id,
+                  })
+                }
               >
                 {t("accept")}
               </Button>

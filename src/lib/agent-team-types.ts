@@ -114,7 +114,8 @@ export type TeamAction =
   | { op: "settings"; settings: TeamSettings; previous: TeamSettings }
   | { op: "approve" | "reject" | "pause" | "resume" | "cancel" }
   | { op: "amend"; plan: TeamPlan }
-  | { op: "accept" | "hold" | "release" | "retry"; taskId: string }
+  | { op: "accept"; taskId: string; attemptId: string }
+  | { op: "hold" | "release" | "retry"; taskId: string }
   | { op: "switch"; taskId: string; candidate: number; confirmCross?: boolean }
   | {
       op: "send"

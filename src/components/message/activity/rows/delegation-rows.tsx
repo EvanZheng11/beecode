@@ -391,7 +391,10 @@ function DelegationStepRow({
           if (
             conversationId != null &&
             tryOpenTeamViewerFromDelegation(conversationId, {
-              delegationId: source.parentToolUseId,
+              // 团队派工把 attemptId 当作 parentToolUseId；taskId 是委派编号。
+              attemptId: source.parentToolUseId,
+              delegationId: model.taskId,
+              childConversationId: model.childConversationId,
             })
           ) {
             return

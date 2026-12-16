@@ -222,7 +222,10 @@ export const SubAgentRow = memo(function SubAgentRow({
                   if (
                     conversationId != null &&
                     tryOpenTeamViewerFromDelegation(conversationId, {
-                      delegationId: source.parentToolUseId,
+                      // 团队派工的 parentToolUseId 是执行编号，不是委派编号。
+                      attemptId: source.parentToolUseId,
+                      delegationId: taskId,
+                      childConversationId,
                     })
                   ) {
                     return

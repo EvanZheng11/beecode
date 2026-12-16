@@ -137,6 +137,14 @@ function snapshot(): TeamSnapshot {
       tasks: { t1: "running", t2: "running" },
       attempts: [
         {
+          id: "a1b",
+          taskId: "t1",
+          memberId: "m1",
+          candidate: 1,
+          status: "completed",
+          result: "补证完成",
+        },
+        {
           id: "a1",
           taskId: "t1",
           memberId: "m1",
@@ -258,6 +266,17 @@ describe("TeamViewerHost", () => {
     member = screen.getByTestId("team-member-viewer")
     expect(member).toHaveAttribute("data-notification-task", "d2")
     expect(member).toHaveAttribute("data-child-conversation", "102")
+  })
+
+  it("团队总览验收带当前任务最后一条 completed 执行编号", () => {
+    renderHost()
+    open()
+    fireEvent.click(screen.getByTestId("team-accept-t1"))
+    expect(state.act).toHaveBeenCalledWith({
+      op: "accept",
+      taskId: "t1",
+      attemptId: "a1b",
+    })
   })
 
   it("AC2 筛选、回执、撤回和广播发送都走真实 act", async () => {

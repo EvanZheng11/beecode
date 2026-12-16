@@ -227,24 +227,34 @@ export interface TeamAttemptMatch {
 }
 
 /**
+ * 委派入口能拿到的三种真实标识。后端把 `attemptId` 写进子会话的
+ * `parentToolUseId`，`delegationId` 是 broker 的任务编号，两者不能互换。
+ * 同时给出多个标识时，必须命中同一条执行，避免串用其他执行或委派。
+ */
+export interface TeamAttemptHints {
+  attemptId?: string | null
+  delegationId?: string | null
+  childConversationId?: number | null
+}
+
+/**
  * 按真实执行记录把委派卡片解析为团队成员。名字不是路由键：只有执行中保存的
- * 委派 ID 或子会话 ID 命中时才认作团队入口，否则保留原来的普通查看器。
+ * 真实 ID 命中时才认作团队入口，否则保留原来的普通查看器。
  */
 export function findTeamAttempt(
   run: TeamRun | undefined,
-  hints: {
-    delegationId?: string | null
-    childConversationId?: number | null
-  }
+  hints: TeamAttemptHints
 ): TeamAttemptMatch | null {
-  if (!run || (!hints.delegationId && hints.childConversationId == null)) {
+  const { attemptId, delegationId, childConversationId } = hints
+  if (!run || (!attemptId && !delegationId && childConversationId == null)) {
     return null
   }
   const attempt = run.attempts.find(
     (item) =>
-      (!!hints.delegationId && item.delegationId === hints.delegationId) ||
-      (hints.childConversationId != null &&
-        item.childConversationId === hints.childConversationId)
+      (!attemptId || item.id === attemptId) &&
+      (!delegationId || item.delegationId === delegationId) &&
+      (childConversationId == null ||
+        item.childConversationId === childConversationId)
   )
   if (!attempt) return null
   const member = run.plan?.members.find((item) => item.id === attempt.memberId)
