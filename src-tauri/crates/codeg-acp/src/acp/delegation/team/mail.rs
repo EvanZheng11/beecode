@@ -1,4 +1,51 @@
 use super::model::*;
+use super::DelegationBroker;
+
+// 提示中不复制正文，撤回、暂停和投递竞争都由信箱记录裁决。
+pub(super) fn notify(broker: &DelegationBroker, parent: i32, session: &Session) {
+    let Some(manager) = &broker.remote_manager else {
+        return;
+    };
+    let Some(run) = session.run.as_ref().filter(|r| r.status == Status::Running) else {
+        return;
+    };
+    let Some(message) = run.messages.last() else {
+        return;
+    };
+    for (member, status) in &message.receipts {
+        if *status != Receipt::Queued {
+            continue;
+        }
+        let target = if member == "lead" {
+            Some(parent)
+        } else {
+            run.attempts
+                .iter()
+                .find(|a| {
+                    a.status == Phase::Running
+                        && a.member_id == *member
+                        && run.tasks.get(&a.task_id) == Some(&Task::Running)
+                })
+                .and_then(|a| a.child_conversation_id)
+        };
+        let Some(cid) = target else { continue };
+        let manager = manager.clone();
+        tokio::spawn(async move {
+            let Some(conn) = manager.find_connection_by_conversation_id(cid).await else {
+                return;
+            };
+            let _ = manager
+                .submit_feedback_for_turn(
+                    &conn,
+                    "团队信箱有新消息，请调用 agent_team(op=inbox) 查收。".into(),
+                    None,
+                    None,
+                    crate::acp::prompt_admission::PromptSource::delegation(),
+                )
+                .await;
+        });
+    }
+}
 use serde_json::{json, Value};
 
 pub(super) fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {

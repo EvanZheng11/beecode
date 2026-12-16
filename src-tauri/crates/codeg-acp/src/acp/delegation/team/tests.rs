@@ -24,6 +24,31 @@ fn run() -> Run {
 }
 
 #[test]
+fn switching_preserves_identity_and_respects_authorized_tools() {
+    let mut r = run();
+    r.reserve();
+    r.attempts[0].status = Phase::Failed;
+    let first = r.attempts[0].clone();
+    scheduler::finish(&mut r, &first, true);
+    let mut second = r.reserve().remove(0);
+    assert_ne!(first.id, second.id);
+    assert_eq!(first.task_id, second.task_id);
+    assert_eq!(first.member_id, second.member_id);
+    assert_eq!(second.candidate, 1);
+    second.status = Phase::Failed;
+    *r.attempts.last_mut().unwrap() = second.clone();
+    scheduler::finish(&mut r, &second, true);
+    assert!(r.reserve().is_empty());
+    assert_eq!(r.tasks["T1"], Task::Blocked);
+    assert!(r
+        .task_action("user", "switch", "T1", Some((2, false)))
+        .is_err());
+    r.task_action("user", "switch", "T1", Some((2, true)))
+        .unwrap();
+    assert_eq!(r.reserve()[0].candidate, 2);
+}
+
+#[test]
 fn invalid_plans_do_not_reach_dispatch() {
     let mut p = plan();
     let mut s = Settings::default();

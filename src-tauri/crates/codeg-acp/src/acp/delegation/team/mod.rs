@@ -86,10 +86,10 @@ pub async fn allows_ordinary(broker: &DelegationBroker, cid: i32) -> bool {
     };
     if row.parent_id.is_some() {
         return !s.run.is_some_and(|r| {
-            r.attempts
-                .iter()
-                .any(|a| a.child_conversation_id == Some(cid))
-                || r.active()
+            r.attempts.iter().any(|a| {
+                a.child_conversation_id == Some(cid)
+                    || row.parent_tool_use_id.as_ref() == Some(&a.id)
+            })
         });
     }
     !s.enabled
@@ -235,6 +235,9 @@ pub async fn user(broker: &DelegationBroker, input: Value) -> Result<Value, Stri
     }
     s.operations.insert(operation.into());
     scheduler::commit(broker, cid, &mut s).await?;
+    if matches!(op, "send" | "decide") {
+        mail::notify(broker, cid, &s);
+    }
     Ok(snapshot(&s, &settings))
 }
 
@@ -253,7 +256,10 @@ fn actor_of(s: &Session, row: &conversation::Model, connection: &str) -> Result<
                 && a.delegation_id == row.delegation_call_id
         })
         .ok_or("不是当前团队的有效执行")?;
-    if s.connection == connection || r.status == Status::Canceled {
+    if s.connection == connection
+        || r.status == Status::Canceled
+        || row.parent_tool_use_id.as_ref() != Some(&a.id)
+    {
         return Err("执行已失效".into());
     }
     Ok(a.member_id.clone())
@@ -274,6 +280,9 @@ pub async fn agent(
     let db = db(broker)?;
     let row = conversation(db, cid).await?;
     let parent = row.parent_id.unwrap_or(cid);
+    if parent != cid {
+        conversation(db, parent).await?;
+    }
     let _guard = broker.teams.update.lock().await;
     let mut s: Session = read(db, &session_key(parent)).await?;
     let actor = actor_of(&s, &row, connection)?;
@@ -307,6 +316,13 @@ pub async fn agent(
         }
     }
     let r = s.run.as_mut().ok_or("尚未组队")?;
+    // 主连接重建后，仅由同一会话和目录重新认领。已派出的执行继续绑定原连接。
+    let rebound =
+        lead && s.connection != connection && !r.active() && Path::new(&s.directory) == dir;
+    if rebound {
+        s.connection = connection.to_owned();
+        r.record(None, "主会话重新连接");
+    }
     let result = match op {
         "status" | "propose" if lead => {
             json!({"runId":r.id,"revision":r.revision,"status":r.status,"plan":r.plan,"tasks":r.tasks,"attempts":r.attempts,"disputes":r.disputes,"pendingApproval":r.status==Status::Pending||r.proposed.is_some()})
@@ -337,9 +353,12 @@ pub async fn agent(
         }
         _ => return Err("当前成员不能执行此操作".into()),
     };
-    if op != "status" {
+    if op != "status" || rebound {
         r.settle();
         scheduler::commit(broker, parent, &mut s).await?;
+        if matches!(op, "send" | "decide") {
+            mail::notify(broker, parent, &s);
+        }
     }
     Ok(result)
 }

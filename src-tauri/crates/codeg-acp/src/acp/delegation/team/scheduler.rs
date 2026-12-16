@@ -55,7 +55,12 @@ fn spawn(broker: &DelegationBroker, cid: i32, s: &Session, a: Attempt, launch: b
 }
 
 fn prompt(r: &Run, work: &Work) -> String {
-    let mut data = json!({"goal":r.plan.goal,"task":work,"memberId":work.member_id,"members":r.plan.members.iter().map(|m|json!({"id":m.id,"name":m.name})).collect::<Vec<_>>()});
+    let mut data = json!({
+        "goal":r.plan.goal,
+        "task":work,
+        "memberId":work.member_id,
+        "members":r.plan.members.iter().map(|m|json!({"id":m.id,"name":m.name})).collect::<Vec<_>>()
+    });
     for key in &work.depends_on {
         if let Some(a) = r
             .attempts
@@ -73,8 +78,15 @@ fn prompt(r: &Run, work: &Work) -> String {
         .rev()
         .find(|a| a.task_id == work.id && a.member_id == work.member_id && !a.active())
     {
-        data["previous"] = json!({"attemptId":a.id,"status":a.status,"workingDir":a.working_dir});
+        data["previous"] = json!({"attemptId":a.id,"status":a.status,"workingDir":a.working_dir,
+            "summary":a.result.as_deref().map(|v|v.chars().take(2000).collect::<String>())});
     }
+    data["decisions"] = json!(r
+        .disputes
+        .iter()
+        .filter(|d| d.task_id == work.id)
+        .filter_map(|d| d.decision.as_ref())
+        .collect::<Vec<_>>());
     format!("你是当前 BeeCode 团队的队友。只执行分配给你的任务，不另行派工。先调用 agent_team(op=inbox)，每个检查点及交付前再收信；用 agent_team(op=send,to=成员编号,body=内容,replyTo=原消息编号) 直接回复。主智能体编号 lead，用户 user，广播 all。争议用 op=dispute。保留证据，不重复已完成的操作。\n{data}")
 }
 
@@ -105,7 +117,12 @@ async fn start(
         .get_state(conn)
         .await
         .ok_or("主会话已断开，请恢复后重试")?;
-    if state.read().await.conversation_id != Some(cid) || !broker.config_snapshot().await.enabled {
+    let same_session = {
+        let state = state.read().await;
+        state.conversation_id == Some(cid)
+            && crate::acp::manager::launch_dir_matches(state.working_dir.as_deref(), &s.directory)
+    };
+    if !same_session || !broker.config_snapshot().await.enabled {
         return Err("主会话已切换或已关闭委派".into());
     }
     let root = Path::new(&s.directory);
@@ -184,7 +201,7 @@ fn fallback(run: &Run, a: &Attempt) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
-fn finish(run: &mut Run, a: &Attempt, unavailable: bool) {
+pub(super) fn finish(run: &mut Run, a: &Attempt, unavailable: bool) {
     let key = &a.task_id;
     if run.status == Status::Canceled {
         run.tasks.insert(key.clone(), Task::Blocked);
@@ -225,15 +242,7 @@ async fn drive(
         match start(broker, cid, conn, &mut a).await {
             Ok(report) => {
                 unavailable = report.status == TaskStatus::Failed
-                    && matches!(
-                        report.error_code.as_deref(),
-                        Some(
-                            "team_candidate_unavailable"
-                                | "model_unavailable"
-                                | "quota_exhausted"
-                                | "unsupported_effort"
-                        )
-                    );
+                    && report.error_code.as_deref() == Some("team_candidate_unavailable");
                 apply_report(&mut a, report);
             }
             Err(reason) => {
@@ -282,11 +291,8 @@ async fn drive(
                 .get_task_status(conn, Some(cid), task, StatusWait::Immediate)
                 .await
         };
-        unavailable = report.status == TaskStatus::Failed
-            && matches!(
-                report.error_code.as_deref(),
-                Some("model_unavailable" | "quota_exhausted")
-            );
+        // 工具已收到正文时，不能将断连或运行期错误当作安全的换模信号。
+        unavailable = false;
         apply_report(&mut a, report);
     }
 }
