@@ -1774,8 +1774,9 @@ pub struct DelegationBroker {
     /// [`BLOCK_RESURFACE_INTERVAL`] in production. A field only so tests can
     /// shrink it; nothing outside tests ever sets it.
     block_resurface: Duration,
-    remote_tracker: Option<Arc<RemoteRunTracker>>,
-    remote_manager: Option<Arc<crate::acp::manager::ConnectionManager>>,
+    pub(super) remote_tracker: Option<Arc<RemoteRunTracker>>,
+    pub(super) remote_manager: Option<Arc<crate::acp::manager::ConnectionManager>>,
+    pub(super) teams: Arc<super::team::Coordinator>,
     // 远程结果与取消按 task_id 串行；HTTP 不持有 pending 锁。
     // 按任务分片：一条离线连接的慢取消 HTTP 不能拖住其他任务的结算。
     remote_terminals: Arc<Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>>,
@@ -1858,6 +1859,7 @@ impl DelegationBroker {
             block_resurface: BLOCK_RESURFACE_INTERVAL,
             remote_tracker: None,
             remote_manager: None,
+            teams: Arc::default(),
             remote_terminals: Arc::new(Mutex::new(HashMap::new())),
         }
     }
