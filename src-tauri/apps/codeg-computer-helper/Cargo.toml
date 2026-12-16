@@ -66,7 +66,7 @@ windows-sys = { workspace = true, features = [
 zbus = { version = "5.19", default-features = false, features = ["tokio"], optional = true }
 # X11's window states and held modifiers (`helper::x11win`). Pure Rust; the
 # version the driver itself uses.
-x11rb = { workspace = true, optional = true }
+x11rb = { workspace = true, optional = true, features = ["res"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

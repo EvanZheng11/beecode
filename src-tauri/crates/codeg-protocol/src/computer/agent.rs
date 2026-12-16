@@ -34,6 +34,9 @@ pub const CODEG_BUNDLE_ID: &str = "app.codeg";
 /// otherwise just another executable.
 pub const CODEG_EXECUTABLES: &[&str] = &["codeg.exe", "codeg"];
 
+/// Linux 系统安装的微信小程序运行时路径。
+pub const WECHAT_MINI_PROGRAM_PATH: &str = "/opt/wechat/RadiumWMPF/runtime/WeChatAppEx";
+
 /// A grant in force on one window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -461,6 +464,13 @@ impl Blocklist {
             names.push(bundle.to_lowercase());
         }
         if let Some(path) = app.path.as_deref().filter(|s| !s.is_empty()) {
+            // 微信小程序有独立的可执行身份，也继承微信主程序的排除项。
+            if path == WECHAT_MINI_PROGRAM_PATH {
+                names.extend(
+                    ["wechat", "wechat.desktop", "/usr/bin/wechat", "/opt/wechat/wechat"]
+                        .map(str::to_owned),
+                );
+            }
             names.push(path.to_lowercase());
             // Split on both separators, not `Path::file_name`: a Windows path
             // is still a Windows path when the list is checked in a test on
@@ -923,6 +933,25 @@ mod tests {
         );
         // An empty user entry is not a wildcard.
         assert!(!list.matches(&app(1, None, None)));
+    }
+
+    #[test]
+    fn wechat_mini_program_inherits_the_main_apps_blocklist() {
+        let mini = app(1, None, Some(WECHAT_MINI_PROGRAM_PATH));
+        let other = app(2, None, Some("/opt/example/WeChatAppEx"));
+        let me = SelfIdentity::default();
+        assert_eq!(mini.key(), Some(WECHAT_MINI_PROGRAM_PATH));
+        assert_eq!(grantable(&mini, &me, &Blocklist::new(&[])), Ok(()));
+        for alias in [
+            "WeChat",
+            "wechat.desktop",
+            "/usr/bin/wechat",
+            "/opt/wechat/wechat",
+        ] {
+            let list = Blocklist::new(&[alias.into()]);
+            assert_eq!(grantable(&mini, &me, &list), Err(NotGrantable::Blocklisted));
+            assert_eq!(grantable(&other, &me, &list), Ok(()));
+        }
     }
 
     /// A default the person took off no longer blocks — by any of its names,

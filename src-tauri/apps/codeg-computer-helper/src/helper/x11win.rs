@@ -12,8 +12,10 @@
 //! windows, and XWayland knows only some of them.
 
 use std::collections::HashMap;
+use std::os::fd::AsRawFd;
 
 use x11rb::connection::Connection;
+use x11rb::protocol::res::{self, ClientIdMask, ClientIdSpec};
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt, Window};
 use x11rb::rust_connection::RustConnection;
 
@@ -38,6 +40,52 @@ pub struct WindowState {
 pub fn is_x11_session() -> bool {
     let set = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
     set("DISPLAY") && !set("WAYLAND_DISPLAY")
+}
+
+/// 只有本机 Unix 套接字上的 X server 才能提供可与本机 /proc 核对的 PID。
+pub(super) fn local_connection() -> Option<RustConnection> {
+    if !is_x11_session() {
+        return None;
+    }
+    let (conn, _) = RustConnection::connect(None).ok()?;
+    let mut domain: libc::c_int = 0;
+    let mut size = std::mem::size_of_val(&domain) as libc::socklen_t;
+    // SAFETY: 套接字由 conn 持有，domain 和 size 在调用期间可写。
+    let result = unsafe {
+        libc::getsockopt(
+            conn.stream().as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_DOMAIN,
+            (&mut domain as *mut libc::c_int).cast(),
+            &mut size,
+        )
+    };
+    (result == 0 && domain == libc::AF_UNIX).then_some(conn)
+}
+
+/// 从 X-Resource 读取创建此窗口的连接的 PID。
+pub(super) fn window_client_pid(conn: &RustConnection, window: u64) -> Option<u32> {
+    let window = Window::try_from(window).ok()?;
+    if window == x11rb::NONE {
+        return None;
+    }
+    let mask = ClientIdMask::LOCAL_CLIENT_PID;
+    let reply = res::query_client_ids(conn, &[ClientIdSpec { client: window, mask }])
+        .ok()?
+        .reply()
+        .ok()?;
+    let [id] = reply.ids.as_slice() else {
+        return None;
+    };
+    let [pid] = id.value.as_slice() else {
+        return None;
+    };
+    if id.spec.mask != mask || *pid == 0 {
+        return None;
+    }
+    // X-Resource 按资源编号查连接，另行确认该资源仍是窗口。
+    conn.get_window_attributes(window).ok()?.reply().ok()?;
+    Some(*pid)
 }
 
 /// What the window manager says of each of `windows` it knows, by window
