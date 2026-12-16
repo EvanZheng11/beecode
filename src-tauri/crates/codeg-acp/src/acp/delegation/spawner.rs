@@ -112,6 +112,8 @@ pub trait ConnectionSpawner: Send + Sync {
     /// without leaking those types into the broker. If `working_dir` is
     /// `None`, the impl may fall back to the parent connection's `working_dir`.
     ///
+    /// `team_member` restricts the BeeCode companion to team communication.
+    ///
     /// Returns the new connection id (codeg-internal UUID, not the ACP
     /// session id assigned by the agent).
     async fn spawn(
@@ -121,6 +123,7 @@ pub trait ConnectionSpawner: Send + Sync {
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
+        team_member: bool,
     ) -> Result<String, SpawnerError>;
 
     async fn check_team_parent(
@@ -273,6 +276,7 @@ pub mod mock {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct SpawnCallArgs {
+        pub team_member: bool,
         pub parent_connection_id: String,
         pub agent_type: AgentType,
         pub working_dir: Option<String>,
@@ -380,8 +384,10 @@ pub mod mock {
             working_dir: Option<String>,
             preferred_mode_id: Option<String>,
             preferred_config_values: BTreeMap<String, String>,
+            team_member: bool,
         ) -> Result<String, SpawnerError> {
             self.spawn_args.lock().await.push(SpawnCallArgs {
+                team_member,
                 parent_connection_id: parent_connection_id.to_string(),
                 agent_type,
                 working_dir,
@@ -558,12 +564,20 @@ pub mod mock {
                     Some("/tmp".into()),
                     None,
                     BTreeMap::new(),
+                    false,
                 )
                 .await
                 .unwrap();
             assert_eq!(r1, "child-1");
             let r2 = m
-                .spawn("parent-1", AgentType::Codex, None, None, BTreeMap::new())
+                .spawn(
+                    "parent-1",
+                    AgentType::Codex,
+                    None,
+                    None,
+                    BTreeMap::new(),
+                    false,
+                )
                 .await
                 .unwrap_err();
             assert!(matches!(r2, SpawnerError::Spawn(_)));
@@ -579,6 +593,7 @@ pub mod mock {
                     None,
                     None,
                     BTreeMap::new(),
+                    false,
                 )
                 .await
                 .unwrap_err();
@@ -600,6 +615,7 @@ pub mod mock {
                 Some("/work".into()),
                 Some("auto".into()),
                 cfg.clone(),
+                false,
             )
             .await
             .unwrap();
