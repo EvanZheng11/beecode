@@ -17,6 +17,10 @@ pub(super) async fn commit(
     for a in ready {
         spawn(broker, cid, s, a, true);
     }
+    // 重启后的首个请求可能直接是取消，不能依赖用户先打开视图。
+    if s.run.as_ref().is_some_and(|r| r.status == Status::Canceled) {
+        attach(broker, cid, s);
+    }
     Ok(())
 }
 
@@ -180,6 +184,9 @@ fn apply_report(a: &mut Attempt, report: DelegationTaskReport) {
         .or(report.message)
         .or(report.error_code)
         .map(|s| s.chars().take(16384).collect());
+    if a.status == Phase::Uncertain {
+        a.result = Some("原执行状态待核实，请检查子会话及工作区".into());
+    }
 }
 
 fn fallback(run: &Run, a: &Attempt) -> Option<usize> {
@@ -200,6 +207,10 @@ fn fallback(run: &Run, a: &Attempt) -> Option<usize> {
 
 pub(super) fn finish(run: &mut Run, a: &Attempt, unavailable: bool) {
     let key = &a.task_id;
+    if a.status == Phase::Uncertain {
+        // 不沿用失联前的切换请求，核实后由用户另行决定是否重试。
+        run.next.remove(key);
+    }
     if run.status == Status::Canceled {
         run.tasks.insert(key.clone(), Task::Blocked);
         return;
@@ -227,29 +238,92 @@ pub(super) fn finish(run: &mut Run, a: &Attempt, unavailable: bool) {
     run.settle();
 }
 
-// 首次正文的提交编号在发送之前落盘。旧版的执行也可通过父子关联找回。
+// 只解除占位，不重放任务。调用方持有用户操作锁并校验运行和版本。
+pub(super) async fn confirm_stopped(
+    broker: &DelegationBroker,
+    run: &mut Run,
+    task: &str,
+    attempt: &str,
+) -> Result<(), String> {
+    let a = run
+        .attempts
+        .iter_mut()
+        .rev()
+        .find(|a| a.task_id == task)
+        .filter(|a| a.id == attempt && a.status == Phase::Uncertain)
+        .ok_or("执行已变更或无需核实")?;
+    if let Some(call) = &a.delegation_id {
+        if let Some(row) = conversation::Entity::find()
+            .filter(conversation::Column::DelegationCallId.eq(call))
+            .one(db(broker)?)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            if row.parent_tool_use_id.as_deref() != Some(attempt)
+                || a.child_conversation_id.is_some_and(|id| id != row.id)
+            {
+                return Err("原委派与执行记录不匹配".into());
+            }
+            a.child_conversation_id = Some(row.id);
+        }
+    }
+    if broker
+        .team_call_live(a.delegation_id.as_deref(), a.child_conversation_id)
+        .await
+    {
+        return Err("原执行仍有活动连接或在途操作，请先停止".into());
+    }
+    a.status = Phase::Canceled;
+    a.result = Some("用户已核实原执行停止或隔离，未重发任务".into());
+    run.next.remove(task);
+    if let Some(held) = run.held.get_mut(task) {
+        *held = Task::Blocked;
+    } else {
+        run.tasks.insert(task.to_owned(), Task::Blocked);
+    }
+    run.revision += 1;
+    run.record(Some(task), format!("用户确认执行 {attempt} 已停止或隔离"));
+    Ok(())
+}
+
+// manager 在正文入队前必须先写入父子关联。预写的委派编号本身不是提交证据。
 pub(super) async fn recover(
     broker: &DelegationBroker,
     cid: i32,
     conn: &str,
     a: &mut Attempt,
 ) -> Result<(), String> {
+    let mut link = sea_orm::Condition::any().add(
+        sea_orm::Condition::all()
+            .add(conversation::Column::ParentId.eq(cid))
+            .add(conversation::Column::ParentToolUseId.eq(&a.id)),
+    );
+    if let Some(call) = &a.delegation_id {
+        link = link.add(conversation::Column::DelegationCallId.eq(call));
+    }
+    // 软删除也算创建过，不能据此推断未发送。
     let linked = conversation::Entity::find()
-        .filter(conversation::Column::ParentId.eq(cid))
-        .filter(conversation::Column::ParentToolUseId.eq(&a.id))
-        .filter(conversation::Column::DeletedAt.is_null())
+        .filter(link)
         .one(db(broker)?)
         .await
         .map_err(|e| e.to_string())?;
     if let Some(row) = linked {
-        if a.delegation_id.is_some() && a.delegation_id != row.delegation_call_id {
-            return Err("原委派编号与子会话不匹配".into());
+        if row.parent_id != Some(cid)
+            || row.parent_tool_use_id.as_ref() != Some(&a.id)
+            || a.child_conversation_id.is_some_and(|id| id != row.id)
+            || (a.delegation_id.is_some() && a.delegation_id != row.delegation_call_id)
+        {
+            a.status = Phase::Uncertain;
+            a.result = Some("原委派编号与子会话不匹配".into());
+            return Ok(());
         }
         a.child_conversation_id = Some(row.id);
         a.delegation_id = row.delegation_call_id;
-    } else if a.delegation_id.is_none()
+    } else if a.status == Phase::Starting
         && a.child_conversation_id.is_none()
-        && a.status == Phase::Starting
+        && !broker
+            .team_call_live(a.delegation_id.as_deref(), None)
+            .await
     {
         a.status = Phase::Failed;
         a.result = Some("启动中断，任务正文未提交，可重试".into());
@@ -262,8 +336,6 @@ pub(super) async fn recover(
         apply_report(a, report);
     } else {
         a.status = Phase::Uncertain;
-    }
-    if a.status == Phase::Uncertain {
         a.result = Some("原执行状态待核实".into());
     }
     Ok(())
@@ -306,7 +378,13 @@ async fn drive(
                 .iter_mut()
                 .find(|x| x.id == a.id && x.active())
                 .ok_or("旧执行已结束")?;
+            let cancel = r.status == Status::Canceled;
+            if cancel && saved.status == Phase::Uncertain && a.status == Phase::Running {
+                // 已发出过停止请求，刷新只观察终态，不重复请求取消。
+                return Ok(());
+            }
             let changed = saved.status != a.status
+                || saved.delegation_id != a.delegation_id
                 || saved.child_conversation_id != a.child_conversation_id
                 || saved.actual != a.actual;
             if !changed && a.status == Phase::Uncertain {
@@ -321,7 +399,6 @@ async fn drive(
                 finish(r, &a, unavailable);
                 return commit(broker, cid, &mut s).await;
             }
-            let cancel = r.status == Status::Canceled;
             if !cancel && r.tasks.get(&a.task_id) == Some(&Task::Blocked) {
                 r.tasks.insert(a.task_id.clone(), Task::Running);
             }
@@ -342,5 +419,9 @@ async fn drive(
         // 工具已收到正文时，不能将断连或运行期错误当作安全的换模信号。
         unavailable = false;
         apply_report(&mut a, report);
+        if cancel && a.status == Phase::Running {
+            a.status = Phase::Uncertain;
+            a.result = Some("停止请求未获确认，请核实原执行是否已停止".into());
+        }
     }
 }
