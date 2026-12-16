@@ -26,6 +26,12 @@
  */
 
 import type {
+  TeamAttempt,
+  TeamMember,
+  TeamRun,
+  TeamWork,
+} from "@/lib/agent-team-types"
+import type {
   AdaptedContentPart,
   AdaptedToolCallPart,
 } from "@/lib/adapters/ai-elements-adapter"
@@ -211,6 +217,41 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
     delegations,
     count: tasks.length + subagents.length + delegations.length,
   }
+}
+
+/** 一次团队执行对应的成员和任务，供各入口解析到同一个成员抽屉。 */
+export interface TeamAttemptMatch {
+  attempt: TeamAttempt
+  member: TeamMember
+  work: TeamWork | null
+}
+
+/**
+ * 按真实执行记录把委派卡片解析为团队成员。名字不是路由键：只有执行中保存的
+ * 委派 ID 或子会话 ID 命中时才认作团队入口，否则保留原来的普通查看器。
+ */
+export function findTeamAttempt(
+  run: TeamRun | undefined,
+  hints: {
+    delegationId?: string | null
+    childConversationId?: number | null
+  }
+): TeamAttemptMatch | null {
+  if (!run || (!hints.delegationId && hints.childConversationId == null)) {
+    return null
+  }
+  const attempt = run.attempts.find(
+    (item) =>
+      (!!hints.delegationId && item.delegationId === hints.delegationId) ||
+      (hints.childConversationId != null &&
+        item.childConversationId === hints.childConversationId)
+  )
+  if (!attempt) return null
+  const member = run.plan?.members.find((item) => item.id === attempt.memberId)
+  if (!member) return null
+  const work =
+    run.plan?.tasks.find((item) => item.id === attempt.taskId) ?? null
+  return { attempt, member, work }
 }
 
 /** Whether a tool call starts one of the agent's own sub-agents. */
