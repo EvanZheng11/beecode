@@ -15,7 +15,7 @@ use crate::acp::connection::{
     SteerOutcome,
 };
 use crate::acp::agent_mentions::strip_route_separator_from_prompt;
-use crate::acp::delegation::spawner::{TeamLaunchOptions, TeamSelection, TeamSetupError};
+use crate::acp::delegation::spawner::{TeamAccess, TeamLaunchOptions, TeamSelection, TeamSetupError};
 use crate::acp::error::AcpError;
 use crate::acp::feedback::{
     bounded_feedback_batch, FeedbackItem, FeedbackStatus, PendingFeedback,
@@ -1271,6 +1271,10 @@ impl ConnectionManager {
         mut seed: crate::acp::connection::SpawnSeed,
     ) -> Result<SpawnOutcome, AcpError> {
         let require_existing_session = seed.require_existing_session;
+        let read_only = seed.team == Some(TeamAccess::Read);
+        if read_only && session_id.is_some() {
+            return Err(AcpError::protocol("团队只读任务必须新建隔离会话"));
+        }
         if require_existing_session && session_id.as_deref().is_none_or(|id| id.trim().is_empty()) {
             return Err(AcpError::protocol("An existing session ID is required"));
         }
@@ -1397,7 +1401,7 @@ impl ConnectionManager {
         // next waiter), aborted (connection died), or the timeout fires.
         // Logged on every wait so production can audit real-world handshake
         // latencies and tune `CODEG_ACP_SPAWN_HANDSHAKE_TIMEOUT_SECS`.
-        if dedup_lock.is_some() {
+        if dedup_lock.is_some() || read_only {
             let timeout = self.spawn_handshake_timeout;
             let (outcome, elapsed, error) =
                 wait_for_session_started(session_started_rx, timeout).await;
@@ -1410,12 +1414,22 @@ impl ConnectionManager {
                 elapsed.as_millis(),
                 timeout.as_millis(),
             );
-            if require_existing_session && outcome != HandshakeWaitOutcome::Ready {
+            if (require_existing_session || read_only) && outcome != HandshakeWaitOutcome::Ready {
                 let _ = self.disconnect(&connection_id).await;
+                if read_only {
+                    return Err(AcpError::protocol(format!(
+                        "团队只读隔离启动失败，未发送任务正文：{}",
+                        error.as_deref().unwrap_or(outcome.as_str())
+                    )));
+                }
                 return Err(AcpError::protocol(error.unwrap_or_else(|| match outcome {
                     HandshakeWaitOutcome::TimedOut => "Timed out restoring the existing session".into(),
                     _ => "The agent exited before restoring the existing session".into(),
                 })));
+            }
+            if read_only && !self.read_only_cli_active(&connection_id).await {
+                let _ = self.disconnect(&connection_id).await;
+                return Err(AcpError::protocol("无法核实只读 CLI 已禁用额外 MCP，未发送任务正文"));
             }
         }
         // session_started_rx (in the no-dedup branch) is dropped here. tx
@@ -1428,6 +1442,12 @@ impl ConnectionManager {
             connection_id,
             reused: false,
         })
+    }
+
+    async fn read_only_cli_active(&self, connection: &str) -> bool {
+        let pid = self.connections.lock().await.get(connection)
+            .map(|c| c.child_pid.load(std::sync::atomic::Ordering::SeqCst));
+        pid.is_some_and(crate::acp::agent_process::team_read_only::strict_mcp_active)
     }
 
     /// Every live connection that belongs to the CLI run `run_id`: its root and
@@ -7954,7 +7974,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
-        team_member: bool,
+        team: Option<TeamAccess>,
     ) -> Result<String, crate::acp::delegation::spawner::SpawnerError> {
         use crate::acp::delegation::spawner::SpawnerError;
         // 在实际新建子连接前再次按父连接验门禁，不取消已运行子任务。
@@ -8012,7 +8032,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
                 preferred_mode_id,
                 preferred_config_values,
                 crate::acp::connection::SpawnSeed {
-                    team_member,
+                    team,
                     ..Default::default()
                 },
             )
@@ -8156,6 +8176,13 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             return Err(TeamSetupError::CandidateUnavailable(
                 "无法核实当前推理强度".into(),
             ));
+        }
+        if options.access == TeamAccess::Read {
+            let scoped = state.delegation_token.is_some() && !state.delegation_enabled;
+            drop(state);
+            if !scoped || !self.manager.read_only_cli_active(connection).await {
+                return Err(TeamSetupError::Blocked("配置后无法核实团队只读限制".into()));
+            }
         }
         Ok(())
     }

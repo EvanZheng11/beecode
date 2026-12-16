@@ -3644,6 +3644,12 @@ impl DelegationBroker {
         req: DelegationRequest,
         options: super::spawner::TeamLaunchOptions,
     ) -> DelegationTaskReport {
+        if req.remote.is_some() {
+            return team_setup_report(
+                req.agent_type,
+                super::spawner::TeamSetupError::Blocked("团队执行不支持远程转发".into()),
+            );
+        }
         let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
         self.start_delegation_inner(req, Some(options))
             .await
@@ -3948,7 +3954,7 @@ impl DelegationBroker {
                 req.working_dir.clone(),
                 preferred_mode_id,
                 preferred_config_values,
-                team.is_some(),
+                team.as_ref().map(|options| options.access),
             )
             .await
         {
@@ -8121,7 +8127,7 @@ mod tests {
 
     #[tokio::test]
     async fn team_candidate_rejection_disconnects_without_sending_the_task() {
-        use crate::acp::delegation::spawner::{TeamLaunchOptions, TeamSetupError};
+        use crate::acp::delegation::spawner::{TeamAccess, TeamLaunchOptions, TeamSetupError};
         let mock = Arc::new(MockSpawner::new());
         *mock.team_parent.lock().await = Some(("parent-conn".into(), 1));
         *mock.team_setup.lock().await = Some(Err(TeamSetupError::CandidateUnavailable(
@@ -8135,6 +8141,7 @@ mod tests {
             .start_team_delegation(
                 request(1, "attempt-1"),
                 TeamLaunchOptions {
+                    access: TeamAccess::Read,
                     model: None,
                     effort: Some("high".into()),
                     config_values: BTreeMap::new(),
@@ -8148,13 +8155,14 @@ mod tests {
         );
         assert!(report.task_id.is_none());
         assert!(report.child_conversation_id.is_none());
+        assert_eq!(mock.spawn_args.lock().await[0].team, Some(TeamAccess::Read));
         assert!(mock.send_args.lock().await.is_empty());
         assert_eq!(mock.disconnects.lock().await.as_slice(), &["team-child"]);
     }
 
     #[tokio::test]
     async fn team_delegation_links_the_verified_parent_and_attempt() {
-        use crate::acp::delegation::spawner::TeamLaunchOptions;
+        use crate::acp::delegation::spawner::{TeamAccess, TeamLaunchOptions};
         let mock = Arc::new(MockSpawner::new());
         *mock.team_parent.lock().await = Some(("parent-conn".into(), 1));
         *mock.team_setup.lock().await = Some(Ok(()));
@@ -8167,6 +8175,7 @@ mod tests {
             .start_team_delegation(
                 request(1, "attempt-2"),
                 TeamLaunchOptions {
+                    access: TeamAccess::Write,
                     model: None,
                     effort: None,
                     config_values: BTreeMap::new(),
@@ -8176,7 +8185,7 @@ mod tests {
             .await;
         assert_eq!(report.status, TaskStatus::Running);
         assert_eq!(report.child_conversation_id, Some(42));
-        assert!(mock.spawn_args.lock().await[0].team_member);
+        assert_eq!(mock.spawn_args.lock().await[0].team, Some(TeamAccess::Write));
         let sent = mock.send_args.lock().await;
         assert_eq!(sent[0].link.parent_conversation_id, 1);
         assert_eq!(sent[0].link.parent_tool_use_id, "attempt-2");
@@ -8191,9 +8200,10 @@ mod tests {
         let mock = Arc::new(MockSpawner::new());
         mock.queue_spawn(Err(SpawnerError::Spawn("nope".into())))
             .await;
-        let broker = DelegationBroker::new(mock as Arc<dyn ConnectionSpawner>, shallow_lookup());
+        let broker = DelegationBroker::new(mock.clone(), shallow_lookup());
         enable_delegation(&broker).await;
         let outcome = broker.handle_request(request(1, "pt-1")).await;
+        assert_eq!(mock.spawn_args.lock().await[0].team, None);
         match outcome {
             DelegationOutcome::Err { code, .. } => assert_eq!(code, "spawn_failed"),
             other => panic!("expected Err, got {other:?}"),

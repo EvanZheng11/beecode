@@ -1,6 +1,6 @@
 use super::{Candidate, Member};
 use crate::acp::delegation::broker::DelegationBroker;
-use crate::acp::delegation::spawner::TeamLaunchOptions;
+use crate::acp::delegation::spawner::{TeamAccess, TeamLaunchOptions};
 use crate::acp::delegation::types::{
     DelegationAssistant, DelegationRequest, DelegationTarget, DelegationTaskReport,
 };
@@ -45,6 +45,11 @@ pub(super) async fn launch(
         asked: Some(asked),
     };
     let options = TeamLaunchOptions {
+        access: if read_only {
+            TeamAccess::Read
+        } else {
+            TeamAccess::Write
+        },
         model: candidate.model.clone(),
         effort: candidate.effort.clone(),
         config_values: Default::default(),
@@ -88,12 +93,8 @@ pub(super) async fn assistant_for_launch(
 }
 
 fn require_supported_access(agent: AgentType, read_only: bool) -> Result<(), String> {
-    // 工具白名单属于请求参数。当前 ACP 能力快照不提供生效回执，不能据此授权。
     if read_only {
-        return Err(format!(
-            "team_read_only_unsupported: {} 未提供可核实的只读能力，未发送任务正文",
-            agent.as_wire()
-        ));
+        crate::acp::agent_process::team_read_only::check(agent)?;
     }
     Ok(())
 }
@@ -131,7 +132,6 @@ mod tests {
 
     #[test]
     fn requested_allowlist_without_confirmation_is_not_read_only() {
-        assert!(require_supported_access(AgentType::ClaudeCode, true).is_err());
         assert!(require_supported_access(AgentType::Codex, true)
             .unwrap_err()
             .starts_with("team_read_only_unsupported:"));

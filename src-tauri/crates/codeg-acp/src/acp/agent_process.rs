@@ -243,6 +243,7 @@ fn make_unc_batch_command_line(
 /// connection starts, its stdout/stdin become the JSON-RPC line streams, and
 /// the connection ends with an error if the process exits early.
 pub struct AcpAgent {
+    read_only: Option<team_read_only::Sandbox>,
     server: McpServer,
     debug_callback: Option<DebugCallback>,
     current_dir: Option<PathBuf>,
@@ -273,10 +274,24 @@ impl std::fmt::Debug for AcpAgent {
     }
 }
 
+pub(crate) mod team_read_only;
+
 impl AcpAgent {
+    pub(crate) fn with_team_read_only(
+        mut self,
+        agent: crate::models::AgentType,
+        cwd: &std::path::Path,
+    ) -> Result<Self, String> {
+        team_read_only::check(agent)?;
+        self.read_only = Some(team_read_only::Sandbox::new(cwd)
+            .map_err(|e| format!("团队只读隔离初始化失败：{e}"))?);
+        Ok(self)
+    }
+
     /// Create a new `AcpAgent` from an [`McpServer`] launch configuration.
     pub fn new(server: McpServer) -> Self {
         Self {
+            read_only: None,
             server,
             debug_callback: None,
             current_dir: None,
@@ -479,6 +494,9 @@ impl AcpAgent {
                 cmd.stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped());
+                if let Some(sandbox) = &self.read_only {
+                    sandbox.apply(&mut cmd);
+                }
 
                 // Extension seam (§3.3): an extension's agent is spawned inside
                 // the revocation gate; any other agent, as it always was.
@@ -972,6 +990,7 @@ impl AcpAgent {
             .to_string();
 
         Ok(AcpAgent {
+            read_only: None,
             server: McpServer::Stdio(
                 McpServerStdio::new(name, command)
                     .args(cmd_args)
