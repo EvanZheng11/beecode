@@ -50,6 +50,33 @@ impl Coordinator {
     }
 }
 
+// 按主会话和启动目录查找唯一可用的连接，拒绝在多个窗口间猜测。
+async fn unique_lead_connection(
+    manager: &crate::acp::manager::ConnectionManager,
+    cid: i32,
+    directory: &str,
+) -> Result<String, String> {
+    use crate::acp::types::ConnectionStatus;
+
+    let connections = manager.connections.lock().await;
+    let mut matches = None;
+    for (id, connection) in connections.iter() {
+        let state = connection.state.read().await;
+        if state.conversation_id == Some(cid)
+            && matches!(
+                state.status,
+                ConnectionStatus::Connected | ConnectionStatus::Prompting
+            )
+            && crate::acp::manager::launch_dir_matches(state.working_dir.as_deref(), directory)
+        {
+            if matches.replace(id.clone()).is_some() {
+                return Err("原主会话在此目录存在多个活动连接，请关闭重复连接后重试".into());
+            }
+        }
+    }
+    matches.ok_or_else(|| "请恢复原主会话及其工作目录后重试".into())
+}
+
 pub(super) async fn admit_prompt(
     broker: &DelegationBroker,
     cid: i32,
@@ -76,6 +103,11 @@ pub(super) async fn admit_prompt(
         || !broker.config_snapshot().await.enabled
     {
         return Err("用户已撤销本次派工或该执行已提交".into());
+    }
+    if let Some(manager) = &broker.remote_manager {
+        if unique_lead_connection(manager, cid, &session.directory).await? != connection {
+            return Err("主连接已变更，请恢复原主会话后重试".into());
+        }
     }
     a.delegation_id = Some(call_id.to_owned());
     write(db, &session_key(cid), &session).await?;
@@ -324,6 +356,14 @@ pub async fn user(broker: &DelegationBroker, input: Value) -> Result<Value, Stri
                     None
                 };
                 r.task_action("user", op, text(&input, "taskId")?, switch)?;
+                if op == "retry" {
+                    let manager = broker.remote_manager.as_ref().ok_or("会话管理器不可用")?;
+                    let connection = unique_lead_connection(manager, cid, &s.directory).await?;
+                    if s.connection != connection {
+                        s.connection = connection;
+                        r.record(None, "用户重试时重新绑定主会话");
+                    }
+                }
             }
             "send" => r.mail("user", &input)?,
             "recall" => r.recall("user", text(&input, "messageId")?)?,
@@ -437,8 +477,16 @@ pub async fn agent(
         None
     };
     // 主连接重建后，仅由同一会话和目录重新认领。已派出的执行继续绑定原连接。
-    let rebound =
-        lead && s.connection != connection && !r.active() && Path::new(&s.directory) == dir;
+    let rebound = lead
+        && s.connection != connection
+        && !r.active()
+        && Path::new(&s.directory) == dir
+        && match broker.remote_manager.as_ref() {
+            Some(manager) => unique_lead_connection(manager, parent, &s.directory)
+                .await
+                .is_ok_and(|id| id == connection),
+            None => false,
+        };
     if rebound {
         s.connection = connection.to_owned();
         r.record(None, "主会话重新连接");

@@ -27,7 +27,11 @@ pub(super) async fn commit(
 // 重新打开只恢复已有任务的观察，不重放启动请求。
 pub(super) fn attach(broker: &DelegationBroker, cid: i32, s: &Session) {
     if let Some(r) = &s.run {
-        for a in r.attempts.iter().filter(|a| a.active()) {
+        for a in r
+            .attempts
+            .iter()
+            .filter(|a| matches!(a.status, Phase::Starting | Phase::Running))
+        {
             spawn(broker, cid, s, a.clone(), false);
         }
     }
@@ -114,16 +118,9 @@ async fn start(
         .ok_or("成员不存在")?;
     let candidate = member.candidates.get(a.candidate).ok_or("候选不可用")?;
     let manager = broker.remote_manager.as_ref().ok_or("会话管理器不可用")?;
-    let state = manager
-        .get_state(conn)
-        .await
-        .ok_or("主会话已断开，请恢复后重试")?;
-    let same_session = {
-        let state = state.read().await;
-        state.conversation_id == Some(cid)
-            && crate::acp::manager::launch_dir_matches(state.working_dir.as_deref(), &s.directory)
-    };
-    if !same_session || !broker.config_snapshot().await.enabled {
+    if unique_lead_connection(manager, cid, &s.directory).await? != conn
+        || !broker.config_snapshot().await.enabled
+    {
         return Err("主会话已切换或已关闭委派".into());
     }
     let root = Path::new(&s.directory);
@@ -169,7 +166,7 @@ async fn start(
     .await
 }
 
-fn apply_report(a: &mut Attempt, report: DelegationTaskReport) {
+async fn apply_report(broker: &DelegationBroker, a: &mut Attempt, report: DelegationTaskReport) {
     a.delegation_id = report.task_id.or(a.delegation_id.take());
     a.child_conversation_id = report.child_conversation_id.or(a.child_conversation_id);
     a.status = match report.status {
@@ -184,6 +181,21 @@ fn apply_report(a: &mut Attempt, report: DelegationTaskReport) {
         .or(report.message)
         .or(report.error_code)
         .map(|s| s.chars().take(16384).collect());
+    if a.status != Phase::Running && a.status != Phase::Uncertain {
+        // broker 的终态可能先于断开连接和回收进程。等待期间继续占位。
+        let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+            while broker
+                .team_call_live(a.delegation_id.as_deref(), a.child_conversation_id)
+                .await
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        if stopped.is_err() {
+            a.status = Phase::Uncertain;
+        }
+    }
     if a.status == Phase::Uncertain {
         a.result = Some("原执行状态待核实，请检查子会话及工作区".into());
     }
@@ -215,7 +227,7 @@ pub(super) fn finish(run: &mut Run, a: &Attempt, unavailable: bool) {
         run.tasks.insert(key.clone(), Task::Blocked);
         return;
     }
-    if unavailable && !run.next.contains_key(key) {
+    if unavailable && a.status == Phase::Failed && !run.next.contains_key(key) {
         if let Some(index) = fallback(run, a) {
             run.next.insert(key.clone(), index);
         }
@@ -333,11 +345,14 @@ pub(super) async fn recover(
         let report = broker
             .get_task_status(conn, Some(cid), task, StatusWait::Immediate)
             .await;
-        apply_report(a, report);
-    } else {
-        a.status = Phase::Uncertain;
-        a.result = Some("原执行状态待核实".into());
+        if broker.team_call_known(task).await {
+            apply_report(broker, a, report).await;
+            return Ok(());
+        }
     }
+    // 重启后仅有子会话行时，无法证明上一进程已经完成清理。
+    a.status = Phase::Uncertain;
+    a.result = Some("原执行状态待核实".into());
     Ok(())
 }
 
@@ -354,7 +369,7 @@ async fn drive(
             Ok(report) => {
                 unavailable = report.status == TaskStatus::Failed
                     && report.error_code.as_deref() == Some("team_candidate_unavailable");
-                apply_report(&mut a, report);
+                apply_report(broker, &mut a, report).await;
             }
             Err(reason) => {
                 a.status = Phase::Failed;
@@ -418,7 +433,12 @@ async fn drive(
         };
         // 工具已收到正文时，不能将断连或运行期错误当作安全的换模信号。
         unavailable = false;
-        apply_report(&mut a, report);
+        if broker.team_call_known(task).await {
+            apply_report(broker, &mut a, report).await;
+        } else {
+            a.status = Phase::Uncertain;
+            a.result = Some("原执行状态待核实，请检查子会话及工作区".into());
+        }
         if cancel && a.status == Phase::Running {
             a.status = Phase::Uncertain;
             a.result = Some("停止请求未获确认，请核实原执行是否已停止".into());
