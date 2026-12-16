@@ -166,7 +166,11 @@ async fn start(
     .await
 }
 
-async fn apply_report(broker: &DelegationBroker, a: &mut Attempt, report: DelegationTaskReport) {
+pub(super) async fn apply_report(
+    broker: &DelegationBroker,
+    a: &mut Attempt,
+    report: DelegationTaskReport,
+) {
     a.delegation_id = report.task_id.or(a.delegation_id.take());
     a.child_conversation_id = report.child_conversation_id.or(a.child_conversation_id);
     a.status = match report.status {
@@ -185,7 +189,7 @@ async fn apply_report(broker: &DelegationBroker, a: &mut Attempt, report: Delega
         // broker 的终态可能先于断开连接和回收进程。等待期间继续占位。
         let stopped = tokio::time::timeout(Duration::from_secs(5), async {
             while broker
-                .team_call_live(a.delegation_id.as_deref(), a.child_conversation_id)
+                .team_call_live(&a.id, a.delegation_id.as_deref(), a.child_conversation_id)
                 .await
             {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -280,7 +284,7 @@ pub(super) async fn confirm_stopped(
         }
     }
     if broker
-        .team_call_live(a.delegation_id.as_deref(), a.child_conversation_id)
+        .team_call_live(&a.id, a.delegation_id.as_deref(), a.child_conversation_id)
         .await
     {
         return Err("原执行仍有活动连接或在途操作，请先停止".into());
@@ -333,8 +337,10 @@ pub(super) async fn recover(
         a.delegation_id = row.delegation_call_id;
     } else if a.status == Phase::Starting
         && a.child_conversation_id.is_none()
+        // 已记录工作目录的执行可能在握手期中断，子会话尚未落盘。
+        && a.working_dir.is_none()
         && !broker
-            .team_call_live(a.delegation_id.as_deref(), None)
+            .team_call_live(&a.id, a.delegation_id.as_deref(), None)
             .await
     {
         a.status = Phase::Failed;

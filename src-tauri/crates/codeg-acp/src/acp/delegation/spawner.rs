@@ -11,6 +11,12 @@
 //! the manager's surface area contiguous.
 
 use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Arc, OnceLock,
+};
+
+use tokio::sync::mpsc;
 
 use async_trait::async_trait;
 
@@ -34,6 +40,33 @@ pub enum SpawnerError {
 pub enum TeamAccess {
     Read,
     Write,
+}
+
+/// 在握手、配置和正文准入之前交给执行记录的子连接回收凭据。
+#[derive(Clone)]
+pub struct TeamSpawn {
+    pub access: TeamAccess,
+    pub child: Arc<OnceLock<TeamChild>>,
+}
+
+pub enum TeamChild {
+    Tracked {
+        pid: Arc<AtomicU32>,
+        commands: mpsc::Sender<crate::acp::connection::ConnectionCommand>,
+    },
+    Unconfirmed,
+}
+
+impl TeamChild {
+    pub(super) fn may_be_live(&self) -> bool {
+        match self {
+            // 接收端关闭前仍可能启动进程，不能把尚未填入的 PID 当成已退出。
+            Self::Tracked { pid, commands } => {
+                !commands.is_closed() || pid.load(Ordering::SeqCst) != 0
+            }
+            Self::Unconfirmed => true,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -130,7 +163,7 @@ pub trait ConnectionSpawner: Send + Sync {
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
-        team: Option<TeamAccess>,
+        team: Option<TeamSpawn>,
     ) -> Result<String, SpawnerError>;
 
     async fn check_team_parent(
@@ -243,6 +276,7 @@ pub mod mock {
     #[derive(Default)]
     pub struct MockSpawner {
         pub team_parent: Mutex<Option<(String, i32)>>,
+        pub team_child_pid: Mutex<Option<Arc<AtomicU32>>>,
         pub team_setup: Mutex<Option<Result<(), TeamSetupError>>>,
         pub spawn_results: Mutex<VecDeque<Result<String, SpawnerError>>>,
         pub send_results: Mutex<VecDeque<Result<i32, SpawnerError>>>,
@@ -391,10 +425,10 @@ pub mod mock {
             working_dir: Option<String>,
             preferred_mode_id: Option<String>,
             preferred_config_values: BTreeMap<String, String>,
-            team: Option<TeamAccess>,
+            team: Option<TeamSpawn>,
         ) -> Result<String, SpawnerError> {
             self.spawn_args.lock().await.push(SpawnCallArgs {
-                team,
+                team: team.as_ref().map(|team| team.access),
                 parent_connection_id: parent_connection_id.to_string(),
                 agent_type,
                 working_dir,
@@ -408,11 +442,19 @@ pub mod mock {
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
-            self.spawn_results
+            let result = self
+                .spawn_results
                 .lock()
                 .await
                 .pop_front()
-                .unwrap_or_else(|| Err(SpawnerError::Spawn("no queued spawn result".into())))
+                .unwrap_or_else(|| Err(SpawnerError::Spawn("no queued spawn result".into())));
+            if let Some(team) = team.filter(|_| result.is_ok()) {
+                let (commands, receiver) = mpsc::channel(1);
+                drop(receiver);
+                let pid = self.team_child_pid.lock().await.take().unwrap_or_default();
+                let _ = team.child.set(TeamChild::Tracked { pid, commands });
+            }
+            result
         }
 
         async fn check_team_parent(
