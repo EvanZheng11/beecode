@@ -653,7 +653,7 @@ pub struct InstalledApp {
 impl InstalledApp {
     /// 安装列表的启动命令不带启动时间。托盘目标只绑定已有进程，不执行新命令。
     pub fn is_tray_item(&self) -> bool {
-        self.launch_path.is_none() && self.app.started_at.is_some() && self.app.pid != 0
+        self.app.started_at.is_some() && self.app.pid != 0
     }
 }
 

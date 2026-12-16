@@ -948,11 +948,11 @@ async fn handle_op(
             value(apps)
         }
         HelperOp::FindApp { name, key } => {
+            let driver = state.driver(stop).await?;
             #[cfg(target_os = "linux")]
-            if let Some(tray) = tray::find(name.as_deref(), key.as_deref()).await? {
+            if let Some(tray) = tray::find(&state.list_apps(&driver).await?, name.as_deref(), key.as_deref()).await? {
                 return value(tray);
             }
-            let driver = state.driver(stop).await?;
             value(ops::find_app(&driver, name.as_deref(), key.as_deref()).await?)
         }
         HelperOp::LaunchApp { app } => {

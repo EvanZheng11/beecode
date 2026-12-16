@@ -94,21 +94,46 @@ pub(super) async fn include_running(mut apps: Vec<RawApp>) -> Vec<RawApp> {
     apps
 }
 
-fn merge_app(apps: &mut Vec<RawApp>, mut app: RawApp) {
-    // 列表中返回可在下一次查找时复核的可执行路径，不沿用启动器的别名。
-    if let Some(old) = apps.iter_mut().find(|old| old.pid == app.pid) {
-        app.active = old.active;
-        *old = app;
+fn merge_app(apps: &mut Vec<RawApp>, app: RawApp) {
+    if let Some(old) = apps
+        .iter_mut()
+        .find(|old| old.pid == app.pid && old.started_at == app.started_at)
+    {
+        if old.key().is_none() {
+            old.path = app.path;
+        }
     } else {
         apps.push(app);
     }
 }
 
+fn target(mut app: RawApp, drivers: &[RawApp]) -> Result<InstalledApp, HelperError> {
+    // 实际程序路径、桌面文件标识和启动器命令都要交给宿主检查排除名单。
+    let mut same = drivers
+        .iter()
+        .filter(|old| old.pid == app.pid && old.started_at == app.started_at);
+    let original = same.next();
+    if same
+        .any(|other| original.is_some_and(|old| old.key() != other.key() || old.path != other.path))
+    {
+        return Err(HelperError::failed(
+            "托盘进程对应多个应用标识，无法确定目标。",
+        ));
+    }
+    app.bundle_id = original.and_then(RawApp::key).map(str::to_owned);
+    Ok(InstalledApp {
+        app,
+        launch_path: original.and_then(|old| old.path.clone()),
+    })
+}
+
 fn matches(app: &RawApp, name: Option<&str>, key: Option<&str>) -> bool {
-    let wechat = app.key() == Some(WECHAT_MAIN_PATH);
+    let wechat = app.path.as_deref() == Some(WECHAT_MAIN_PATH);
     if let Some(key) = key {
         let key = key.trim();
-        return app.key() == Some(key) || (wechat && WECHAT_KEYS.contains(&key));
+        return app.key() == Some(key)
+            || app.path.as_deref() == Some(key)
+            || (wechat && WECHAT_KEYS.contains(&key));
     }
     name.is_some_and(|name| {
         let name = name.trim();
@@ -120,23 +145,29 @@ fn matches(app: &RawApp, name: Option<&str>, key: Option<&str>) -> bool {
 }
 
 pub(super) async fn find(
+    drivers: &[RawApp],
     name: Option<&str>,
     key: Option<&str>,
 ) -> Result<Option<InstalledApp>, HelperError> {
-    let mut candidates = items()
-        .await
-        .into_iter()
-        .filter(|i| matches(&i.app, name, key));
-    let first = candidates.next();
-    if candidates.next().is_some() {
-        return Err(HelperError::failed(
-            "多个托盘图标匹配这个应用，请指定唯一的应用路径。",
-        ));
+    let mut found = None;
+    for item in items().await {
+        if !matches(&item.app, name, key)
+            && !drivers.iter().any(|old| {
+                old.pid == item.app.pid
+                    && old.started_at == item.app.started_at
+                    && matches(old, name, key)
+            })
+        {
+            continue;
+        }
+        if found.is_some() {
+            return Err(HelperError::failed(
+                "多个托盘图标匹配这个应用，请指定唯一的应用路径。",
+            ));
+        }
+        found = Some(target(item.app, drivers)?);
     }
-    Ok(first.map(|item| InstalledApp {
-        app: item.app,
-        launch_path: None,
-    }))
+    Ok(found)
 }
 
 fn visible(windows: &[RawWindow], app: &RawApp) -> bool {
@@ -168,22 +199,27 @@ async fn activate(
             "此托盘图标仅提供菜单，无法直接打开窗口。",
         ));
     }
-    if !matches!(session::state(), session::SessionState::Unlocked) {
+    // 属性查询期间用户可能已经自行打开窗口；列窗后再检查当前会话和停止代次。
+    let windows = state.list_windows(driver, Some(item.app.pid)).await?;
+    if visible(&windows, &item.app) {
+        return Ok(());
+    }
+    require_unlocked(session::state())?;
+    if running(item.app.pid).as_ref() != Some(&item.app) {
+        return Err(HelperError::failed("托盘目标已改变，请重新列出应用。"));
+    }
+    state.check_not_stopped(stop)?;
+    proxy.call("Activate", &(0i32, 0i32)).await.map_err(failed)
+}
+
+fn require_unlocked(status: session::SessionState) -> Result<(), HelperError> {
+    if status != session::SessionState::Unlocked {
         return Err(HelperError::new(
             HelperErrorCode::Paused,
             "桌面未确认解锁，未唤回窗口。",
         ));
     }
-    // 属性查询和解锁检查期间，用户可能已经自行打开窗口。
-    let windows = state.list_windows(driver, Some(item.app.pid)).await?;
-    if running(item.app.pid).as_ref() != Some(&item.app) {
-        return Err(HelperError::failed("托盘目标已改变，请重新列出应用。"));
-    }
-    state.check_not_stopped(stop)?;
-    if visible(&windows, &item.app) {
-        return Ok(());
-    }
-    proxy.call("Activate", &(0i32, 0i32)).await.map_err(failed)
+    Ok(())
 }
 
 pub(super) async fn restore(
@@ -197,7 +233,9 @@ pub(super) async fn restore(
         name: app.name.clone(),
     };
     let stale = || HelperError::failed("托盘目标已改变，请重新列出应用。");
-    let mut found = items().await.into_iter().filter(|i| i.app == *app);
+    let mut found = items().await.into_iter().filter(|i| {
+        i.app.pid == app.pid && i.app.started_at == app.started_at && i.app.path == app.path
+    });
     let item = found.next().ok_or_else(stale)?;
     if found.next().is_some() {
         return Err(stale());
@@ -226,6 +264,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preserves_launcher_identity_and_checks_session_at_dispatch() {
+        use codeg_protocol::computer::agent::Blocklist;
+        let mut tray = running(std::process::id()).unwrap();
+        tray.path = Some("/opt/foo/foo".into());
+        let mut driver = tray.clone();
+        driver.bundle_id = Some("foo.desktop".into());
+        driver.path = Some("/usr/bin/foo".into());
+        let mut apps = vec![driver];
+        merge_app(&mut apps, tray.clone());
+        let selected = target(tray, &apps).unwrap();
+        assert!(matches(&selected.app, None, apps[0].key()));
+        assert!(selected.is_tray_item());
+        assert!(Blocklist::new(&["foo.desktop".into()]).matches(&selected.app));
+        assert!(Blocklist::new(&["/opt/foo/foo".into()]).matches(&selected.app));
+        assert!(Blocklist::new(&["/usr/bin/foo".into()])
+            .matches_command(selected.launch_path.as_deref().unwrap()));
+        assert!(require_unlocked(session::SessionState::Locked).is_err());
+        assert!(require_unlocked(session::SessionState::Unknown).is_err());
+    }
+
+    #[test]
     fn driver_and_tray_share_a_resolvable_key() {
         let mut tray = running(std::process::id()).unwrap();
         tray.path = Some(WECHAT_MAIN_PATH.to_owned());
@@ -247,7 +306,7 @@ mod tests {
             .unwrap()
             .parse::<u32>()
             .unwrap();
-        let target = find(Some("微信"), None).await.unwrap().unwrap();
+        let target = find(&[], Some("微信"), None).await.unwrap().unwrap();
         assert!(target.is_tray_item());
         assert_eq!(target.app.pid, pid);
         assert_eq!(target.app.started_at, process_start(pid));
