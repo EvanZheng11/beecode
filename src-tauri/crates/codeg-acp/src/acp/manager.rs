@@ -15,6 +15,7 @@ use crate::acp::connection::{
     SteerOutcome,
 };
 use crate::acp::agent_mentions::strip_route_separator_from_prompt;
+use crate::acp::delegation::spawner::{TeamLaunchOptions, TeamSelection, TeamSetupError};
 use crate::acp::error::AcpError;
 use crate::acp::feedback::{
     bounded_feedback_batch, FeedbackItem, FeedbackStatus, PendingFeedback,
@@ -7810,6 +7811,140 @@ pub struct ConnectionManagerSpawner {
     pub data_dir: Arc<PathBuf>,
 }
 
+#[derive(Clone, Copy)]
+enum TeamSelector {
+    Model,
+    Effort,
+}
+
+impl TeamSelector {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Model => "模型",
+            Self::Effort => "推理强度",
+        }
+    }
+
+    fn find(
+        self,
+        options: &[crate::acp::types::SessionConfigOptionInfo],
+    ) -> Option<(&str, &crate::acp::types::SessionConfigSelectInfo)> {
+        use crate::acp::types::SessionConfigKindInfo;
+        let mut matches = options.iter().filter_map(|option| {
+            let recognized = match self {
+                Self::Model => option.id == "model" || option.category.as_deref() == Some("model"),
+                Self::Effort => {
+                    matches!(
+                        option.id.as_str(),
+                        "effort" | "reasoning_effort" | "thought_level"
+                    ) || (option.category.as_deref() == Some("thought_level")
+                        && option.id != "thinking"
+                        && matches!(&option.kind, SessionConfigKindInfo::Select(select)
+                        if select.options.iter().any(|item| !matches!(
+                            item.value.as_str(), "on" | "off" | "true" | "false" | "default"
+                        ))))
+                }
+            };
+            match &option.kind {
+                SessionConfigKindInfo::Select(select) if recognized => {
+                    Some((option.id.as_str(), select))
+                }
+                _ => None,
+            }
+        });
+        let found = matches.next()?;
+        matches.next().is_none().then_some(found)
+    }
+}
+
+fn team_selector_offers(select: &crate::acp::types::SessionConfigSelectInfo, value: &str) -> bool {
+    !value.trim().is_empty()
+        && select
+            .options
+            .iter()
+            .chain(select.groups.iter().flat_map(|group| group.options.iter()))
+            .any(|item| item.value == value)
+}
+
+fn confirmed_team_selection(
+    options: &[crate::acp::types::SessionConfigOptionInfo],
+    selector: TeamSelector,
+) -> Option<String> {
+    let (_, select) = selector.find(options)?;
+    team_selector_offers(select, &select.current_value).then(|| select.current_value.clone())
+}
+
+impl ConnectionManagerSpawner {
+    async fn apply_team_selector(
+        &self,
+        connection: &str,
+        selectors: &[crate::acp::types::SessionConfigOptionInfo],
+        selector: TeamSelector,
+        requested: Option<&str>,
+        settings: &mut BTreeMap<String, String>,
+        required: bool,
+    ) -> Result<Option<(String, String)>, TeamSetupError> {
+        use crate::acp::connection::SetterOutcome;
+        let name = selector.name();
+        let unavailable =
+            || TeamSetupError::CandidateUnavailable(format!("工具未提供可核实的{name}"));
+        let Some((id, select)) = selector.find(selectors) else {
+            return if requested.is_some() || required {
+                Err(unavailable())
+            } else {
+                Ok(None)
+            };
+        };
+        let configured = settings.remove(id);
+        if let (Some(requested), Some(configured)) = (requested, configured.as_deref()) {
+            if requested != configured {
+                return Err(TeamSetupError::Blocked(format!("候选的{name}配置互相冲突")));
+            }
+        }
+        let Some(value) = requested.or(configured.as_deref()) else {
+            if required && !team_selector_offers(select, &select.current_value) {
+                return Err(unavailable());
+            }
+            return Ok(None);
+        };
+        if !team_selector_offers(select, value) {
+            return Err(TeamSetupError::CandidateUnavailable(format!(
+                "工具未提供{name} {value}"
+            )));
+        }
+
+        if select.current_value != value {
+            let answer = tokio::time::timeout(
+                Duration::from_secs(30),
+                self.manager.set_config_option_and_wait(
+                    connection,
+                    id.to_owned(),
+                    value.to_owned(),
+                ),
+            )
+            .await
+            .map_err(|_| TeamSetupError::Blocked(format!("等待{name}设置确认超时")))?;
+            match answer {
+                Ok(SetterOutcome::Confirmed { current }) if current == value => {}
+                Ok(SetterOutcome::Refused { .. }) => {
+                    return Err(TeamSetupError::Blocked(format!("工具拒绝更改{name}")));
+                }
+                Ok(_) => {
+                    return Err(TeamSetupError::CandidateUnavailable(format!(
+                        "未能确认{name} {value} 生效"
+                    )))
+                }
+                Err(_) => {
+                    return Err(TeamSetupError::Blocked(format!(
+                        "等待{name}设置时连接或协议出错"
+                    )))
+                }
+            }
+        }
+        Ok(Some((id.to_owned(), value.to_owned())))
+    }
+}
+
 #[async_trait::async_trait]
 impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpawner {
     async fn spawn(
@@ -7884,6 +8019,153 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
             .inherit_cli_run_tag(parent_connection_id, &connection_id)
             .await;
         Ok(connection_id)
+    }
+
+    async fn check_team_parent(
+        &self,
+        connection: &str,
+        conversation_id: i32,
+    ) -> Result<(), TeamSetupError> {
+        let state = self
+            .manager
+            .get_state(connection)
+            .await
+            .ok_or_else(|| TeamSetupError::Blocked("团队父连接已断开".into()))?;
+        if state.read().await.conversation_id != Some(conversation_id) {
+            return Err(TeamSetupError::Blocked("团队父连接与原会话不匹配".into()));
+        }
+        if self.manager.question_blocks_task_start(connection).await {
+            return Err(TeamSetupError::Blocked("团队父会话正在等待用户答复".into()));
+        }
+        Ok(())
+    }
+
+    async fn configure_team_child(
+        &self,
+        connection: &str,
+        options: &TeamLaunchOptions,
+        preferred_mode: Option<&str>,
+        preferred_values: &BTreeMap<String, String>,
+    ) -> Result<(), TeamSetupError> {
+        let mut snapshot = self
+            .manager
+            .wait_for_session_options(connection, Duration::from_secs(60))
+            .await
+            .map_err(|_| TeamSetupError::Blocked("无法读取团队子会话的启动配置".into()))?;
+        let state = self
+            .manager
+            .get_state(connection)
+            .await
+            .ok_or_else(|| TeamSetupError::Blocked("团队子连接已断开".into()))?;
+        let mut settings = options.config_values.clone();
+
+        // 只允许候选设置模型和推理强度。发送任何配置请求前拦截权限、工具等其他选项。
+        for id in settings.keys() {
+            let valid = [TeamSelector::Model, TeamSelector::Effort]
+                .into_iter()
+                .any(|selector| {
+                    selector
+                        .find(&snapshot.config_options)
+                        .is_some_and(|(known, _)| known == id)
+                });
+            if !valid && !matches!(id.as_str(), "effort" | "reasoning_effort" | "thought_level") {
+                return Err(TeamSetupError::Blocked(
+                    "候选包含模型和推理强度之外的配置".into(),
+                ));
+            }
+        }
+        let model = self
+            .apply_team_selector(
+                connection,
+                &snapshot.config_options,
+                TeamSelector::Model,
+                options.model.as_deref(),
+                &mut settings,
+                false,
+            )
+            .await?;
+        // 切换模型会改动强度目录，必须重新读取当前模型公布的选项。
+        if model.is_some() {
+            snapshot.config_options = state
+                .read()
+                .await
+                .config_options
+                .clone()
+                .unwrap_or_default();
+        }
+        let effort = self
+            .apply_team_selector(
+                connection,
+                &snapshot.config_options,
+                TeamSelector::Effort,
+                options.effort.as_deref(),
+                &mut settings,
+                options.strict_effort,
+            )
+            .await?;
+        if !settings.is_empty() {
+            return Err(TeamSetupError::CandidateUnavailable(
+                "候选指定的推理强度选项未得到工具确认".into(),
+            ));
+        }
+
+        let state = state.read().await;
+        let current = state.config_options.as_deref().unwrap_or_default();
+        let mut required = preferred_values.clone();
+        for (id, value) in [model, effort].into_iter().flatten() {
+            if !unapplied_config_ids(
+                current,
+                &BTreeMap::from([(id.clone(), value)]),
+                &BTreeMap::new(),
+                |_| false,
+            )
+            .is_empty()
+            {
+                return Err(TeamSetupError::CandidateUnavailable(format!(
+                    "工具未保留候选设置 {id}"
+                )));
+            }
+            required.remove(&id);
+        }
+        if options.strict_effort
+            && confirmed_team_selection(current, TeamSelector::Effort).is_none()
+        {
+            return Err(TeamSetupError::CandidateUnavailable(
+                "无法核实当前推理强度".into(),
+            ));
+        }
+        if preferred_mode.is_some_and(|mode| {
+            state
+                .modes
+                .as_ref()
+                .map(|modes| modes.current_mode_id.as_str())
+                != Some(mode)
+        }) || !unapplied_config_ids(current, &required, &state.asserted_config_values, |_| false)
+            .is_empty()
+        {
+            return Err(TeamSetupError::Blocked(
+                "工具未保留委派所需的原有设置".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn team_selection(&self, conversation_id: i32) -> Option<TeamSelection> {
+        let connection = self
+            .manager
+            .find_connection_by_conversation_id(conversation_id)
+            .await?;
+        let state = self.manager.get_state(&connection).await?;
+        let state = state.read().await;
+        if !state.selectors_ready || state.conversation_id != Some(conversation_id) {
+            return None;
+        }
+        let options = state.config_options.as_deref().unwrap_or_default();
+        Some(TeamSelection {
+            agent: state.agent_type,
+            model: confirmed_team_selection(options, TeamSelector::Model),
+            effort: confirmed_team_selection(options, TeamSelector::Effort),
+        })
     }
 
     async fn send_prompt_linked_for_delegation(
