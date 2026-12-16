@@ -8,7 +8,6 @@ import {
   tryOpenTeamViewerFromDelegation,
 } from "./viewer-store"
 import enMessages from "@/i18n/messages/en.json"
-import teamDMessages from "@/i18n/team-D.json"
 import type { TeamSnapshot } from "@/lib/agent-team-types"
 
 const state = vi.hoisted(() => ({
@@ -76,10 +75,7 @@ vi.mock("sonner", () => ({
   },
 }))
 
-const messages = {
-  ...enMessages,
-  TeamD: teamDMessages.en,
-} as never
+const messages = enMessages
 
 function snapshot(): TeamSnapshot {
   return {
@@ -230,12 +226,13 @@ describe("TeamViewerHost", () => {
   it("AC2 筛选、回执、撤回和广播发送都走真实 act", async () => {
     renderHost()
     open()
+    fireEvent.click(screen.getByTestId("team-recall-msg-1"))
+    expect(state.act).toHaveBeenCalledWith({ op: "recall", messageId: "msg-1" })
     fireEvent.click(screen.getByTestId("team-filter-private"))
     expect(screen.queryByTestId("team-message-msg-1")).not.toBeInTheDocument()
     expect(screen.getByTestId("team-message-msg-2")).toBeInTheDocument()
 
-    fireEvent.click(screen.getByTestId("team-recall-msg-2"))
-    expect(state.act).toHaveBeenCalledWith({ op: "recall", messageId: "msg-2" })
+    expect(screen.queryByTestId("team-recall-msg-2")).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByTestId("team-composer-input"), {
       target: { value: "@事件员 继续查关闭顺序" },
@@ -244,7 +241,7 @@ describe("TeamViewerHost", () => {
     await Promise.resolve()
     expect(state.act).toHaveBeenCalledWith({
       op: "send",
-      to: "all",
+      to: "m2",
       body: "@事件员 继续查关闭顺序",
     })
 
@@ -254,6 +251,20 @@ describe("TeamViewerHost", () => {
     expect(state.act).toHaveBeenCalledWith({ op: "release", taskId: "t1" })
     fireEvent.click(screen.getByTestId("team-retry-t1"))
     expect(state.act).toHaveBeenCalledWith({ op: "retry", taskId: "t1" })
+  })
+
+  it("明确广播且没有指定成员时发送给全队", () => {
+    renderHost()
+    open()
+    fireEvent.change(screen.getByTestId("team-composer-input"), {
+      target: { value: "请全队核对输入" },
+    })
+    fireEvent.click(screen.getByTestId("team-composer-send"))
+    expect(state.act).toHaveBeenCalledWith({
+      op: "send",
+      to: "all",
+      body: "请全队核对输入",
+    })
   })
 
   it("AC2 未知 @ 不发送，草稿按收件人隔离", async () => {

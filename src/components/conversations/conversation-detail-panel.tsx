@@ -3272,8 +3272,8 @@ const ConversationTabView = memo(function ConversationTabView({
       topBanner={
         <>
           <SessionConfigStaleBanner contextKey={tabId} />
-          {teamSnapshot?.enabled === true && dbConversationId != null && (
-            <div className="mx-auto w-full chat-content-w px-4 pt-2">
+          {teamSnapshot?.run && dbConversationId != null && (
+            <div className="mx-auto max-h-[35dvh] w-full chat-content-w overflow-y-auto px-4 pt-2">
               <TeamCards
                 conversationId={dbConversationId}
                 snapshot={teamSnapshot}

@@ -230,7 +230,7 @@ export interface UseAgentTeamResult {
 export function useAgentTeam(
   conversationId: number | null | undefined
 ): UseAgentTeamResult {
-  const t = useTranslations("TeamH")
+  const t = useTranslations("TeamRequest")
   const activeId = conversationId == null ? null : conversationId
   const store = activeId === null ? null : storeFor(activeId)
 

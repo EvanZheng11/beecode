@@ -193,12 +193,12 @@ describe("TeamCards", () => {
     })
   })
 
-  it("uses user confirmation before cancel", () => {
+  it("keeps an existing run controllable with team mode off and confirms cancellation", () => {
     const onAction = vi.fn()
     render(
       <TeamCards
         conversationId={7}
-        snapshot={{ enabled: true, settings, run: makeRun("paused") }}
+        snapshot={{ enabled: false, settings, run: makeRun("paused") }}
         onAction={onAction}
       />
     )

@@ -20,7 +20,7 @@ export function TeamModeToggle({
   busy = false,
   onEnabledChange,
 }: TeamModeToggleProps) {
-  const t = useTranslations("TeamC")
+  const t = useTranslations("TeamPlan")
   if (conversationId === undefined) return null
 
   const available = conversationId != null && Boolean(onEnabledChange)

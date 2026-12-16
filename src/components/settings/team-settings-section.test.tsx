@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { TeamSettings, TeamSnapshot } from "@/lib/agent-team-types"
 import enMessages from "@/i18n/messages/en.json"
-import teamMessages from "@/i18n/team-S.json"
 
 const team = vi.hoisted(() => ({
   conversationId: undefined as number | null | undefined,
@@ -27,7 +26,7 @@ vi.mock("sonner", () => ({
 
 import { TeamSettingsSection } from "./team-settings-section"
 
-const messages = { ...enMessages, TeamS: teamMessages.en.TeamS }
+const messages = enMessages
 
 function settings(patch: Partial<TeamSettings> = {}): TeamSettings {
   return {

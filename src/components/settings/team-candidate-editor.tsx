@@ -83,7 +83,7 @@ function CandidateRow({
   onRemove?: () => void
 }) {
   const tm = useTranslations("AcpAgentSettings.multiAgent")
-  const tc = useTranslations("TeamS.candidates")
+  const tc = useTranslations("TeamSettings.candidates")
   const { agents } = useAcpAgents()
   const probe = useAgentOptions(
     candidate.agent,
@@ -256,8 +256,8 @@ export function TeamCandidateEditor({
   assistant: AssistantInfo | null
   disabled?: boolean
 }) {
-  const t = useTranslations("TeamS")
-  const tc = useTranslations("TeamS.candidates")
+  const t = useTranslations("TeamSettings")
+  const tc = useTranslations("TeamSettings.candidates")
   const { snapshot, act, busy, error } = useAgentTeam(0)
   const uid = assistant?.uid ?? null
   const saved = useMemo(

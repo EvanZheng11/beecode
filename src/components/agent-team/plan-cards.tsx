@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react"
 import { useTranslations } from "next-intl"
 import { Button } from "@/components/ui/button"
 import { openTeamViewer } from "@/components/agent-team/viewer"
+import { resolveRecipient } from "./recipient"
 import type {
   TeamAction,
   TeamPlan,
@@ -22,7 +23,7 @@ interface TeamCardsProps {
 }
 
 function StatusChip({ status }: { status: string }) {
-  const t = useTranslations("TeamC")
+  const t = useTranslations("TeamPlan")
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
       <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
@@ -42,7 +43,7 @@ function PlanEditor({
   busy: boolean
   onAction: OnAction
 }) {
-  const t = useTranslations("TeamC")
+  const t = useTranslations("TeamPlan")
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -224,7 +225,7 @@ function DisputeCard({
   busy: boolean
   onAction: OnAction
 }) {
-  const t = useTranslations("TeamC")
+  const t = useTranslations("TeamPlan")
   // A verifier must be independent of the disputed task's original owner
   // and any prior attempt on that task.
   const owners = new Set([
@@ -364,16 +365,22 @@ function SendForm({
   busy: boolean
   onAction: OnAction
 }) {
-  const t = useTranslations("TeamC")
+  const t = useTranslations("TeamPlan")
   const [to, setTo] = useState("all")
   const [body, setBody] = useState("")
+  const tv = useTranslations("TeamViewer")
+  const destination = resolveRecipient(run.plan.members, to, body)
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const text = body.trim()
-    if (!text) return
-    void onAction({ op: "send", to, body: text })
-    setBody("")
+    if (!text || destination.error) return
+    void Promise.resolve(
+      onAction({ op: "send", to: destination.to, body: text })
+    ).then(
+      () => setBody(""),
+      () => {}
+    )
   }
 
   return (
@@ -407,10 +414,15 @@ function SendForm({
       <Button
         type="submit"
         size="sm"
-        disabled={busy || body.trim().length === 0}
+        disabled={busy || !!destination.error || body.trim().length === 0}
       >
         {t("send")}
       </Button>
+      {destination.error && (
+        <span role="alert" className="text-xs text-destructive">
+          {tv(destination.error)}
+        </span>
+      )}
     </form>
   )
 }
@@ -422,9 +434,9 @@ export function TeamCards({
   error = null,
   onAction,
 }: TeamCardsProps) {
-  const t = useTranslations("TeamC")
+  const t = useTranslations("TeamPlan")
   const run = snapshot?.run
-  if (!snapshot?.enabled || !run) return null
+  if (!snapshot || !run) return null
 
   const isPending = run.status === "pending"
   const proposal = isPending ? (run.proposed ?? run.plan) : run.proposed

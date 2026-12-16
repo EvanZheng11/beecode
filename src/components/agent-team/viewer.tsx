@@ -30,6 +30,7 @@ import {
 } from "@/components/message/delegation-identity"
 import { useDelegationCardModel } from "@/hooks/use-delegation-card-model"
 import { useAgentTeam } from "@/hooks/use-agent-team"
+import { resolveRecipient } from "./recipient"
 import { SubAgentSessionDialog } from "@/components/message/sub-agent-session-dialog"
 import { useSessionViewerHost } from "@/components/message/session-viewer-host-context"
 import { Button } from "@/components/ui/button"
@@ -63,6 +64,30 @@ const EMPTY_DELEGATION_SOURCE = { parentToolUseId: "" }
 
 export function TeamViewerHost({ conversationId }: { conversationId: number }) {
   const { snapshot, act, busy, error } = useAgentTeam(conversationId)
+  if (!snapshot?.run) return null
+  return (
+    <TeamRunViewer
+      key={`${conversationId}:${snapshot.run.id}`}
+      conversationId={conversationId}
+      snapshot={snapshot}
+      run={snapshot.run}
+      act={act}
+      busy={busy}
+      error={error}
+    />
+  )
+}
+
+function TeamRunViewer({
+  conversationId,
+  snapshot,
+  run,
+  act,
+  busy,
+  error,
+}: Pick<TeamDrawerProps, "snapshot" | "run" | "act" | "busy" | "error"> & {
+  conversationId: number
+}) {
   const target = useTeamViewerTarget(conversationId)
   // 草稿按收件人放在宿主里：抽屉切换成员不会把上一个人的未发内容带过去，
   // 切回来也不会丢（未发文本只存在于本窗口）。
@@ -70,21 +95,18 @@ export function TeamViewerHost({ conversationId }: { conversationId: number }) {
   const [replyTos, setReplyTos] = useState<Record<string, string | null>>({})
 
   useEffect(() => {
-    setTeamViewerRun(
-      conversationId,
-      snapshot?.enabled ? snapshot.run : undefined
-    )
+    setTeamViewerRun(conversationId, run)
     return () => clearTeamViewerRun(conversationId)
-  }, [conversationId, snapshot?.enabled, snapshot?.run])
+  }, [conversationId, run])
 
-  if (!target || !snapshot?.enabled || !snapshot.run) return null
+  if (!target) return null
 
   return (
     <TeamDrawer
       key={target.nonce}
       target={target}
       snapshot={snapshot}
-      run={snapshot.run}
+      run={run}
       act={act}
       busy={busy}
       error={error}
@@ -177,7 +199,7 @@ function TeamTargetSwitch({
   run: TeamRun
   value: string
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   return (
     <select
       data-testid="team-target-switch"
@@ -219,12 +241,12 @@ function TeamMemberDrawer({
   work: TeamWork | null
   childConversationId: number | null
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all")
   const delegationSource = useMemo(
     () =>
       attempt?.delegationId
-        ? { parentToolUseId: attempt.delegationId }
+        ? { parentToolUseId: attempt.id, taskIdHint: attempt.delegationId }
         : EMPTY_DELEGATION_SOURCE,
     [attempt]
   )
@@ -302,7 +324,10 @@ function TeamMemberDrawer({
         />
       }
       aboveTranscript={
-        <div data-testid="team-member-timeline" className="space-y-2 px-4 py-2">
+        <div
+          data-testid="team-member-timeline"
+          className="max-h-[35dvh] space-y-2 overflow-y-auto px-4 py-2"
+        >
           <TimeLineFilter value={timelineFilter} onChange={setTimelineFilter} />
           {timelineFilter === "tools" ? (
             <TeamEventList run={run} taskId={attempt?.taskId ?? null} />
@@ -340,7 +365,7 @@ function TeamMemberDrawer({
 
 function TeamOverviewDrawer(props: TeamDrawerProps) {
   const { target, run, act, busy, error, drafts, replyTos } = props
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const panelRef = useRef<HTMLDivElement>(null)
   const [filter, setFilter] = useState<MessageFilter>("all")
 
@@ -440,7 +465,7 @@ function TimeLineFilter({
   value: TimelineFilter
   onChange: (value: TimelineFilter) => void
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   return (
     <div className="flex flex-wrap gap-1">
       {(
@@ -488,7 +513,7 @@ function TeamMessageList({
   focusMessageId: string | null
   compact?: boolean
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const messages = (run.messages ?? []).filter((message) => {
     if (onlyUser && message.from !== "user") return false
     if (memberId && !isMemberMessage(message, memberId)) return false
@@ -552,7 +577,7 @@ function TeamMessageRow({
   busy: boolean
   highlighted: boolean
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const ref = useRef<HTMLDivElement>(null)
   const dispatch = useTeamAction(act)
   useEffect(() => {
@@ -612,16 +637,21 @@ function TeamMessageRow({
         >
           {t("source")}
         </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={busy}
-          data-testid={`team-recall-${message.id}`}
-          onClick={() => void dispatch({ op: "recall", messageId: message.id })}
-        >
-          {t("recall")}
-        </Button>
+        {message.from === "user" &&
+          Object.values(message.receipts).includes("queued") && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              data-testid={`team-recall-${message.id}`}
+              onClick={() =>
+                void dispatch({ op: "recall", messageId: message.id })
+              }
+            >
+              {t("recall")}
+            </Button>
+          )}
       </div>
     </div>
   )
@@ -650,7 +680,7 @@ function TeamEventList({
   run: TeamRun
   taskId: string | null
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const events = (run.events ?? []).filter(
     (event) => !taskId || event.taskId === taskId
   )
@@ -682,7 +712,7 @@ function TeamTaskList({
   act: TeamActionFn
   busy: boolean
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const dispatch = useTeamAction(act)
   const tasks = run.plan?.tasks ?? []
   if (!tasks.length) return null
@@ -820,9 +850,10 @@ function ModelSwitch({
   busy: boolean
   onSwitch: (candidate: number, confirmCross: boolean) => void
 }) {
-  const t = useTranslations("TeamD")
-  const current = attempt.actual?.agent ?? member.candidates[0]?.agent ?? ""
-  const [candidate, setCandidate] = useState(0)
+  const t = useTranslations("TeamViewer")
+  const current =
+    attempt.actual?.agent ?? member.candidates[attempt.candidate]?.agent ?? ""
+  const [candidate, setCandidate] = useState(attempt.candidate)
   return (
     <span className="inline-flex items-center gap-1">
       <select
@@ -867,7 +898,7 @@ function TeamDisputeList({
   act: TeamActionFn
   busy: boolean
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const dispatch = useTeamAction(act)
   if (!run.disputes?.length) return null
   const verifier =
@@ -963,45 +994,23 @@ function TeamComposer({
   onReplyToChange: (value: string | null) => void
   act: TeamActionFn
 }) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   const [validation, setValidation] = useState<string | null>(null)
   const members = run.plan?.members ?? []
 
   const submit = async () => {
     const body = draft.trim()
     if (!body) return
-    const mentions = unique(
-      body.match(/@([^\s@#，。；、]+)/g)?.map((item) => item.slice(1)) ?? []
-    )
-    const unresolved: string[] = []
-    const resolved = new Set<string>()
-    for (const mention of mentions) {
-      const matches = members.filter(
-        (member) =>
-          member.id === mention ||
-          member.name.toLowerCase() === mention.toLowerCase()
-      )
-      if (matches.length !== 1) {
-        unresolved.push(mention)
-        continue
-      }
-      resolved.add(matches[0]!.id)
-    }
-    if (unresolved.length > 0) {
-      setValidation(t("unknownMember"))
-      toast.error(t("unknownMember"), { description: unresolved.join(", ") })
-      return
-    }
-    if (resolved.size > 0 && recipient !== "all" && !resolved.has(recipient)) {
-      setValidation(t("ambiguousRecipient"))
-      toast.error(t("ambiguousRecipient"))
+    const destination = resolveRecipient(members, recipient, body)
+    if (destination.error) {
+      setValidation(t(destination.error))
       return
     }
     setValidation(null)
     try {
       await act({
         op: "send",
-        to: recipient,
+        to: destination.to,
         body,
         ...(replyTo ? { replyTo } : {}),
       })
@@ -1071,12 +1080,8 @@ function TeamComposer({
   )
 }
 
-function unique(values: string[]): string[] {
-  return Array.from(new Set(values))
-}
-
 function useTeamAction(act: TeamActionFn) {
-  const t = useTranslations("TeamD")
+  const t = useTranslations("TeamViewer")
   return useCallback(
     async (action: TeamAction) => {
       try {

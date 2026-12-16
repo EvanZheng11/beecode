@@ -17,7 +17,6 @@ import type {
   SessionConfigSelectOptionInfo,
 } from "@/lib/types"
 import enMessages from "@/i18n/messages/en.json"
-import teamMessages from "@/i18n/team-S.json"
 
 const team = vi.hoisted(() => ({
   conversationId: undefined as number | null | undefined,
@@ -148,7 +147,7 @@ vi.mock("@/components/automations/use-agent-options", () => ({
 
 import { AssistantEditorDialog } from "./assistant-editor-dialog"
 
-const messages = { ...enMessages, TeamS: teamMessages.en.TeamS }
+const messages = enMessages
 
 function assistant(patch: Partial<AssistantInfo> = {}): AssistantInfo {
   return {

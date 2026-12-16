@@ -38,7 +38,7 @@ import {
 type Fallback = TeamSettings["fallback"]
 
 export function TeamSettingsSection() {
-  const t = useTranslations("TeamS")
+  const t = useTranslations("TeamSettings")
   const { snapshot, act, busy, error } = useAgentTeam(0)
   const persisted = snapshot?.settings ?? DEFAULT_TEAM_SETTINGS
   const [state, setState] = useState(() => ({

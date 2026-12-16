@@ -29,9 +29,6 @@ describe("ConversationDetailPanel Agent Team integration", () => {
     expect(panelSource).toContain('op: "enable", enabled')
     expect(panelSource).not.toContain("previousTeamModeRef")
     expect(panelSource).toContain("onAction={actTeam}")
-    expect(panelSource).toContain(
-      "{teamSnapshot?.enabled === true && dbConversationId != null && ("
-    )
   })
 
   it("blocks the internal instruction until enable succeeds and is not busy", () => {
