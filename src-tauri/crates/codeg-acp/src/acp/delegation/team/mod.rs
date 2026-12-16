@@ -263,7 +263,10 @@ pub async fn user(broker: &DelegationBroker, input: Value) -> Result<Value, Stri
     let op = text(&input, "op")?;
     let cid: i32 = parse(&input["conversationId"])?;
     let db = db(broker)?;
-    let _admission = if matches!(op, "cancel" | "pause" | "hold" | "switch") {
+    let _admission = if matches!(
+        op,
+        "cancel" | "pause" | "hold" | "switch" | "confirmStopped"
+    ) {
         Some(broker.teams.admission(cid).await)
     } else {
         None
@@ -301,6 +304,15 @@ pub async fn user(broker: &DelegationBroker, input: Value) -> Result<Value, Stri
         }
         match op {
             "approve" | "reject" | "pause" | "resume" | "cancel" => r.control(op)?,
+            "confirmStopped" => {
+                scheduler::confirm_stopped(
+                    broker,
+                    r,
+                    text(&input, "taskId")?,
+                    text(&input, "attemptId")?,
+                )
+                .await?
+            }
             "amend" => r.propose(plan_for(broker, &input, &settings, Some(r)).await?)?,
             "accept" | "retry" | "hold" | "release" | "switch" => {
                 if op == "accept" {
@@ -461,6 +473,10 @@ pub async fn agent(
         }
         _ => return Err("当前成员不能执行此操作".into()),
     };
+    if op == "status" && lead && !rebound {
+        scheduler::attach(broker, parent, &s);
+        return Ok(result);
+    }
     if op != "status" || rebound {
         r.settle();
         if let Some(operation_id) = acceptance_id {

@@ -15100,7 +15100,9 @@
     "access": {
       "read": "唯讀",
       "write": "可寫入"
-    }
+    },
+    "confirmStopped": "確認已停止",
+    "confirmStoppedPrompt": "已確認執行 {id} 停止或隔離？確認後解除占用，不會重送任務。"
   },
   "TeamViewer": {
     "team": "整個團隊",

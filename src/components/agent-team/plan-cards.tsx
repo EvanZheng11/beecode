@@ -555,6 +555,7 @@ export function TeamCards({
             const attempts = run.attempts.filter(
               (attempt) => attempt.taskId === work.id
             )
+            const latest = attempts.at(-1)
             const completed = attempts
               .filter((attempt) => attempt.status === "completed")
               .at(-1)
@@ -613,13 +614,41 @@ export function TeamCards({
                     type="button"
                     size="xs"
                     variant="ghost"
-                    disabled={busy || status !== "blocked"}
+                    disabled={
+                      busy ||
+                      status !== "blocked" ||
+                      latest?.status === "uncertain" ||
+                      run.status === "canceled"
+                    }
                     onClick={() =>
                       void onAction({ op: "retry", taskId: work.id })
                     }
                   >
                     {t("retry")}
                   </Button>
+                  {latest?.status === "uncertain" && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            t("confirmStoppedPrompt", { id: latest.id })
+                          )
+                        ) {
+                          void onAction({
+                            op: "confirmStopped",
+                            taskId: work.id,
+                            attemptId: latest.id,
+                          })
+                        }
+                      }}
+                    >
+                      {t("confirmStopped")}
+                    </Button>
+                  )}
                   {attempts.map((attempt) => (
                     <Button
                       key={attempt.id}

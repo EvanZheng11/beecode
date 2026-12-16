@@ -15100,7 +15100,9 @@
     "access": {
       "read": "Somente leitura",
       "write": "Escrita permitida"
-    }
+    },
+    "confirmStopped": "Confirmar parada",
+    "confirmStoppedPrompt": "Verificou se a execução {id} foi interrompida ou isolada? A vaga será liberada sem nova tentativa."
   },
   "TeamViewer": {
     "team": "Equipe inteira",

@@ -203,6 +203,34 @@ describe("TeamCards", () => {
     })
   })
 
+  it("只允许确认具体的失联执行，确认不重试", () => {
+    const onAction = vi.fn()
+    const run = makeRun("running")
+    run.tasks.t1 = "blocked"
+    run.attempts.push({
+      id: "lost",
+      taskId: "t1",
+      memberId: "m1",
+      candidate: 0,
+      status: "uncertain",
+    })
+    render(
+      <TeamCards
+        conversationId={7}
+        snapshot={{ enabled: false, settings, run }}
+        onAction={onAction}
+      />
+    )
+    expect(screen.getByRole("button", { name: "retry" })).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "confirmStopped" }))
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(onAction).toHaveBeenCalledWith({
+      op: "confirmStopped",
+      taskId: "t1",
+      attemptId: "lost",
+    })
+  })
+
   it("验收只提交当前任务最后一条 completed 执行编号", () => {
     const onAction = vi.fn()
     const run = makeRun("running")

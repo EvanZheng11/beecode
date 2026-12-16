@@ -15100,7 +15100,9 @@
     "access": {
       "read": "읽기 전용",
       "write": "쓰기 가능"
-    }
+    },
+    "confirmStopped": "중지 확인",
+    "confirmStoppedPrompt": "실행 {id}의 중지 또는 격리를 확인했나요? 재시도 없이 슬롯을 해제합니다."
   },
   "TeamViewer": {
     "team": "팀 전체",
