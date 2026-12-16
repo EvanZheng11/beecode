@@ -510,11 +510,13 @@ struct PendingInner {
     /// would silently stomp the first's `RunningTask`. Unlike `setups` this is
     /// a plain claim with no early-terminal gating semantics.
     resuming: HashSet<String>,
-    /// Task ids whose turn-cancel teardown (spawner cancel + disconnect) has
+    /// Task ids whose terminal teardown (spawner cancel + disconnect) has
     /// not finished. `resume_delegation` refuses these until the id is removed,
     /// so a resume cannot `session/load` a child the old disconnect can still
     /// kill, and cannot spawn a second child onto that session.
     teardown_pending: HashSet<String>,
+    // disconnect 从连接表移除条目后，旧成员的进程仍可能尚未回收。
+    team_child_pids: HashMap<String, Arc<std::sync::atomic::AtomicU32>>,
 }
 
 /// One in-flight `handle_request` setup tracked for parent-cancel coverage.
@@ -931,6 +933,7 @@ fn drain_and_record_canceled(
         );
         completed.child = task.child.clone();
         inner.insert_completed(&k, completed);
+        inner.teardown_pending.insert(k);
         out.push((task, duration_ms));
     }
     out
@@ -3647,13 +3650,29 @@ impl DelegationBroker {
             .with_assistant(identity.as_ref())
     }
 
+    async fn finish_teardown(&self, call: &str) {
+        self.pending.inner.lock().await.teardown_pending.remove(call);
+        self.result_notify.notify_waiters();
+    }
+
+    pub(super) async fn team_call_known(&self, call: &str) -> bool {
+        let inner = self.pending.inner.lock().await;
+        inner.running.contains_key(call)
+            || inner.completed.contains_key(call)
+            || inner.teardown_pending.contains(call)
+    }
+
     pub(super) async fn team_call_live(&self, call: Option<&str>, child: Option<i32>) -> bool {
         if let Some(id) = call {
-            let inner = self.pending.inner.lock().await;
+            let mut inner = self.pending.inner.lock().await;
+            inner.team_child_pids.retain(|_, pid| {
+                pid.load(std::sync::atomic::Ordering::SeqCst) != 0
+            });
             if inner.running.contains_key(id)
                 || inner.setups.contains_key(id)
                 || inner.resuming.contains(id)
                 || inner.teardown_pending.contains(id)
+                || inner.team_child_pids.contains_key(id)
             {
                 return true;
             }
@@ -4058,12 +4077,22 @@ impl DelegationBroker {
         } else {
             None
         };
-        let prompt_boundary = self
-            .pending
-            .inner
-            .lock()
-            .await
-            .reserve(&call_id, &child_connection_id, inflight_id);
+        let team_child_pid = match (team_launch, self.remote_manager.as_ref()) {
+            (true, Some(manager)) => manager
+                .connections
+                .lock()
+                .await
+                .get(&child_connection_id)
+                .map(|connection| connection.child_pid.clone()),
+            _ => None,
+        };
+        let prompt_boundary = {
+            let mut inner = self.pending.inner.lock().await;
+            if let Some(pid) = team_child_pid {
+                inner.team_child_pids.insert(call_id.clone(), pid);
+            }
+            inner.reserve(&call_id, &child_connection_id, inflight_id)
+        };
 
         let child_conversation_id = match self
             .spawner
@@ -4209,6 +4238,7 @@ impl DelegationBroker {
             // neither running nor completed. The `Running` arm inserts the live
             // task instead of parking a `oneshot` — the caller returns the ack.
             let record = |inner: &mut PendingInner, outcome: &DelegationOutcome| {
+                inner.teardown_pending.insert(call_id.clone());
                 inner.insert_completed(
                     &call_id,
                     build_completed(
@@ -4303,7 +4333,7 @@ impl DelegationBroker {
                     &call_id,
                 )
                 .await;
-                self.result_notify.notify_waiters();
+                self.finish_teardown(&call_id).await;
                 return report_from_outcome(
                     Some(call_id),
                     Some(req.agent_type),
@@ -4347,7 +4377,7 @@ impl DelegationBroker {
                 .await;
                 let _ = self.spawner.cancel(&child_connection_id).await;
                 let _ = self.spawner.disconnect(&child_connection_id).await;
-                self.result_notify.notify_waiters();
+                self.finish_teardown(&call_id).await;
                 return report_from_outcome(
                     Some(call_id),
                     Some(req.agent_type),
@@ -4374,6 +4404,7 @@ impl DelegationBroker {
                 let canceled_duration_ms = {
                     let mut inner = self.pending.inner.lock().await;
                     if inner.running.remove(&call_id).is_some() {
+                        inner.teardown_pending.insert(call_id.clone());
                         let outcome =
                             canceled_outcome(child_conversation_id, "canceled before await");
                         let duration_ms = started_at.elapsed().as_millis() as u64;
@@ -4425,7 +4456,7 @@ impl DelegationBroker {
                     .await;
                     let _ = self.spawner.cancel(&child_connection_id).await;
                     let _ = self.spawner.disconnect(&child_connection_id).await;
-                    self.result_notify.notify_waiters();
+                    self.finish_teardown(&call_id).await;
                     return report_from_outcome(
                         Some(call_id),
                         Some(req.agent_type),
@@ -4622,12 +4653,7 @@ impl DelegationBroker {
             &task.task_id,
         )
         .await;
-        self.pending
-            .inner
-            .lock()
-            .await
-            .teardown_pending
-            .remove(&task.task_id);
+        self.finish_teardown(&task.task_id).await;
     }
 
     pub(crate) async fn local_child_connections(&self) -> Vec<String> {
@@ -5147,11 +5173,7 @@ impl DelegationBroker {
                 .collect();
             if keep_consumed {
                 // 取消结果和清理标记在同一把锁内写入，防止旧连接尚未断开时续作。
-                let drained = drain_and_record_canceled(&mut inner, keys, "parent canceled");
-                for (task, _) in &drained {
-                    inner.teardown_pending.insert(task.task_id.clone());
-                }
-                drained
+                drain_and_record_canceled(&mut inner, keys, "parent canceled")
             } else {
                 // Connection teardown: just remove the running tasks and drop the
                 // whole completed-cache for this parent. No completed entry to
@@ -5162,9 +5184,7 @@ impl DelegationBroker {
                     .map(|k| {
                         let task = inner.running.remove(&k).expect("key just observed");
                         let duration_ms = task.started_at.elapsed().as_millis() as u64;
-                        if task.child.remote().is_some() {
-                            inner.teardown_pending.insert(task.task_id.clone());
-                        }
+                        inner.teardown_pending.insert(k);
                         (task, duration_ms)
                     })
                     .collect();
@@ -5187,12 +5207,6 @@ impl DelegationBroker {
             // A turn was in flight → cancel + disconnect. The resume gate
             // stays up until disconnect returns, including when cancel is slow.
             self.teardown_canceled_child(&task, duration_ms, true).await;
-            self.pending
-                .inner
-                .lock()
-                .await
-                .teardown_pending
-                .remove(&task.task_id);
         }
     }
 
@@ -5216,8 +5230,19 @@ impl DelegationBroker {
     ) {
         if task.child.remote().is_some() {
             self.cancel_remote_task(task, "interrupt").await;
-            return;
+        } else {
+            self.teardown_canceled_local_child(task, duration_ms, cancel_turn)
+                .await;
         }
+        self.finish_teardown(&task.task_id).await;
+    }
+
+    async fn teardown_canceled_local_child(
+        &self,
+        task: &RunningTask,
+        duration_ms: u64,
+        cancel_turn: bool,
+    ) {
         self.write_meta_if_real(
             &task.parent_connection_id,
             &task.parent_tool_use_id,
@@ -5659,7 +5684,7 @@ impl DelegationBroker {
                 // report, so all three (completed-cache, meta, report) agree.
                 if task.child.remote().is_some() {
                     self.cancel_remote_task(&task, "user").await;
-                    self.result_notify.notify_waiters();
+                    self.finish_teardown(task_id).await;
                     return self.status_from_db(parent_conversation_id, task_id).await;
                 }
                 self.teardown_canceled_child(&task, duration_ms, true).await;
@@ -6311,14 +6336,7 @@ impl DelegationBroker {
             );
         }
         match ctx.status {
-            // Recorded canceled — the canonical interrupted state.
-            TaskStatus::Canceled => {}
-            // `in_progress` row: a live connection means the child session is
-            // genuinely active (either as somebody's running delegation or
-            // driven by the user in a tab) — hands off. No live connection
-            // means a hard crash stranded the row mid-run: the exact
-            // "unexpected termination" this tool exists for.
-            TaskStatus::Running => {
+            TaskStatus::Canceled | TaskStatus::Running => {
                 if self
                     .spawner
                     .has_live_connection_for_conversation(ctx.child_conversation_id)
@@ -6327,7 +6345,7 @@ impl DelegationBroker {
                     self.drop_inflight(inflight_id).await;
                     return not_resumable_report(
                         &req.task_id,
-                        TaskStatus::Running,
+                        ctx.status,
                         Some(ctx.child_conversation_id),
                         Some(ctx.agent_type),
                         "the child session is currently active — resume only \
@@ -6607,6 +6625,7 @@ impl DelegationBroker {
             let parent_canceled_at = inner.inflight_canceled_at(inflight_id);
             inner.unreserve(&call_id, &child_connection_id);
             let record = |inner: &mut PendingInner, outcome: &DelegationOutcome| {
+                inner.teardown_pending.insert(call_id.clone());
                 inner.insert_completed(
                     &call_id,
                     build_completed(
@@ -6690,7 +6709,7 @@ impl DelegationBroker {
                     &call_id,
                 )
                 .await;
-                self.result_notify.notify_waiters();
+                self.finish_teardown(&call_id).await;
                 return report_from_outcome(
                     Some(call_id),
                     Some(ctx.agent_type),
@@ -6730,7 +6749,7 @@ impl DelegationBroker {
                 .await;
                 let _ = self.spawner.cancel(&child_connection_id).await;
                 let _ = self.spawner.disconnect(&child_connection_id).await;
-                self.result_notify.notify_waiters();
+                self.finish_teardown(&call_id).await;
                 return report_from_outcome(
                     Some(call_id),
                     Some(ctx.agent_type),
@@ -6749,6 +6768,7 @@ impl DelegationBroker {
                 let canceled_duration_ms = {
                     let mut inner = self.pending.inner.lock().await;
                     if inner.running.remove(&call_id).is_some() {
+                        inner.teardown_pending.insert(call_id.clone());
                         let outcome =
                             canceled_outcome(ctx.child_conversation_id, "canceled before await");
                         let duration_ms = started_at.elapsed().as_millis() as u64;
@@ -6800,7 +6820,7 @@ impl DelegationBroker {
                     .await;
                     let _ = self.spawner.cancel(&child_connection_id).await;
                     let _ = self.spawner.disconnect(&child_connection_id).await;
-                    self.result_notify.notify_waiters();
+                    self.finish_teardown(&call_id).await;
                     return report_from_outcome(
                         Some(call_id),
                         Some(ctx.agent_type),

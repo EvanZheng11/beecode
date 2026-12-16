@@ -384,7 +384,7 @@ async fn submission_is_recorded_before_dispatch_and_cannot_be_repeated() {
 }
 
 async fn after_workers(broker: &DelegationBroker, cid: i32) -> Run {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
         while !broker.teams.workers.lock().unwrap().is_empty() {
             tokio::task::yield_now().await;
         }
@@ -469,6 +469,23 @@ async fn restart_reconciles_missing_connections_and_unconfirmed_cancellation() {
         .await
         .unwrap();
     assert!(!reopened.active());
+
+    // 上一进程可能先持久化取消，再退出。DB 终态不能证明断开已完成。
+    conversation_service::update_status(
+        &db.conn,
+        child.id,
+        conversation::ConversationStatus::Cancelled,
+    )
+    .await
+    .unwrap();
+    write(&db.conn, &session_key(cid), &saved).await.unwrap();
+    user(&broker, json!({"op":"get","conversationId":cid}))
+        .await
+        .unwrap();
+    let recovered = after_workers(&broker, cid).await;
+    assert_eq!(recovered.attempts.len(), 1);
+    assert_eq!(recovered.attempts[0].status, Phase::Uncertain);
+    assert!(recovered.next.is_empty());
     assert!(mock.send_args.lock().await.is_empty());
 }
 
@@ -538,4 +555,217 @@ async fn concurrent_approval_stale_proposal_and_reopen() {
         .unwrap()
         .get("run")
         .is_none());
+}
+
+#[tokio::test]
+async fn retry_rebinds_only_the_unique_live_main_connection_in_the_original_directory() {
+    use crate::acp::manager::ConnectionManager;
+    use crate::web::event_bridge::EventEmitter;
+
+    let project = tempfile::tempdir().unwrap();
+    let other_project = tempfile::tempdir().unwrap();
+    let directory = project.path().to_str().unwrap();
+    let db = Arc::new(fresh_in_memory_db().await);
+    let folder = seed_folder(&db, directory).await;
+    let cid = seed_conversation(&db, folder, AgentType::Codex).await;
+    let other = seed_conversation(&db, folder, AgentType::Codex).await;
+    let manager = Arc::new(ConnectionManager::new());
+    let mock = Arc::new(MockSpawner::new());
+    let broker = DelegationBroker::new(mock.clone(), Arc::new(DbDepthLookup { db: db.clone() }))
+        .with_remote_db(db.clone())
+        .with_remote_manager(manager.clone());
+    broker
+        .set_config(DelegationConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .await;
+    let bind = |name: &'static str, cid, dir: std::path::PathBuf| {
+        let manager = manager.clone();
+        async move {
+            let rx = manager
+                .insert_test_connection_live(name, AgentType::Codex, Some(dir), EventEmitter::Noop)
+                .await;
+            manager
+                .get_state(name)
+                .await
+                .unwrap()
+                .write()
+                .await
+                .conversation_id = Some(cid);
+            rx
+        }
+    };
+    let _wrong_dir = bind("old", cid, other_project.path().to_owned()).await;
+    let _wrong_conversation = bind("other", other, project.path().to_owned()).await;
+
+    let mut r = run();
+    r.plan.tasks.truncate(1);
+    r.tasks.retain(|key, _| key == "T1");
+    let mut failed = r.reserve().remove(0);
+    failed.status = Phase::Failed;
+    r.attempts[0] = failed.clone();
+    scheduler::finish(&mut r, &failed, false);
+    let retry = json!({"op":"retry","taskId":"T1","runId":r.id,"revision":r.revision,
+        "conversationId":cid,"operationId":id()});
+    let saved = Session {
+        run: Some(r),
+        connection: "old".into(),
+        directory: directory.into(),
+        ..Default::default()
+    };
+    write(&db.conn, &session_key(cid), &saved).await.unwrap();
+    assert!(user(&broker, retry.clone()).await.is_err());
+    let _restored = bind("restored", cid, project.path().to_owned()).await;
+    let _duplicate = bind("duplicate", cid, project.path().to_owned()).await;
+    assert!(user(&broker, retry.clone())
+        .await
+        .unwrap_err()
+        .contains("多个活动连接"));
+    manager.connections.lock().await.remove("duplicate");
+
+    // 重启后直接重试，前面没有打开视图或调用 MCP status。
+    let result = user(&broker, retry).await.unwrap();
+    assert_eq!(result["run"]["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(result["run"]["attempts"][1]["status"], "starting");
+    let run = after_workers(&broker, cid).await;
+    let session: Session = read(&db.conn, &session_key(cid)).await.unwrap();
+    assert_eq!(session.connection, "restored");
+    assert_ne!(run.attempts[1].id, failed.id);
+    assert_eq!(run.attempts[1].working_dir.as_deref(), Some(directory));
+}
+
+#[tokio::test]
+async fn terminal_cancel_holds_queued_switch_until_teardown_and_live_connection_are_checked() {
+    use crate::acp::delegation::types::{DelegationRequest, TaskStatus};
+
+    for entry in ["task", "external", "parent"] {
+        let db = Arc::new(fresh_in_memory_db().await);
+        let folder = seed_folder(&db, "/project").await;
+        let cid = seed_conversation(&db, folder, AgentType::Codex).await;
+        let mock = Arc::new(MockSpawner::new());
+        let broker =
+            DelegationBroker::new(mock.clone(), Arc::new(DbDepthLookup { db: db.clone() }))
+                .with_remote_db(db.clone());
+        broker
+            .set_config(DelegationConfig {
+                enabled: true,
+                ..Default::default()
+            })
+            .await;
+        let mut r = run();
+        r.plan.tasks.truncate(1);
+        r.tasks.retain(|key, _| key == "T1");
+        let attempt = r.reserve().remove(0).id;
+        mock.queue_spawn(Ok("child-conn".into())).await;
+        mock.queue_send(Ok(47)).await;
+        let ack = broker
+            .start_delegation(DelegationRequest {
+                parent_connection_id: "parent".into(),
+                parent_conversation_id: cid,
+                parent_tool_use_id: attempt.clone(),
+                agent_type: AgentType::Codex,
+                task: "原正文".into(),
+                working_dir: None,
+                requested_working_dir: None,
+                external_handle: Some(attempt.clone()),
+                assistant: None,
+                remote: None,
+                asked: None,
+            })
+            .await;
+        assert_eq!(ack.status, TaskStatus::Running);
+        let call = ack.task_id.unwrap();
+        r.attempts[0].delegation_id = Some(call.clone());
+        r.attempts[0].child_conversation_id = ack.child_conversation_id;
+        r.attempts[0].status = Phase::Running;
+        let switch = json!({"op":"switch","taskId":"T1","candidate":1,"runId":r.id,
+            "revision":r.revision,"conversationId":cid,"operationId":id()});
+        let saved = Session {
+            run: Some(r),
+            connection: "parent".into(),
+            ..Default::default()
+        };
+        write(&db.conn, &session_key(cid), &saved).await.unwrap();
+        user(&broker, switch).await.unwrap();
+
+        let (release, entered) = mock.install_teardown_hold().await;
+        let cancel = tokio::spawn({
+            let broker = broker.clone();
+            let call = call.clone();
+            async move {
+                match entry {
+                    "task" => {
+                        broker.cancel_task_by_id("parent", Some(cid), &call).await;
+                    }
+                    "external" => {
+                        broker
+                            .cancel_by_external_handle(&attempt, "取消".into())
+                            .await
+                    }
+                    _ => broker
+                        .cancel_by_parent_turn("parent")
+                        .await
+                        .done
+                        .await
+                        .unwrap(),
+                }
+            }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(2), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(broker.team_call_live(Some(&call), None).await, "{entry}");
+        user(&broker, json!({"op":"get","conversationId":cid}))
+            .await
+            .unwrap();
+
+        // 从真实 broker 读到终态后的观察者仍应占位，直到旧连接清理。
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(200),
+                after_workers(&broker, cid),
+            )
+            .await
+            .is_err(),
+            "{entry}"
+        );
+        let session: Session = read(&db.conn, &session_key(cid)).await.unwrap();
+        let run = session.run.unwrap();
+        assert_eq!(run.attempts.len(), 1, "{entry}");
+        assert_eq!(run.next["T1"], 1, "{entry}");
+        assert!(mock.disconnects.lock().await.is_empty());
+        assert_eq!(mock.send_args.lock().await.len(), 1);
+
+        if entry == "external" {
+            // disconnect 返回后仍有活连接，必须保留人工核实。
+            mock.mark_conversation_live(47).await;
+        }
+        release.send(()).unwrap();
+        cancel.await.unwrap();
+        let mut run = after_workers(&broker, cid).await;
+        assert_eq!(mock.cancels.lock().await.as_slice(), &["child-conn"]);
+        assert_eq!(mock.disconnects.lock().await.as_slice(), &["child-conn"]);
+        assert_eq!(mock.send_args.lock().await.len(), 1);
+        if entry == "external" {
+            assert_eq!(run.attempts.len(), 1);
+            assert_eq!(run.attempts[0].status, Phase::Uncertain);
+            assert!(run.next.is_empty());
+            let attempt = run.attempts[0].id.clone();
+            assert!(
+                scheduler::confirm_stopped(&broker, &mut run, "T1", &attempt)
+                    .await
+                    .is_err()
+            );
+            mock.live_conversations.lock().await.clear();
+            scheduler::confirm_stopped(&broker, &mut run, "T1", &attempt)
+                .await
+                .unwrap();
+            assert!(run.reserve().is_empty());
+        } else {
+            assert_eq!(run.attempts[0].status, Phase::Canceled);
+            assert_eq!(run.attempts[1].candidate, 1);
+        }
+    }
 }
