@@ -25,6 +25,7 @@ import { useTranslations } from "next-intl"
 import { BotIcon, ChevronDownIcon } from "lucide-react"
 
 import { CollapsedOverlayChip } from "@/components/chat/collapsed-overlay-chip"
+import { tryOpenTeamViewerFromDelegation } from "@/components/agent-team/viewer-store"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -164,6 +165,7 @@ export const SubAgentRow = memo(function SubAgentRow({
   // panel brings a host of its own. `null` = rendered outside any host; keep
   // the local drawer then.
   const viewerHost = useSessionViewerHost()
+  const conversationId = viewerHost?.parentConversationId ?? null
   const [dialogOpen, setDialogOpen] = useState(false)
   const {
     identity,
@@ -216,7 +218,17 @@ export const SubAgentRow = memo(function SubAgentRow({
           data-testid="sub-agent-row"
           onClick={() =>
             viewerHost
-              ? viewerHost.open({ kind: "delegation", source })
+              ? (() => {
+                  if (
+                    conversationId != null &&
+                    tryOpenTeamViewerFromDelegation(conversationId, {
+                      delegationId: source.parentToolUseId,
+                    })
+                  ) {
+                    return
+                  }
+                  viewerHost.open({ kind: "delegation", source })
+                })()
               : setDialogOpen(true)
           }
           className="flex w-full items-center gap-2 rounded-lg border bg-transparent px-2 py-1.5 text-left transition-colors hover:bg-muted/60"
@@ -318,6 +330,7 @@ function NativeSubAgentRowShell({
 
 function AgentNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
   const m = useAgentCallModel(part)
+  const conversationId = m.viewerHost?.parentConversationId ?? null
   const live = m.isRunning || m.isLiveBackgroundLaunch || m.outcomeBackground
   const failed = m.isError || m.backgroundFailed || m.outcomeError != null
   const status = live ? "running" : failed ? "err" : "ok"
@@ -329,12 +342,21 @@ function AgentNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
   const handleClick = m.openChildSession
     ? m.openChildSession
     : m.viewerHost
-      ? () =>
+      ? () => {
+          if (
+            conversationId != null &&
+            tryOpenTeamViewerFromDelegation(conversationId, {
+              delegationId: part.toolCallId,
+            })
+          ) {
+            return
+          }
           m.viewerHost!.open({
             kind: "agentCall",
             toolCallId: part.toolCallId,
             part,
           })
+        }
       : null
 
   return (
@@ -352,6 +374,7 @@ function AgentNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
 function CollabNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
   const tCollab = useTranslations("Folder.chat.collabAgent")
   const viewerHost = useSessionViewerHost()
+  const conversationId = viewerHost?.parentConversationId ?? null
   const info = useMemo(() => parseCollabToolInput(part.input), [part.input])
   const agents = useMemo(() => info?.agents ?? [], [info])
 
@@ -378,7 +401,15 @@ function CollabNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
 
   const handleClick =
     childId && viewerHost
-      ? () =>
+      ? () => {
+          if (
+            conversationId != null &&
+            tryOpenTeamViewerFromDelegation(conversationId, {
+              delegationId: part.toolCallId,
+            })
+          ) {
+            return
+          }
           viewerHost.open({
             kind: "agentSession",
             sessionId: childId,
@@ -387,13 +418,23 @@ function CollabNativeSubAgentRow({ part }: { part: AdaptedToolCallPart }) {
             description: null,
             live: isRunning,
           })
+        }
       : viewerHost
-        ? () =>
+        ? () => {
+            if (
+              conversationId != null &&
+              tryOpenTeamViewerFromDelegation(conversationId, {
+                delegationId: part.toolCallId,
+              })
+            ) {
+              return
+            }
             viewerHost.open({
               kind: "agentCall",
               toolCallId: part.toolCallId,
               part,
             })
+          }
         : null
 
   return (

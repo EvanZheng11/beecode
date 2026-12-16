@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl"
 import { BotIcon } from "lucide-react"
 
 import { MessageResponse } from "@/components/ai-elements/message"
+import { tryOpenTeamViewerFromDelegation } from "@/components/agent-team/viewer-store"
 import { ShimmerText } from "@/components/ui/shimmer-text"
 import { useTruncation } from "@/hooks/use-truncation"
 import { buildActivity } from "@/lib/activity/build-activity"
@@ -51,6 +52,21 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
   const statusText = useStatusText()
   const { renderNested, pinnedOnly } = useActivityRender()
   const m = useAgentCallModel(step.part)
+  const conversationId = m.viewerHost?.parentConversationId ?? null
+  const originalOpenSession = m.openChildSession ?? m.openTimeline
+  const openSession = originalOpenSession
+    ? () => {
+        if (
+          conversationId != null &&
+          tryOpenTeamViewerFromDelegation(conversationId, {
+            delegationId: step.part.toolCallId,
+          })
+        ) {
+          return
+        }
+        originalOpenSession()
+      }
+    : null
   const live = m.isRunning || m.isLiveBackgroundLaunch || m.outcomeBackground
   const failed = m.isError || m.backgroundFailed || m.outcomeError != null
   // A codex native sub-agent's card settles when codex acknowledges the
@@ -227,7 +243,7 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
             working={live}
             summary={summaryLine}
             summaryLive={live}
-            onOpenSession={m.openChildSession ?? m.openTimeline}
+            onOpenSession={openSession}
           />
         }
         detail={() => (

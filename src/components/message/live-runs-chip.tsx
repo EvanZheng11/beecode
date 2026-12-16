@@ -24,6 +24,7 @@ import { useTranslations } from "next-intl"
 import { Activity, Bot } from "lucide-react"
 
 import { AsyncTaskRow, RUN_ROW_BOX } from "@/components/chat/async-task-row"
+import { tryOpenTeamViewerFromDelegation } from "@/components/agent-team/viewer-store"
 import { useSharedNow } from "@/components/message/activity/use-live-elapsed"
 import {
   Popover,
@@ -300,10 +301,20 @@ function useClaudeAgentOpen(
 ): (() => void) | null {
   const viewer = useSessionViewerHost()
   const agentId = run.claudeAgentId
+  const teamConversationId = viewer?.parentConversationId ?? null
   return useMemo(
     () =>
       viewer && conversationId && agentId
         ? () => {
+            if (
+              teamConversationId != null &&
+              tryOpenTeamViewerFromDelegation(teamConversationId, {
+                delegationId: agentId,
+              })
+            ) {
+              onNavigate()
+              return
+            }
             viewer.open({
               kind: "claudeBackground",
               mode: "agent",
@@ -314,7 +325,7 @@ function useClaudeAgentOpen(
             onNavigate()
           }
         : null,
-    [viewer, conversationId, agentId, title, onNavigate]
+    [viewer, conversationId, teamConversationId, agentId, title, onNavigate]
   )
 }
 
@@ -357,6 +368,7 @@ function SubAgentCardRunRow({
 }) {
   const model = useAgentCallModel(part)
   const { openChildSession, viewerHost } = model
+  const conversationId = viewerHost?.parentConversationId ?? null
   const openClaude = useClaudeAgentOpen(
     run,
     claudeConversationId,
@@ -371,6 +383,15 @@ function SubAgentCardRunRow({
   // launch call's drawer, which follows the parent's live stream.
   const onOpen = useMemo(() => {
     if (!viewerHost) return null
+    if (
+      conversationId != null &&
+      tryOpenTeamViewerFromDelegation(conversationId, {
+        delegationId: part.toolCallId,
+      })
+    ) {
+      onNavigate()
+      return
+    }
     if (openChildSession) {
       return () => {
         onNavigate()
@@ -382,7 +403,14 @@ function SubAgentCardRunRow({
       onNavigate()
       viewerHost.open({ kind: "agentCall", toolCallId: part.toolCallId, part })
     }
-  }, [openChildSession, viewerHost, onNavigate, openClaude, part])
+  }, [
+    openChildSession,
+    viewerHost,
+    conversationId,
+    onNavigate,
+    part,
+    openClaude,
+  ])
   return (
     <SubAgentRunLine
       title={model.title}
@@ -456,7 +484,8 @@ function DelegationRunRow({
   run: LiveDelegationRun<DelegationBinding>
   onNavigate: () => void
 }) {
-  const viewer = useSessionViewerHost()
+  const viewerHost = useSessionViewerHost()
+  const conversationId = viewerHost?.parentConversationId ?? null
   const t = useTranslations("Folder.chat.liveRuns")
   if (run.binding) {
     return (
@@ -473,10 +502,18 @@ function DelegationRunRow({
       startedAt={null}
       meta={null}
       onOpen={
-        viewer && childConnectionId
+        viewerHost && childConnectionId
           ? () => {
               onNavigate()
-              viewer.open({ kind: "unboundDelegation", childConnectionId })
+              if (
+                conversationId != null &&
+                tryOpenTeamViewerFromDelegation(conversationId, {
+                  delegationId: childConnectionId,
+                })
+              ) {
+                return
+              }
+              viewerHost.open({ kind: "unboundDelegation", childConnectionId })
             }
           : null
       }
@@ -492,6 +529,7 @@ function BoundDelegationRunRow({
   onNavigate: () => void
 }) {
   const viewerHost = useSessionViewerHost()
+  const conversationId = viewerHost?.parentConversationId ?? null
   const source = useMemo<DelegationCardSource>(
     () => ({
       parentToolUseId: binding.parentToolUseId,
@@ -520,12 +558,21 @@ function BoundDelegationRunRow({
   )
   // The viewer lives on the transcript (`SessionViewerHost`), so it outlasts
   // this row — which goes as soon as the list closes.
-  return viewerHost && childConversationId != null ? (
+  return viewerHost &&
+    (childConversationId != null || conversationId != null) ? (
     <button
       type="button"
       onClick={() => {
         onNavigate()
-        viewerHost.open({ kind: "delegation", source })
+        if (
+          conversationId != null &&
+          tryOpenTeamViewerFromDelegation(conversationId, {
+            delegationId: binding.parentToolUseId,
+          })
+        ) {
+          return
+        }
+        viewerHost?.open({ kind: "delegation", source })
       }}
       className={cn(
         RUN_ROW_BOX,

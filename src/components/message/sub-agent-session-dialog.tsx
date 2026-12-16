@@ -84,6 +84,14 @@ interface Props {
   /** Drawn at the header's end, before the close button (a way out of the
    *  drawer, such as opening the conversation as a tab). */
   headerActions?: ReactNode
+  /** 团队抽屉按任务 ID 通知；原委派继续从子会话详情取 ID。 */
+  notificationTaskId?: string | null
+  /** 抽屉内切换目标时也重置拖宽。 */
+  resizeResetKey?: string | number | null
+  /** 团队消息时间线，插在真实转录上方。 */
+  aboveTranscript?: ReactNode
+  /** 团队私信输入区，插在真实转录下方。 */
+  composer?: ReactNode
 }
 
 export function SubAgentSessionDialog({
@@ -94,6 +102,10 @@ export function SubAgentSessionDialog({
   identity,
   kickoffTask,
   headerActions,
+  notificationTaskId,
+  resizeResetKey,
+  aboveTranscript,
+  composer,
 }: Props) {
   const t = useTranslations("Folder.chat.delegation")
   // 弹框宽度只在本次打开期间临时生效：每次打开（或换一个子会话）都回到
@@ -107,7 +119,8 @@ export function SubAgentSessionDialog({
   const { detail } = useConversationDetail(childConversationId, {
     enabled: false,
   })
-  const taskId = detail?.summary.delegation_call_id ?? null
+  const taskId =
+    notificationTaskId ?? detail?.summary.delegation_call_id ?? null
   const connection = useConnectionStateById(open ? childConnectionId : null)
   const modelLabel = useModelLabels(connection?.agentType ?? identity.agentType)
   // 只读子会话实际返回的配置，不使用助手当前的默认配置替代运行值。
@@ -173,7 +186,7 @@ export function SubAgentSessionDialog({
         <SidePanelResizeHandle
           panelRef={panelRef}
           open={open}
-          resetKey={childConversationId}
+          resetKey={resizeResetKey ?? childConversationId}
         />
         <DrawerTitle className="sr-only">{t("detailTitle")}</DrawerTitle>
         <DrawerDescription className="sr-only">
@@ -224,12 +237,14 @@ export function SubAgentSessionDialog({
               ) : null}
               {headerActions}
             </div>
+            {aboveTranscript}
             <LiveTranscriptView
               conversationId={childConversationId}
               connectionId={childConnectionId}
               agentType={identity.agentType}
               kickoffText={kickoffTask}
             />
+            {composer}
           </div>
         ) : null}
       </DrawerContent>
