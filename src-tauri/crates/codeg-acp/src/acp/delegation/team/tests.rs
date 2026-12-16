@@ -1,10 +1,11 @@
 use super::*;
 use crate::acp::delegation::{
     assistants::{AssistantLookup, DelegatableAssistant},
-    broker::{DbDepthLookup, DelegationConfig},
-    spawner::mock::MockSpawner,
+    broker::{DbChildStatusLookup, DbDepthLookup, DelegationConfig},
+    spawner::{mock::MockSpawner, DelegationLink},
     types::AgentDelegationDefaults,
 };
+use crate::db::service::conversation_service;
 use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
 use crate::models::personal_agent_bots::BotAvatar;
 use crate::models::AgentType;
@@ -365,6 +366,110 @@ async fn submission_is_recorded_before_dispatch_and_cannot_be_repeated() {
     assert!(admit_prompt(&b, 42, "parent", &a.id, "second")
         .await
         .is_err());
+
+    // 编号已落盘，尚未创建子会话就重启。必须允许用户重试，但不能自行重发。
+    let mut saved: Session = read(&db.conn, &session_key(42)).await.unwrap();
+    let run = saved.run.as_mut().unwrap();
+    let mut interrupted = run.attempts[0].clone();
+    scheduler::recover(&b, 42, "parent", &mut interrupted)
+        .await
+        .unwrap();
+    assert_eq!(interrupted.status, Phase::Failed);
+    run.attempts[0] = interrupted.clone();
+    scheduler::finish(run, &interrupted, false);
+    assert_eq!(run.tasks["T1"], Task::Blocked);
+    assert!(run.reserve().is_empty());
+    run.task_action("user", "retry", "T1", None).unwrap();
+    assert_ne!(run.reserve()[0].id, a.id);
+}
+
+async fn after_workers(broker: &DelegationBroker, cid: i32) -> Run {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !broker.teams.workers.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("取消或失联对账未退出");
+    let s: Session = read(db(broker).unwrap(), &session_key(cid)).await.unwrap();
+    s.run.unwrap()
+}
+
+#[tokio::test]
+async fn restart_reconciles_missing_connections_and_unconfirmed_cancellation() {
+    let db = Arc::new(fresh_in_memory_db().await);
+    let mock = Arc::new(MockSpawner::new());
+    let broker = DelegationBroker::new(mock.clone(), Arc::new(DbDepthLookup { db: db.clone() }))
+        .with_remote_db(db.clone())
+        .with_status_lookup(Arc::new(DbChildStatusLookup { db: db.clone() }));
+    let folder = seed_folder(&db, "/project").await;
+    let cid = seed_conversation(&db, folder, AgentType::Codex).await;
+    let mut r = run();
+    r.plan.tasks.truncate(1);
+    r.tasks.retain(|key, _| key == "T1");
+    let attempt = r.reserve().remove(0).id;
+    let child = conversation_service::create_with_delegation(
+        &db.conn,
+        folder,
+        AgentType::Codex,
+        None,
+        None,
+        Some(DelegationLink {
+            parent_conversation_id: cid,
+            parent_tool_use_id: attempt.clone(),
+            delegation_call_id: "call".into(),
+            assistant: None,
+        }),
+    )
+    .await
+    .unwrap();
+    r.next.insert("T1".into(), 1);
+    let cancel = json!({"op":"cancel","runId":r.id,"revision":r.revision,"conversationId":cid,"operationId":id()});
+    let get = json!({"op":"get","conversationId":cid});
+    let saved = Session {
+        run: Some(r),
+        connection: "parent".into(),
+        ..Default::default()
+    };
+    write(&db.conn, &session_key(cid), &saved).await.unwrap();
+    user(&broker, get.clone()).await.unwrap();
+    let mut lost = after_workers(&broker, cid).await;
+    assert_eq!(lost.attempts[0].child_conversation_id, Some(child.id));
+    assert_eq!(lost.attempts[0].delegation_id.as_deref(), Some("call"));
+    assert_eq!(lost.attempts[0].status, Phase::Uncertain);
+    assert!(lost.next.is_empty());
+    assert!(lost.task_action("user", "retry", "T1", None).is_err());
+    assert!(scheduler::confirm_stopped(&broker, &mut lost, "T1", "old")
+        .await
+        .is_err());
+    scheduler::confirm_stopped(&broker, &mut lost, "T1", &attempt)
+        .await
+        .unwrap();
+    assert!(!lost.active());
+    assert!(lost.reserve().is_empty());
+    lost.task_action("user", "retry", "T1", None).unwrap();
+
+    // 重启后第一条命令就是取消。活连接不在新 broker 的运行表中，取消只能返回 Running。
+    mock.mark_conversation_live(child.id).await;
+    write(&db.conn, &session_key(cid), &saved).await.unwrap();
+    user(&broker, cancel).await.unwrap();
+    let mut canceled = after_workers(&broker, cid).await;
+    assert_eq!(canceled.status, Status::Canceled);
+    assert_eq!(canceled.attempts[0].status, Phase::Uncertain);
+    assert!(
+        scheduler::confirm_stopped(&broker, &mut canceled, "T1", &attempt)
+            .await
+            .is_err()
+    );
+    user(&broker, get).await.unwrap();
+    let mut reopened = after_workers(&broker, cid).await;
+    assert_eq!(reopened.events.len(), canceled.events.len());
+    mock.live_conversations.lock().await.clear();
+    scheduler::confirm_stopped(&broker, &mut reopened, "T1", &attempt)
+        .await
+        .unwrap();
+    assert!(!reopened.active());
+    assert!(mock.send_args.lock().await.is_empty());
 }
 
 #[tokio::test]

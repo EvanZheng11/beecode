@@ -1011,6 +1011,19 @@ fn report_err(
     report_from_outcome(None, Some(agent_type), &outcome, None)
 }
 
+fn team_send_error(
+    call_id: String,
+    prompt_boundary: &OnceLock<u64>,
+    mut report: DelegationTaskReport,
+) -> DelegationTaskReport {
+    // manager 在同一临界区设置边界并入队；入队后的错误不能证明任务未执行。
+    report.task_id = Some(call_id);
+    if prompt_boundary.get().is_some() {
+        report.status = TaskStatus::Unknown;
+    }
+    report
+}
+
 fn team_setup_report(
     agent_type: AgentType,
     error: super::spawner::TeamSetupError,
@@ -1419,7 +1432,11 @@ fn db_report(task_id: &str, rec: &ChildStatusRecord, stranded: bool) -> Delegati
     };
     DelegationTaskReport {
         task_id: Some(task_id.to_string()),
-        status: rec.status,
+        status: if stranded {
+            TaskStatus::Unknown
+        } else {
+            rec.status
+        },
         child_conversation_id: Some(rec.child_conversation_id),
         agent_type: Some(rec.agent_type),
         text: None,
@@ -3630,6 +3647,23 @@ impl DelegationBroker {
             .with_assistant(identity.as_ref())
     }
 
+    pub(super) async fn team_call_live(&self, call: Option<&str>, child: Option<i32>) -> bool {
+        if let Some(id) = call {
+            let inner = self.pending.inner.lock().await;
+            if inner.running.contains_key(id)
+                || inner.setups.contains_key(id)
+                || inner.resuming.contains(id)
+                || inner.teardown_pending.contains(id)
+            {
+                return true;
+            }
+        }
+        match child {
+            Some(id) => self.spawner.has_live_connection_for_conversation(id).await,
+            None => false,
+        }
+    }
+
     pub(super) async fn team_selection(
         &self,
         conversation_id: i32,
@@ -4057,11 +4091,15 @@ impl DelegationBroker {
                     inner.deregister_inflight(inflight_id);
                 }
                 let _ = self.spawner.disconnect(&child_connection_id).await;
-                return report_err(
+                let report = report_err(
                     req.agent_type,
                     DelegationError::SpawnFailed(e.to_string()),
                     None,
                 );
+                if team_launch {
+                    return team_send_error(call_id, &prompt_boundary, report);
+                }
+                return report;
             }
         };
 
@@ -8041,6 +8079,25 @@ mod tests {
     }
 
     // -- Task 4.5: error paths ---------------------------------------------
+
+    #[test]
+    fn team_send_error_depends_on_the_enqueue_boundary() {
+        let boundary = OnceLock::new();
+        let failure = || {
+            report_err(
+                AgentType::Codex,
+                DelegationError::SpawnFailed("断开".into()),
+                None,
+            )
+        };
+        let refused = team_send_error("call".into(), &boundary, failure());
+        assert_eq!(refused.status, TaskStatus::Failed);
+        assert_eq!(refused.task_id.as_deref(), Some("call"));
+        boundary.set(0).unwrap();
+        let unknown = team_send_error("call".into(), &boundary, failure());
+        assert_eq!(unknown.status, TaskStatus::Unknown);
+        assert_eq!(unknown.task_id.as_deref(), Some("call"));
+    }
 
     #[tokio::test]
     async fn team_candidate_rejection_disconnects_without_sending_the_task() {
@@ -13390,13 +13447,15 @@ mod tests {
         let report = broker
             .get_task_status("parent-conn", Some(1), "task-1", StatusWait::Immediate)
             .await;
-        assert_eq!(report.status, TaskStatus::Running);
+        assert_eq!(report.status, TaskStatus::Unknown);
+        assert_eq!(report.child_conversation_id, Some(42));
         assert_eq!(report.message.as_deref(), Some(RESUME_HINT));
         // The same row while the user drives the child in a tab: not stranded.
         mock.mark_conversation_live(42).await;
         let report = broker
             .get_task_status("parent-conn", Some(1), "task-1", StatusWait::Immediate)
             .await;
+        assert_eq!(report.status, TaskStatus::Running);
         assert!(!report.message.unwrap().contains("resume_delegation"));
 
         // Finished work is not offered a resume.
