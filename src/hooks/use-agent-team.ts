@@ -72,6 +72,7 @@ function storeFor(conversationId: number): TeamStore {
       queue: Promise.resolve(),
       pending: 0,
       loadStarted: false,
+      pollTimer: null,
       pollInFlight: false,
       snapshotSeq: 0,
     }
@@ -258,6 +259,13 @@ export function useAgentTeam(
     snapshot: state.snapshot,
     act,
     busy: state.busy,
-    error: state.error == null ? null : toLocalizedErrorMessage(state.error, t),
+    error:
+      state.error == null
+        ? null
+        : toLocalizedErrorMessage(state.error, (key, params) =>
+            key === "requestFailed"
+              ? t("requestFailed", { error: params?.error ?? "" })
+              : key
+          ),
   }
 }

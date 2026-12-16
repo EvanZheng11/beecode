@@ -22,7 +22,11 @@ interface TeamCardsProps {
   onAction: OnAction
 }
 
-function StatusChip({ status }: { status: string }) {
+function StatusChip({
+  status,
+}: {
+  status: TeamRun["status"] | TeamRun["tasks"][string] | "proposed"
+}) {
   const t = useTranslations("TeamPlan")
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">

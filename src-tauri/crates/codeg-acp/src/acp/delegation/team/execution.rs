@@ -17,13 +17,12 @@ pub(super) async fn launch(
     strict: bool,
     read_only: bool,
 ) -> Result<DelegationTaskReport, String> {
-    // ACP 模式无法统一约束子进程、工具调用和外部写入，必须在启动前拒绝。
-    require_supported_access(read_only)?;
     if attempt_id.trim().is_empty() || dir.trim().is_empty() || prompt.trim().is_empty() {
         return Err("team_invalid_execution: 执行编号、工作目录和任务正文不能为空".into());
     }
     let agent_type = AgentType::from_wire(&candidate.agent)
         .ok_or_else(|| format!("team_invalid_agent: 未知工具 {}", candidate.agent))?;
+    require_supported_access(agent_type, read_only)?;
     let assistant = if let Some(uid) = &member.bot {
         let (original_agent, mut assistant) = broker
             .resolve_bot(uid)
@@ -57,6 +56,7 @@ pub(super) async fn launch(
         asked: Some(asked),
     };
     let options = TeamLaunchOptions {
+        read_only,
         model: candidate.model.clone(),
         effort: candidate.effort.clone(),
         config_values: candidate.config_values.clone().unwrap_or_default(),
@@ -65,8 +65,8 @@ pub(super) async fn launch(
     Ok(broker.start_team_delegation(req, options).await)
 }
 
-fn require_supported_access(read_only: bool) -> Result<(), String> {
-    if read_only {
+fn require_supported_access(agent: AgentType, read_only: bool) -> Result<(), String> {
+    if read_only && agent != AgentType::ClaudeCode {
         return Err("team_read_only_unsupported: 当前委派运行时无法强制只读".into());
     }
     Ok(())
@@ -104,11 +104,12 @@ mod tests {
     use crate::acp::delegation::types::AgentDelegationDefaults;
 
     #[test]
-    fn read_only_is_rejected_by_the_launcher() {
-        assert!(require_supported_access(true)
+    fn read_only_requires_a_dedicated_tool_allowlist() {
+        assert!(require_supported_access(AgentType::ClaudeCode, true).is_ok());
+        assert!(require_supported_access(AgentType::Codex, true)
             .unwrap_err()
             .starts_with("team_read_only_unsupported:"));
-        assert!(require_supported_access(false).is_ok());
+        assert!(require_supported_access(AgentType::Codex, false).is_ok());
     }
 
     #[test]

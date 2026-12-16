@@ -30,8 +30,17 @@ pub enum SpawnerError {
     Cancel(String),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchAccess {
+    #[default]
+    Ordinary,
+    TeamRead,
+    TeamWrite,
+}
+
 #[derive(Debug)]
 pub struct TeamLaunchOptions {
+    pub read_only: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub config_values: BTreeMap<String, String>,
@@ -112,7 +121,7 @@ pub trait ConnectionSpawner: Send + Sync {
     /// without leaking those types into the broker. If `working_dir` is
     /// `None`, the impl may fall back to the parent connection's `working_dir`.
     ///
-    /// `team_member` restricts the BeeCode companion to team communication.
+    /// 团队成员只能使用团队通信令牌，读取任务额外限制宿主和工具。
     ///
     /// Returns the new connection id (codeg-internal UUID, not the ACP
     /// session id assigned by the agent).
@@ -123,7 +132,7 @@ pub trait ConnectionSpawner: Send + Sync {
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
-        team_member: bool,
+        access: LaunchAccess,
     ) -> Result<String, SpawnerError>;
 
     async fn check_team_parent(
@@ -276,7 +285,7 @@ pub mod mock {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct SpawnCallArgs {
-        pub team_member: bool,
+        pub access: LaunchAccess,
         pub parent_connection_id: String,
         pub agent_type: AgentType,
         pub working_dir: Option<String>,
@@ -384,10 +393,10 @@ pub mod mock {
             working_dir: Option<String>,
             preferred_mode_id: Option<String>,
             preferred_config_values: BTreeMap<String, String>,
-            team_member: bool,
+            access: LaunchAccess,
         ) -> Result<String, SpawnerError> {
             self.spawn_args.lock().await.push(SpawnCallArgs {
-                team_member,
+                access,
                 parent_connection_id: parent_connection_id.to_string(),
                 agent_type,
                 working_dir,
@@ -471,21 +480,22 @@ pub mod mock {
             preferred_mode_id: Option<String>,
             preferred_config_values: BTreeMap<String, String>,
         ) -> Result<ResumedSpawn, SpawnerError> {
-            self.resume_spawn_args.lock().await.push(ResumeSpawnCallArgs {
-                parent_connection_id: parent_connection_id.to_string(),
-                agent_type,
-                working_dir,
-                external_session_id: external_session_id.to_string(),
-                preferred_mode_id,
-                preferred_config_values,
-            });
+            self.resume_spawn_args
+                .lock()
+                .await
+                .push(ResumeSpawnCallArgs {
+                    parent_connection_id: parent_connection_id.to_string(),
+                    agent_type,
+                    working_dir,
+                    external_session_id: external_session_id.to_string(),
+                    preferred_mode_id,
+                    preferred_config_values,
+                });
             self.resume_spawn_results
                 .lock()
                 .await
                 .pop_front()
-                .unwrap_or_else(|| {
-                    Err(SpawnerError::Spawn("no queued resume spawn result".into()))
-                })
+                .unwrap_or_else(|| Err(SpawnerError::Spawn("no queued resume spawn result".into())))
         }
 
         async fn send_resume_prompt(
@@ -564,7 +574,7 @@ pub mod mock {
                     Some("/tmp".into()),
                     None,
                     BTreeMap::new(),
-                    false,
+                    LaunchAccess::Ordinary,
                 )
                 .await
                 .unwrap();
@@ -576,7 +586,7 @@ pub mod mock {
                     None,
                     None,
                     BTreeMap::new(),
-                    false,
+                    LaunchAccess::Ordinary,
                 )
                 .await
                 .unwrap_err();
@@ -593,7 +603,7 @@ pub mod mock {
                     None,
                     None,
                     BTreeMap::new(),
-                    false,
+                    LaunchAccess::Ordinary,
                 )
                 .await
                 .unwrap_err();
@@ -615,7 +625,7 @@ pub mod mock {
                 Some("/work".into()),
                 Some("auto".into()),
                 cfg.clone(),
-                false,
+                LaunchAccess::Ordinary,
             )
             .await
             .unwrap();

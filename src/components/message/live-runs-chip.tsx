@@ -383,18 +383,16 @@ function SubAgentCardRunRow({
   // launch call's drawer, which follows the parent's live stream.
   const onOpen = useMemo(() => {
     if (!viewerHost) return null
-    if (
-      conversationId != null &&
-      tryOpenTeamViewerFromDelegation(conversationId, {
-        delegationId: part.toolCallId,
-      })
-    ) {
-      onNavigate()
-      return
-    }
     if (openChildSession) {
       return () => {
         onNavigate()
+        if (
+          conversationId != null &&
+          tryOpenTeamViewerFromDelegation(conversationId, {
+            delegationId: part.toolCallId,
+          })
+        )
+          return
         openChildSession()
       }
     }
