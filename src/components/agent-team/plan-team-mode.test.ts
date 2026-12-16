@@ -15,7 +15,11 @@ describe("Agent Team composer instruction", () => {
     expect(TEAM_COLLABORATION_INSTRUCTION).toContain("op=inbox")
     expect(TEAM_COLLABORATION_INSTRUCTION).not.toContain("op=get")
     expect(TEAM_COLLABORATION_INSTRUCTION).toContain("op=send")
-    expect(TEAM_COLLABORATION_INSTRUCTION).toContain("accept(taskId)")
+    expect(TEAM_COLLABORATION_INSTRUCTION).toContain(
+      "accept(taskId,runId,revision,attemptId,operationId)"
+    )
+    expect(TEAM_COLLABORATION_INSTRUCTION).toContain("只在原样重试时复用")
+    expect(TEAM_COLLABORATION_INSTRUCTION).toContain("重新读状态并审阅证据")
     expect(TEAM_COLLABORATION_INSTRUCTION).toContain("dispute(taskId,a,b)")
     expect(TEAM_COLLABORATION_INSTRUCTION).toContain(
       "decide(disputeId,decision)"
