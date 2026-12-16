@@ -500,13 +500,6 @@ export function ComputerWindowPicker({
   } = useComputerStatus(open && computerAvailable())
   const autoShareAll = status?.autoShareAll === true
   const autoSharePaused = status?.autoSharePaused === true
-  const autoSharing = autoShareAll && !autoSharePaused
-  /** 长期应用授权作为手动模式的子集；自动共享优先，暂停时同样暂停。 */
-  const rememberedActive =
-    !autoShareAll &&
-    !autoSharePaused &&
-    status?.enabled !== false &&
-    rememberedApps.length > 0
   const rememberedByKey = new Map(
     rememberedApps.map((app): [string, RememberedApp] => [app.key, app])
   )
@@ -518,6 +511,16 @@ export function ComputerWindowPicker({
    *  application goes with it. */
   const screenLevel: GrantLevel = sharedScreen?.level ?? "none"
   const screenShared = screenLevel !== "none"
+  /** 自动共享处于配置生效态；整屏共享优先时不再作为当前生效模式。 */
+  const autoShareConfigured = autoShareAll && !autoSharePaused
+  const autoSharing = autoShareConfigured && !screenShared
+  /** 长期应用授权作为手动模式的子集；自动共享或整屏优先，暂停时同样暂停。 */
+  const rememberedActive =
+    !autoShareAll &&
+    !autoSharePaused &&
+    !screenShared &&
+    status?.enabled !== false &&
+    rememberedApps.length > 0
   const screenOffered = !!status?.screenOffered || screenShared
   /** 当前真正生效的长期应用授权（以后端回报的 remembered 与实际级别为准，
    *  不凭已保存名单判断，应用被替换后旧记住不再生效）。 */
@@ -578,7 +581,7 @@ export function ComputerWindowPicker({
         !!w.notGrantable
     ) ?? []
   const sharedCount = shareable.filter((w) => levelOf(w) !== "none").length
-  const anyShared = sharedCount > 0
+  const anyShared = sharedCount > 0 || screenShared
   /** The shareable windows by application, in the list's order. */
   const groups: AppGroup[] = []
   for (const w of shareable) {
@@ -637,7 +640,11 @@ export function ComputerWindowPicker({
     setError(null)
     setNotice(null)
     try {
-      if (autoSharing || rememberedActive) {
+      if (
+        autoShareAll ||
+        rememberedActive ||
+        (screenShared && rememberedApps.length > 0)
+      ) {
         await computerStop()
         setComputerSharedSince([], mark)
         await refreshStatus()
@@ -684,6 +691,10 @@ export function ComputerWindowPicker({
     setError(null)
     try {
       setComputerStateSince(await computerShareScreen(next), mark)
+      // 不共享整屏会暂停此前的自动/长期授权，刷新状态以显示暂停与恢复入口。
+      if (next === "none" && (autoShareAll || rememberedApps.length > 0)) {
+        await refreshStatus()
+      }
     } catch (e) {
       setError(toErrorMessage(e))
     } finally {
@@ -749,7 +760,7 @@ export function ComputerWindowPicker({
   }
 
   const resumeRemembered = async () => {
-    if (status?.autoShareEpoch === undefined) return
+    if (screenShared || status?.autoShareEpoch === undefined) return
     setResuming(true)
     setError(null)
     setNotice(null)
@@ -769,7 +780,10 @@ export function ComputerWindowPicker({
   const rememberedPausedNotice =
     autoSharePaused && !autoShareAll && rememberedApps.length > 0
   const rememberedSavedNotice =
-    autoShareAll && !autoSharePaused && rememberedApps.length > 0
+    autoShareAll &&
+    !autoSharePaused &&
+    !screenShared &&
+    rememberedApps.length > 0
   const rememberedActiveNotice =
     rememberedActive && rememberedApps.length > 0 && !autoSharing
 
@@ -934,11 +948,14 @@ export function ComputerWindowPicker({
                     disabled={
                       resuming ||
                       changing ||
+                      screenShared ||
                       status?.autoShareEpoch === undefined
                     }
                     onClick={() => void resumeRemembered()}
                   >
-                    {t("rememberResume")}
+                    {autoShareAll
+                      ? tComputer("autoShare.resume")
+                      : t("rememberResume")}
                   </Button>
                 )}
               </div>

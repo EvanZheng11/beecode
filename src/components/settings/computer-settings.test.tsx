@@ -56,6 +56,10 @@ vi.mock("@/lib/platform", () => ({
 }))
 
 import { ComputerSettingsSection } from "./computer-settings"
+import {
+  resetComputerStoreForTest,
+  setComputerShared,
+} from "@/lib/computer/computer-store"
 import { subscribe } from "@/lib/platform"
 import enMessages from "@/i18n/messages/en.json"
 import { toast } from "sonner"
@@ -133,6 +137,7 @@ beforeEach(() => {
   stateSubscription = undefined
   vi.clearAllMocks()
   handlers.clear()
+  resetComputerStoreForTest()
   mockGet.mockResolvedValue(record())
   mockSet.mockImplementation(async (prefs) =>
     record({
@@ -651,6 +656,56 @@ describe("ComputerSettingsSection", () => {
     expect(
       screen.queryByRole("switch", { name: "Offer the entire screen" })
     ).toBeNull()
+  })
+
+  /** 新后端按操作机器回报 screenSupported：Linux X11 支持时显示整屏开关。 */
+  it("offers the entire screen on Linux when the host supports it", async () => {
+    platform.isLinux = true
+    mockGet.mockResolvedValue(record({ screenSupported: true }))
+    const { unmount } = mount()
+    const offer = await screen.findByRole("switch", {
+      name: "Offer the entire screen",
+    })
+    await waitFor(() => expect(offer).not.toBeDisabled())
+    fireEvent.click(offer)
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1))
+    expect(mockSet.mock.calls[0][0]).toEqual({ screenEnabled: true })
+    unmount()
+
+    mockGet.mockResolvedValue(record({ screenSupported: false }))
+    mount()
+    await screen.findByRole("switch", { name: "Let agents use the clipboard" })
+    expect(
+      screen.queryByRole("switch", { name: "Offer the entire screen" })
+    ).toBeNull()
+  })
+
+  /** 整屏共享优先时，暂停的自动共享不能用恢复按钮意外抢占整屏。 */
+  it("keeps resume disabled while the entire screen is shared", async () => {
+    mockGet.mockResolvedValue(record({ autoShareAll: true }))
+    mockStatus.mockResolvedValue({
+      enabled: true,
+      platform: "linux",
+      verifiedPlatform: true,
+      backend: { state: "ready", driverVersion: "0.28.2" },
+      shared: [],
+      autoShareAll: true,
+      autoSharePaused: true,
+      autoShareEpoch: 4,
+      screenOffered: true,
+    })
+    setComputerShared([], [], {
+      level: "read",
+      grantedAt: 1,
+      lastUsedAt: 1,
+      windows: 0,
+    })
+    mount()
+    const resume = await screen.findByRole("button", {
+      name: "Resume auto-share",
+    })
+    expect(resume).toBeDisabled()
   })
 
   /** A default of the front chosen before shows as Background while the

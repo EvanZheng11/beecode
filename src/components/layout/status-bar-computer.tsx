@@ -271,6 +271,13 @@ function ComputerPopover({
     const mark = computerStoreMark()
     try {
       setComputerStateSince(await computerShareScreen(level), mark)
+      // 不共享整屏会暂停此前的自动/长期授权，刷新状态以显示暂停与恢复入口。
+      if (
+        level === "none" &&
+        (status?.autoShareAll === true || rememberedApps.length > 0)
+      ) {
+        await refresh()
+      }
     } catch (e) {
       setError(toErrorMessage(e))
     }
@@ -291,7 +298,7 @@ function ComputerPopover({
   }
 
   const resumeAutoShare = async () => {
-    if (status?.autoShareEpoch === undefined) return
+    if (screenShared || status?.autoShareEpoch === undefined) return
     setResuming(true)
     setError(null)
     try {
@@ -317,10 +324,12 @@ function ComputerPopover({
   const permissions = status?.permissions
   const autoShareAll = status?.autoShareAll === true
   const autoSharePaused = status?.autoSharePaused === true
-  const autoShareActive = autoShareAll && !autoSharePaused
+  const screenShared = sharedScreen !== null && sharedScreen.level !== "none"
+  const autoShareActive = autoShareAll && !autoSharePaused && !screenShared
   const rememberedActive =
     !autoShareAll &&
     !autoSharePaused &&
+    !screenShared &&
     status?.enabled !== false &&
     rememberedApps.length > 0
   const development = liveBackend?.peer === "development"
@@ -415,7 +424,11 @@ function ComputerPopover({
                   size="xs"
                   variant="outline"
                   className="w-full"
-                  disabled={resuming || status?.autoShareEpoch === undefined}
+                  disabled={
+                    resuming ||
+                    screenShared ||
+                    status?.autoShareEpoch === undefined
+                  }
                   onClick={() => void resumeAutoShare()}
                 >
                   {autoShareAll

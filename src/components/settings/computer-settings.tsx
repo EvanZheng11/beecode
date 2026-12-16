@@ -108,6 +108,7 @@ import {
   stopShortcutProblem,
   type StopShortcutProblem,
 } from "@/lib/computer/stop-shortcut"
+import { useComputerStore } from "@/lib/computer/computer-store"
 import {
   COMPUTER_TOOLS_SETTINGS_CHANGED_EVENT,
   type ComputerDelivery,
@@ -232,6 +233,8 @@ export function ComputerSettingsSection() {
   const [rememberedBusy, setRememberedBusy] = useState<string | null>(null)
   /** The default blocklist as this platform names it. */
   const [defaults, setDefaults] = useState<DefaultBlock[]>([])
+  /** 后端回报的操作机器是否支持整屏共享；旧版省略时为 null，按平台回退。 */
+  const [screenSupported, setScreenSupported] = useState<boolean | null>(null)
   // Read by the subscription below, which is set up once.
   const valuesRef = useRef(values)
   const baselineRef = useRef(baseline)
@@ -256,6 +259,7 @@ export function ComputerSettingsSection() {
         setEnabled(settings.enabled)
         setAutoShareAll(settings.autoShareAll ?? false)
         setRememberedApps(settings.rememberedApps ?? [])
+        setScreenSupported(settings.screenSupported ?? null)
       }
       setDefaults(settings.blocklistDefaults)
       setLoaded(true)
@@ -340,6 +344,7 @@ export function ComputerSettingsSection() {
         setEnabled(remote.enabled)
         setAutoShareAll(remote.autoShareAll ?? false)
         setRememberedApps(remote.rememberedApps ?? [])
+        setScreenSupported(remote.screenSupported ?? null)
         setDefaults(remote.blocklistDefaults)
         setLoaded(true)
         setLoadError(null)
@@ -387,6 +392,11 @@ export function ComputerSettingsSection() {
     desktopHere && enabled && (autoShareAll || rememberedApps.length > 0)
   )
   const autoSharePaused = runtimeStatus?.autoSharePaused === true
+  const { sharedScreen } = useComputerStore()
+  /** 整屏共享优先于自动与长期授权；暂停恢复在整屏共享期间不可用。 */
+  const screenShared =
+    (sharedScreen?.level ?? "none") !== "none" ||
+    runtimeStatus?.shared.some((w) => w.wholeScreen) === true
 
   const applyAutoShareAll = useCallback(
     async (next: boolean) => {
@@ -410,7 +420,7 @@ export function ComputerSettingsSection() {
 
   const resumeAutoShare = useCallback(
     async (remembered = false) => {
-      if (runtimeStatus?.autoShareEpoch === undefined) return
+      if (screenShared || runtimeStatus?.autoShareEpoch === undefined) return
       setAutoShareBusy(true)
       try {
         await computerResumeAutoShare(runtimeStatus.autoShareEpoch)
@@ -429,7 +439,7 @@ export function ComputerSettingsSection() {
         setAutoShareBusy(false)
       }
     },
-    [refreshStatus, runtimeStatus, t]
+    [refreshStatus, runtimeStatus, screenShared, t]
   )
 
   const stopAutoShare = useCallback(async () => {
@@ -450,6 +460,8 @@ export function ComputerSettingsSection() {
   const isLinux = desktopHere
     ? localLinux
     : computerServerPlatform() === "linux"
+  /** 新后端按操作机器回报；旧版省略字段时保持原有平台判断。 */
+  const canOfferScreen = screenSupported ?? !isLinux
 
   const forgetRemembered = useCallback(
     async (app: RememberedApp) => {
@@ -503,6 +515,7 @@ export function ComputerSettingsSection() {
       setBaseline(latest)
       if (remoteGenRef.current === gen) {
         setRememberedApps(applied.rememberedApps ?? [])
+        setScreenSupported(applied.screenSupported ?? null)
       }
       toast.success(t("saved"))
     } catch (e) {
@@ -586,6 +599,7 @@ export function ComputerSettingsSection() {
                     variant="outline"
                     disabled={
                       autoShareBusy ||
+                      screenShared ||
                       runtimeStatus?.autoShareEpoch === undefined
                     }
                     onClick={() => void resumeAutoShare()}
@@ -594,7 +608,7 @@ export function ComputerSettingsSection() {
                   </Button>
                 </div>
               )}
-              {autoShareAll && enabled && !autoSharePaused && (
+              {autoShareAll && enabled && !autoSharePaused && !screenShared && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary-soft px-3 py-2 text-xs text-primary-text">
                   <span className="min-w-0 flex-1">
                     {t("autoShareAll.activeNotice")}
@@ -719,6 +733,7 @@ export function ComputerSettingsSection() {
                       variant="outline"
                       disabled={
                         autoShareBusy ||
+                        screenShared ||
                         runtimeStatus?.autoShareEpoch === undefined
                       }
                       onClick={() => void resumeAutoShare(true)}
@@ -730,7 +745,8 @@ export function ComputerSettingsSection() {
               {rememberedApps.length > 0 &&
                 enabled &&
                 !autoSharePaused &&
-                !autoShareAll && (
+                !autoShareAll &&
+                !screenShared && (
                   <p className="rounded-lg border border-primary/20 bg-primary-soft px-3 py-2 text-xs text-primary-text">
                     {t("rememberedApps.activeNotice")}
                   </p>
@@ -738,7 +754,8 @@ export function ComputerSettingsSection() {
               {rememberedApps.length > 0 &&
                 enabled &&
                 !autoSharePaused &&
-                autoShareAll && (
+                autoShareAll &&
+                !screenShared && (
                   <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     {t("rememberedApps.savedNotice")}
                   </p>
@@ -914,7 +931,7 @@ export function ComputerSettingsSection() {
               />
             }
           />
-          {!isLinux && (
+          {canOfferScreen && (
             <SettingRow
               icon={ScreenShare}
               title={t("screen.label")}

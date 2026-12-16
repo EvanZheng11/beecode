@@ -104,8 +104,9 @@ export interface ComputerStatus {
   permissions?: PermissionReport
   codeg?: CodegTccStatus
   shared: SharedWindow[]
-  /** Whether the share picker offers the entire screen: macOS and Windows,
-   *  with its switch on in Settings. */
+  /** Whether the share picker offers the entire screen: a platform that can
+   *  share it (macOS, Windows, Linux X11), with its switch on in Settings.
+   *  自动共享开启时也为 true，便于直接选择整屏。 */
   screenOffered?: boolean
   /** 是否已在设置中开启「自动共享所有可用窗口」。 */
   autoShareAll?: boolean
@@ -242,6 +243,9 @@ export interface ComputerToolsSettings {
   /** Whether the share picker offers the entire screen. Off unless the
    *  person turned it on; turning it off ends the screen's sharing. */
   screenEnabled?: boolean
+  /** 当前操作的机器是否支持共享整个屏幕（如 Linux X11）。旧版后端省略时
+   *  前端按平台回退：Linux 隐藏，macOS/Windows 显示。 */
+  screenSupported?: boolean
   /** How an action goes when the agent does not say; `foreground` is in
    *  force only while `allowForeground` is on, and kept while it is off. */
   defaultDelivery: ComputerDelivery

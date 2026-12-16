@@ -613,6 +613,51 @@ describe("StatusBarComputer", () => {
     )
   })
 
+  /** 状态栏复用现有选择器直达整屏。 */
+  it("reaches the entire screen through the existing share picker", async () => {
+    api.computerStatus.mockResolvedValue(status({ screenOffered: true }))
+    api.computerListShareableWindows.mockResolvedValue([])
+    mount()
+    fireEvent.click(await screen.findByRole("button", { name: "Computer use" }))
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Share a window…" })
+    )
+    expect(
+      await screen.findByRole("group", {
+        name: "What agents may do with the entire screen",
+      })
+    ).toBeInTheDocument()
+  })
+
+  /** 整屏共享期间不能用暂停恢复意外抢占整屏。 */
+  it("keeps resume disabled while the entire screen is shared", async () => {
+    api.computerStatus.mockResolvedValue(
+      status({
+        autoShareAll: true,
+        autoSharePaused: true,
+        autoShareEpoch: 7,
+        screenOffered: true,
+      })
+    )
+    const sharedScreen = {
+      level: "read" as const,
+      grantedAt: 1,
+      lastUsedAt: 1,
+      windows: 0,
+    }
+    api.computerSharedState.mockResolvedValue({
+      shared: [],
+      apps: [],
+      screen: sharedScreen,
+    })
+    mount()
+    fireEvent.click(await screen.findByRole("button", { name: "Computer use" }))
+    const resume = await screen.findByRole("button", {
+      name: "Resume auto-share",
+    })
+    expect(resume).toBeDisabled()
+  })
+
   it("shows active long-term app permissions, locks their rows, and pauses them with Stop sharing", async () => {
     api.getComputerToolsSettings.mockResolvedValue({
       enabled: true,

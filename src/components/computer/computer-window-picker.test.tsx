@@ -252,6 +252,41 @@ describe("ComputerWindowPicker", () => {
     expect(screen.getByRole("button", { name: /Share all/ })).toBeDisabled()
   })
 
+  /** Linux X11 支持整屏：窗口列表为空时也能直接选择整屏并撤权。 */
+  it("shares and revokes the entire screen on Linux with no windows listed", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      platform: "linux",
+      screenOffered: true,
+    })
+    api.computerListShareableWindows.mockResolvedValue([])
+    api.computerShareScreen.mockResolvedValue({
+      shared: [],
+      apps: [],
+      screen: { level: "read", grantedAt: 0, lastUsedAt: 0, windows: 0 },
+    })
+    mount()
+    const card = within(
+      await screen.findByRole("group", {
+        name: "What agents may do with the entire screen",
+      })
+    )
+    await act(async () => {
+      fireEvent.click(card.getByRole("button", { name: "Read" }))
+    })
+    expect(api.computerShareScreen).toHaveBeenCalledWith("read")
+    expect(card.getByRole("button", { name: "Read" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+    api.computerShareScreen.mockResolvedValue({ shared: [], apps: [] })
+    await act(async () => {
+      fireEvent.click(card.getByRole("button", { name: "Off" }))
+    })
+    expect(api.computerShareScreen).toHaveBeenLastCalledWith("none")
+  })
+
   /** Where it is not offered — switched off, or on Linux — the screen is
    * not in the list. */
   it("offers the entire screen only where it is offered", async () => {
@@ -671,6 +706,86 @@ describe("ComputerWindowPicker auto-share mode", () => {
     fireEvent.click(stopBtn)
     await waitFor(() => expect(api.computerStop).toHaveBeenCalledTimes(1))
     expect(api.computerRevokeAll).not.toHaveBeenCalled()
+  })
+
+  /** 自动共享开启时仍可直接选择整屏；整屏优先，停止整屏后自动共享暂停等待恢复。 */
+  it("lets auto-share choose the entire screen, then pauses after it is revoked", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    const w1 = window("control")
+    setComputerShared([sharedOf(w1, "control")])
+    api.computerListShareableWindows.mockResolvedValue([w1])
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: true,
+      autoSharePaused: false,
+      screenOffered: true,
+    })
+    api.computerShareScreen.mockResolvedValue({
+      shared: [],
+      apps: [],
+      screen: { level: "control", grantedAt: 0, lastUsedAt: 0, windows: 0 },
+    })
+    mount()
+    const card = within(
+      await screen.findByRole("group", {
+        name: "What agents may do with the entire screen",
+      })
+    )
+    expect(card.getByRole("button", { name: "Act" })).toBeEnabled()
+    await act(async () => {
+      fireEvent.click(card.getByRole("button", { name: "Act" }))
+    })
+    expect(api.computerShareScreen).toHaveBeenCalledWith("control")
+    expect(
+      screen.queryByText(/Auto-share all available windows is active/i)
+    ).toBeNull()
+
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: true,
+      autoSharePaused: true,
+      autoShareEpoch: 9,
+      screenOffered: true,
+    })
+    api.computerShareScreen.mockResolvedValue({ shared: [], apps: [] })
+    await act(async () => {
+      fireEvent.click(card.getByRole("button", { name: "Off" }))
+    })
+    expect(api.computerShareScreen).toHaveBeenLastCalledWith("none")
+    expect(
+      await screen.findByText(
+        /Auto-share all available windows is paused for this run/i
+      )
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole("button", { name: "Resume auto-share" })
+    ).toBeEnabled()
+  })
+
+  /** 整屏共享期间不能用暂停恢复意外抢占整屏。 */
+  it("blocks resuming paused auto-share while the entire screen is shared", async () => {
+    api.computerAvailable.mockReturnValue(true)
+    api.computerListShareableWindows.mockResolvedValue([window("none")])
+    api.computerStatus.mockResolvedValue({
+      ...status(true),
+      autoShareAll: true,
+      autoSharePaused: true,
+      autoShareEpoch: 5,
+      screenOffered: true,
+    })
+    setComputerShared([], [], {
+      level: "read",
+      grantedAt: 1,
+      lastUsedAt: 1,
+      windows: 0,
+    })
+    mount()
+    const resume = await screen.findByRole("button", {
+      name: "Resume auto-share",
+    })
+    expect(resume).toBeDisabled()
+    fireEvent.click(resume)
+    expect(api.computerResumeAutoShare).not.toHaveBeenCalled()
   })
 
   it("shows paused notice and keeps manual controls when auto-share is paused", async () => {
