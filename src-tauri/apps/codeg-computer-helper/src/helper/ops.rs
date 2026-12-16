@@ -637,7 +637,7 @@ fn shared_interpreter_cannot_supply_a_desktop_grant_key() {
 /// The driver's list of running applications (Linux, where it is read afresh
 /// on every call).
 #[cfg(not(any(target_os = "macos", windows)))]
-async fn driver_apps(driver: &DriverProc) -> Result<Vec<RawApp>, HelperError> {
+pub(super) async fn driver_apps(driver: &DriverProc) -> Result<Vec<RawApp>, HelperError> {
     let result = call(driver, "list_apps", json!({}), LIST_TIMEOUT).await?;
     parse_apps(structured("list_apps", &result)?)
 }

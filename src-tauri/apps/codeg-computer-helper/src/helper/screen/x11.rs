@@ -4,29 +4,57 @@ use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use codeg_protocol::computer::agent::{grantable, Blocklist};
+use codeg_protocol::computer::agent::{command_words, grantable, Blocklist};
 use codeg_protocol::computer::protocol::{HelperError, RawApp, ScreenRules};
 use codeg_protocol::computer::types::Rect;
 use x11rb::connection::Connection;
 use x11rb::protocol::res::{self, ClientIdMask, ClientIdSpec};
-use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt, MapState, Window, WindowClass};
+use x11rb::protocol::xproto::{Atom, ConnectionExt, MapState, Window, WindowClass};
 use x11rb::rust_connection::RustConnection;
 
-use super::super::x11win::local_connection_with_screen;
+use super::super::{ops, x11win::local_connection_with_screen, DriverProc};
 use super::ScreenWindow;
 use crate::procinfo::process_start;
 
-pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperError> {
-    let (conn, screen) = local_connection_with_screen().ok_or_else(|| {
-        HelperError::failed("A local X11 display is required for screen sharing.")
-    })?;
-    let root = conn.setup().roots[screen].root;
+pub(super) async fn windows(
+    driver: &DriverProc,
+    rules: &ScreenRules,
+) -> Result<Vec<ScreenWindow>, HelperError> {
+    let (conn, screen, starts) = tokio::task::spawn_blocking(|| {
+        let (conn, screen) = connect()?;
+        let owners = read_owners(&conn)?;
+        // 驱动返回应用清单后才会加上启动时间。先记录 XRes 所见进程的
+        // 启动时间，避免在查询期间复用 PID 时把旧应用身份赋给新进程。
+        let starts = owners
+            .pids
+            .values()
+            .copied()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .filter_map(|pid| process_start(pid).map(|start| (pid, start)))
+            .collect();
+        Ok::<_, HelperError>((conn, screen, starts))
+    })
+    .await
+    .map_err(failed)??;
+    let apps = ops::driver_apps(driver).await?;
+    let rules = rules.clone();
+    tokio::task::spawn_blocking(move || window_map(&conn, screen, &rules, &starts, apps))
+        .await
+        .map_err(failed)?
+}
 
+fn connect() -> Result<(RustConnection, usize), HelperError> {
+    local_connection_with_screen()
+        .ok_or_else(|| HelperError::failed("A local X11 display is required for screen sharing."))
+}
+
+fn read_owners(conn: &RustConnection) -> Result<Owners, HelperError> {
     // 校验 XRes 看到的 PID 与本机 /proc 使用同一套编号。
     let our_id = conn.generate_id().map_err(failed)?;
     let mask = ClientIdMask::LOCAL_CLIENT_PID;
     let ours = res::query_client_ids(
-        &conn,
+        conn,
         &[ClientIdSpec {
             client: our_id,
             mask,
@@ -43,7 +71,7 @@ pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperEr
         return Err(failed("XRes cannot verify the local client PID"));
     }
 
-    let clients = res::query_clients(&conn)
+    let clients = res::query_clients(conn)
         .map_err(failed)?
         .reply()
         .map_err(failed)?;
@@ -55,7 +83,7 @@ pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperEr
             mask,
         })
         .collect();
-    let ids = res::query_client_ids(&conn, &specs)
+    let ids = res::query_client_ids(conn, &specs)
         .map_err(failed)?
         .reply()
         .map_err(failed)?;
@@ -69,14 +97,27 @@ pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperEr
             (id.spec.mask == mask && *pid != 0).then_some((id.spec.client, *pid))
         })
         .collect();
-    let mut owners = Owners {
+    Ok(Owners {
         clients: clients.clients,
         pids,
         apps: HashMap::new(),
-    };
+        driver_apps: HashMap::new(),
+    })
+}
 
-    let selection = atom(&conn, &format!("WM_S{screen}"))?;
-    let wm = selection_owner(&conn, selection)?;
+fn window_map(
+    conn: &RustConnection,
+    screen: usize,
+    rules: &ScreenRules,
+    starts: &HashMap<u32, u64>,
+    apps: Vec<RawApp>,
+) -> Result<Vec<ScreenWindow>, HelperError> {
+    let root = conn.setup().roots[screen].root;
+    let mut owners = read_owners(conn)?;
+    owners.associate_apps(starts, apps);
+
+    let selection = atom(conn, &format!("WM_S{screen}"))?;
+    let wm = selection_owner(conn, selection)?;
     let manager = if wm == x11rb::NONE {
         None
     } else {
@@ -99,8 +140,8 @@ pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperEr
     }
 
     let blocklist = Blocklist::from_entries(&rules.blocklist);
-    let wm_state = atom(&conn, "WM_STATE")?;
-    let root_rect = bounds(&conn, root, root)?;
+    let wm_state = atom(conn, "WM_STATE")?;
+    let root_rect = bounds(conn, root, root)?;
     let mut windows = Vec::new();
     let mut pending = vec![(root, None)];
     let mut visited = HashSet::new();
@@ -126,9 +167,7 @@ pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperEr
                 continue;
             }
             let pid = owners.pid(id);
-            let app_allowed = pid
-                .and_then(|pid| owners.app(pid))
-                .is_some_and(|app| grantable(app, &rules.me, &blocklist).is_ok());
+            let app_allowed = pid.is_some_and(|pid| owners.allowed(pid, rules, &blocklist));
             let from_manager = pid.is_some() && pid == manager_pid;
             let from_frame_helper = mutter
                 && pid.zip(manager_pid).is_some_and(|(pid, manager)| {
@@ -136,7 +175,7 @@ pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperEr
                         app.path.as_deref().and_then(executable_name) == Some("mutter-x11-frames")
                     }) && process_parent(pid) == Some(manager)
                 });
-            let rect = bounds(&conn, id, root)?;
+            let rect = bounds(conn, id, root)?;
             let mut allowed = app_allowed && !from_manager && !from_frame_helper;
             if parent == root && (from_manager || from_frame_helper) {
                 if attrs.class == WindowClass::INPUT_ONLY
@@ -151,7 +190,7 @@ pub(super) fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperEr
                 }
                 if frames && app_allowed && attrs.class == WindowClass::INPUT_OUTPUT {
                     allowed =
-                        frame_allowed(&conn, id, wm_state, pid, &mut owners, rules, &blocklist)?;
+                        frame_allowed(conn, id, wm_state, pid, &mut owners, rules, &blocklist)?;
                 }
             }
             // 已通过真实客户端判定的边框内，WM 的装饰沿用边框判定。
@@ -210,10 +249,7 @@ fn frame_allowed(
         if pid == frame_pid {
             continue;
         }
-        let allowed = pid
-            .and_then(|pid| owners.app(pid))
-            .is_some_and(|app| grantable(app, &rules.me, blocklist).is_ok());
-        if !allowed {
+        if !pid.is_some_and(|pid| owners.allowed(pid, rules, blocklist)) {
             // 窗口管理器绘制的标题也可能包含被排除应用的内容。
             return Ok(false);
         }
@@ -233,6 +269,7 @@ struct Owners {
     clients: Vec<res::Client>,
     pids: HashMap<u32, u32>,
     apps: HashMap<u32, Option<RawApp>>,
+    driver_apps: HashMap<(u32, u64), Vec<RawApp>>,
 }
 
 impl Owners {
@@ -251,6 +288,95 @@ impl Owners {
             .or_insert_with(|| verified_app(pid))
             .as_ref()
     }
+
+    fn associate_apps(&mut self, starts: &HashMap<u32, u64>, apps: Vec<RawApp>) {
+        for app in apps {
+            if let Some(start) = app
+                .started_at
+                .filter(|start| starts.get(&app.pid) == Some(start))
+            {
+                self.driver_apps
+                    .entry((app.pid, start))
+                    .or_default()
+                    .push(app);
+            }
+        }
+    }
+
+    fn allowed(&mut self, pid: u32, rules: &ScreenRules, blocklist: &Blocklist) -> bool {
+        let Some(exe) = self.apps.entry(pid).or_insert_with(|| verified_app(pid)) else {
+            return false;
+        };
+        let Some(start) = exe.started_at else {
+            return false;
+        };
+        let apps = self
+            .driver_apps
+            .get(&(pid, start))
+            .map_or(&[][..], Vec::as_slice);
+        app_allowed(exe, apps, rules, blocklist)
+    }
+}
+
+fn app_allowed(exe: &RawApp, apps: &[RawApp], rules: &ScreenRules, blocklist: &Blocklist) -> bool {
+    if grantable(exe, &rules.me, blocklist).is_err() {
+        return false;
+    }
+    if apps.iter().any(|app| {
+        rules.me.owns(app)
+            || blocklist.matches(app)
+            || app.path.as_deref().is_some_and(|launch| {
+                blocklist.matches_command(launch)
+            })
+    }) {
+        return false;
+    }
+    // 共享解释器的二进制只标识运行时。驱动须给出独立的应用身份。
+    !shared_runtime(&exe.name)
+        || apps.iter().any(|app| {
+            app.bundle_id.as_deref().is_some_and(|id| {
+                !id.is_empty() && !shared_runtime(id.strip_suffix(".desktop").unwrap_or(id))
+            }) || app.path.as_deref().is_some_and(|path| {
+                command_words(path).first().is_some_and(|program| {
+                    executable_name(program).is_some_and(|name| {
+                        !shared_runtime(name) && !matches!(name, "env" | "flatpak" | "snap")
+                    })
+                })
+            })
+        })
+}
+
+fn shared_runtime(name: &str) -> bool {
+    let family = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    matches!(
+        family,
+        "bash"
+            | "dash"
+            | "sh"
+            | "fish"
+            | "zsh"
+            | "ksh"
+            | "busybox"
+            | "python"
+            | "pythonw"
+            | "pypy"
+            | "node"
+            | "nodejs"
+            | "electron"
+            | "gjs"
+            | "gjs-console"
+            | "java"
+            | "javaw"
+            | "wish"
+            | "tclsh"
+            | "ruby"
+            | "perl"
+            | "php"
+            | "lua"
+            | "luajit"
+            | "dotnet"
+            | "mono"
+    )
 }
 
 fn verified_app(pid: u32) -> Option<RawApp> {
@@ -392,8 +518,51 @@ fn failed(error: impl std::fmt::Display) -> HelperError {
 mod tests {
     use super::*;
     use codeg_protocol::computer::agent::SelfIdentity;
-    use x11rb::protocol::xproto::{CreateWindowAux, PropMode};
+    use x11rb::protocol::xproto::{AtomEnum, CreateWindowAux, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
+
+    fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperError> {
+        let (conn, screen) = connect()?;
+        window_map(&conn, screen, rules, &HashMap::new(), Vec::new())
+    }
+
+    #[test]
+    fn screen_matches_both_application_identities() {
+        let mut exe = verified_app(std::process::id()).unwrap();
+        exe.name = "python3.12".into();
+        exe.path = Some("/usr/bin/python3.12".into());
+        let mut rules = ScreenRules {
+            me: SelfIdentity::default(),
+            blocklist: Vec::new(),
+        };
+        let allowed = |exe: &RawApp, apps: &[RawApp], rules: &ScreenRules| {
+            app_allowed(exe, apps, rules, &Blocklist::from_entries(&rules.blocklist))
+        };
+        let mut app = RawApp {
+            bundle_id: Some("foo.desktop".into()),
+            path: Some("/opt/foo/launcher --gui".into()),
+            ..exe.clone()
+        };
+        assert!(allowed(&exe, std::slice::from_ref(&app), &rules));
+        for entry in ["foo.desktop", "/opt/foo/launcher", "/usr/bin/python3.12"] {
+            rules.blocklist = vec![entry.into()];
+            assert!(
+                !allowed(&exe, std::slice::from_ref(&app), &rules),
+                "{entry}"
+            );
+        }
+
+        rules.blocklist.clear();
+        assert!(!allowed(&exe, &[], &rules));
+        app.bundle_id = Some("python3.desktop".into());
+        app.path = Some("/usr/bin/env python3".into());
+        assert!(!allowed(&exe, &[app], &rules));
+        for program in ["zenity", "xmessage"] {
+            exe.name = program.into();
+            exe.path = Some(format!("/usr/bin/{program}"));
+            assert!(allowed(&exe, &[], &rules), "{program}");
+        }
+    }
 
     /// 在独立 Xvfb 中运行。现有桌面或没有指定测试显示时立即失败。
     #[test]
@@ -495,7 +664,48 @@ mod tests {
             assert!(decoration.height > client.height);
         }
 
-        let blacklisted_path = verified_app(pid).unwrap().path.unwrap();
+        let exe = verified_app(pid).unwrap();
+        let start = exe.started_at.unwrap();
+        let driver_app = RawApp {
+            bundle_id: Some("foo.desktop".into()),
+            path: Some("/opt/foo/launcher".into()),
+            ..exe.clone()
+        };
+        for entry in ["foo.desktop", "/opt/foo/launcher"] {
+            rules.blocklist = vec![entry.into()];
+            let mapped = |stamp, app| {
+                window_map(
+                    &conn,
+                    screen,
+                    &rules,
+                    &HashMap::from([(pid, stamp)]),
+                    vec![app],
+                )
+                .unwrap()
+            };
+            let blocked = mapped(start, driver_app.clone());
+            assert!(!row(&blocked, normal).allowed);
+            assert!(!row(&blocked, popup).allowed);
+            assert!(super::super::refused(&blocked)
+                .iter()
+                .any(|(id, _)| *id == u64::from(popup)));
+            assert!(!super::super::lands_allowed(&blocked, (120.0, 150.0)));
+            if frame != root {
+                assert!(!row(&blocked, frame).allowed);
+            }
+            let stale = mapped(start.wrapping_add(1), driver_app.clone());
+            assert!(row(&stale, normal).allowed);
+            let stale = mapped(
+                start,
+                RawApp {
+                    started_at: Some(start.wrapping_add(1)),
+                    ..driver_app.clone()
+                },
+            );
+            assert!(row(&stale, normal).allowed);
+        }
+        rules.blocklist.clear();
+        let blacklisted_path = exe.path.unwrap();
         rules.blocklist.push(blacklisted_path);
         let blocked = windows(&rules).unwrap();
         assert!(!row(&blocked, popup).allowed);
