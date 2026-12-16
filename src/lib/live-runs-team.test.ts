@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { findTeamAttempt } from "./live-runs"
-import type { TeamRun } from "@/lib/agent-team-types"
+import {
+  collectLiveRuns,
+  findTeamAttempt,
+  type LiveRunDelegationBinding,
+  type LiveRunsInput,
+} from "./live-runs"
+import type { TeamAttemptRun, TeamRun } from "@/lib/agent-team-types"
 
 const run: TeamRun = {
   id: "run-1",
@@ -81,5 +86,122 @@ describe("findTeamAttempt", () => {
     expect(findTeamAttempt(undefined, { delegationId: "d1" })).toBe(null)
     expect(findTeamAttempt(run, {})).toBe(null)
     expect(findTeamAttempt(run, { delegationId: "other" })).toBe(null)
+  })
+})
+
+function activeTeam(): TeamAttemptRun[] {
+  return [
+    {
+      runId: run.id,
+      attempt: run.attempts[0]!,
+      member: run.plan.members[0]!,
+      work: run.plan.tasks[0] ?? null,
+      taskStatus: "running",
+    },
+  ]
+}
+
+function binding(
+  overrides: Partial<LiveRunDelegationBinding> = {}
+): LiveRunDelegationBinding {
+  return {
+    parentToolUseId: "a1",
+    childConnectionId: "child-team",
+    taskId: "d1",
+    childConversationId: 101,
+    agentType: "codex",
+    status: "running",
+    ...overrides,
+  }
+}
+
+function liveInput(
+  overrides: Partial<LiveRunsInput<LiveRunDelegationBinding>> = {}
+): LiveRunsInput<LiveRunDelegationBinding> {
+  return {
+    asyncTasks: [],
+    foregroundAgents: [],
+    backgroundTasks: [],
+    findLaunchCard: () => null,
+    delegatedChildren: [],
+    delegationBindings: [],
+    ...overrides,
+  }
+}
+
+describe("collectLiveRuns: 委派子连接与团队执行去重", () => {
+  it("同一执行加子连接只留团队行，计数为 1", () => {
+    const runs = collectLiveRuns(
+      liveInput({
+        delegatedChildren: ["child-team"],
+        delegationBindings: [binding()],
+        team: activeTeam(),
+      })
+    )
+    expect(runs.delegations).toEqual([])
+    expect(runs.team?.map((item) => item.attempt.id)).toEqual(["a1"])
+    expect(runs.count).toBe(1)
+  })
+
+  it("与无关普通委派并存时保留两行", () => {
+    const plain = binding({
+      parentToolUseId: "call-plain",
+      childConnectionId: "child-plain",
+      taskId: "d-plain",
+      childConversationId: 202,
+    })
+    const runs = collectLiveRuns(
+      liveInput({
+        delegatedChildren: ["child-team", "child-plain"],
+        delegationBindings: [binding(), plain],
+        team: activeTeam(),
+      })
+    )
+    expect(runs.delegations.map((item) => item.childConnectionId)).toEqual([
+      "child-plain",
+    ])
+    expect(runs.team).toHaveLength(1)
+    expect(runs.count).toBe(2)
+  })
+
+  it("标识错配或没有绑定时不复用团队行，也不按名字合并", () => {
+    const mismatched = [
+      binding({ parentToolUseId: "a-other" }),
+      binding({ taskId: "d-other" }),
+      binding({ childConversationId: 202 }),
+    ]
+    for (const item of mismatched) {
+      const runs = collectLiveRuns(
+        liveInput({
+          delegatedChildren: ["child-team"],
+          delegationBindings: [item],
+          team: activeTeam(),
+        })
+      )
+      expect(runs.delegations).toHaveLength(1)
+      expect(runs.count).toBe(2)
+    }
+    for (const item of [
+      binding({ taskId: null }),
+      binding({ childConversationId: null }),
+    ]) {
+      const runs = collectLiveRuns(
+        liveInput({
+          delegatedChildren: ["child-team"],
+          delegationBindings: [item],
+          team: activeTeam(),
+        })
+      )
+      expect(runs.delegations).toEqual([])
+      expect(runs.count).toBe(1)
+    }
+    const unbound = collectLiveRuns(
+      liveInput({
+        delegatedChildren: ["child-team"],
+        team: activeTeam(),
+      })
+    )
+    expect(unbound.delegations).toHaveLength(1)
+    expect(unbound.count).toBe(2)
   })
 })

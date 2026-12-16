@@ -11,6 +11,15 @@ import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import enMessages from "@/i18n/messages/en.json"
+import {
+  StaticConnectionStoreProvider,
+  type ConnectionStoreApi,
+} from "@/contexts/acp-connections-context"
+import {
+  StaticDelegationProvider,
+  type DelegationBinding,
+} from "@/contexts/delegation-context"
+import { EMPTY_ATTENTION_INDEX } from "@/lib/conversation-attention"
 import type { TeamSnapshot } from "@/lib/agent-team-types"
 import type {
   AsyncTaskRecord,
@@ -25,6 +34,7 @@ import {
 import type { ThreadRenderItem } from "./message-list-view"
 
 const teamViewer = vi.hoisted(() => ({
+  open: vi.fn(),
   openTeamViewerAttempt: vi.fn(() => true),
   tryOpenTeamViewerFromDelegation: vi.fn(() => false),
 }))
@@ -217,6 +227,17 @@ function teamSnapshot(): TeamSnapshot {
   }
 }
 
+const EMPTY_CONNECTION_STORE: ConnectionStoreApi = {
+  getConnection: () => undefined,
+  getConnectPending: () => undefined,
+  getConnectError: () => undefined,
+  getActiveKey: () => null,
+  subscribeKey: () => () => {},
+  subscribeActiveKey: () => () => {},
+  getAttention: () => EMPTY_ATTENTION_INDEX,
+  subscribeAttention: () => () => {},
+}
+
 const NO_RUNS: LiveRunsSource = {
   connectionId: "conn-1",
   asyncTasks: [] as AsyncTaskRecord[],
@@ -258,29 +279,67 @@ function seed(): void {
   })
 }
 
-function view(snapshot: TeamSnapshot) {
+function view(
+  snapshot: TeamSnapshot,
+  liveRuns: LiveRunsSource = NO_RUNS,
+  bindings: readonly DelegationBinding[] = []
+) {
   return (
     <NextIntlClientProvider locale="en" messages={enMessages}>
-      <SessionViewerHostContext.Provider
-        value={{ open: vi.fn(), parentConversationId: CID }}
-      >
-        <MessageListView
-          conversationId={CID}
-          imageRoot={null}
-          agentType="claude_code"
-          availableCommands={[]}
-          connStatus="connected"
-          liveRuns={NO_RUNS}
-          teamSnapshot={snapshot}
-        />
-      </SessionViewerHostContext.Provider>
+      <StaticConnectionStoreProvider store={EMPTY_CONNECTION_STORE}>
+        <StaticDelegationProvider
+          value={{
+            findByParentToolUseId: (id) =>
+              bindings.find((binding) => binding.parentToolUseId === id),
+            findByChildConversationId: (id) =>
+              bindings.find((binding) => binding.childConversationId === id),
+            findByTaskId: (id) =>
+              bindings.find((binding) => binding.taskId === id),
+            bindingsForParent: () => [...bindings],
+          }}
+        >
+          <SessionViewerHostContext.Provider
+            value={{ open: teamViewer.open, parentConversationId: CID }}
+          >
+            <MessageListView
+              conversationId={CID}
+              imageRoot={null}
+              agentType="claude_code"
+              availableCommands={[]}
+              connStatus="connected"
+              liveRuns={liveRuns}
+              teamSnapshot={snapshot}
+            />
+          </SessionViewerHostContext.Provider>
+        </StaticDelegationProvider>
+      </StaticConnectionStoreProvider>
     </NextIntlClientProvider>
   )
+}
+
+function delegationBinding(
+  overrides: Partial<DelegationBinding> = {}
+): DelegationBinding {
+  return {
+    parentConnectionId: "conn-1",
+    parentToolUseId: "attempt-1",
+    childConnectionId: "child-team",
+    childConversationId: 101,
+    agentType: "codex",
+    status: "running",
+    task: "查证停更",
+    taskId: "deleg-1",
+    assistantId: null,
+    assistantName: null,
+    botUid: null,
+    ...overrides,
+  }
 }
 
 beforeEach(() => {
   resetConversationRuntimeStore()
   rendered.rows = []
+  vi.mocked(teamViewer.open).mockClear()
   vi.mocked(openTeamViewerAttempt).mockClear()
   vi.mocked(openTeamViewerAttempt).mockReturnValue(true)
   seed()
@@ -343,6 +402,62 @@ describe("MessageListView: 真实团队快照入口", () => {
             item.attempt.id === "attempt-1"
         )
     ).toBe(true)
+  })
+
+  it("父连接子连接与团队快照同一执行时只显示团队一行", async () => {
+    render(
+      view(teamSnapshot(), { ...NO_RUNS, delegatedChildren: ["child-team"] }, [
+        delegationBinding(),
+      ])
+    )
+
+    const chip = screen.getByRole("button", { name: "1 running" })
+    await userEvent.click(chip)
+    expect(await screen.findAllByTestId("team-live-run-row")).toHaveLength(1)
+    expect(screen.queryByText("查证停更")).toBeNull()
+  })
+
+  it("与无关普通委派并存时保留两行并各自打开目标", async () => {
+    const plain = delegationBinding({
+      parentToolUseId: "call-plain",
+      childConnectionId: "child-plain",
+      childConversationId: 202,
+      task: "普通委派查日志",
+      taskId: "deleg-plain",
+    })
+    render(
+      view(
+        teamSnapshot(),
+        {
+          ...NO_RUNS,
+          delegatedChildren: ["child-team", "child-plain"],
+        },
+        [delegationBinding(), plain]
+      )
+    )
+
+    const chip = screen.getByRole("button", { name: "2 running" })
+    await userEvent.click(chip)
+    const teamRow = await screen.findByTestId("team-live-run-row")
+    expect(teamRow).toHaveAttribute("data-attempt-id", "attempt-1")
+    expect(screen.getByText("普通委派查日志").closest("button")).not.toBeNull()
+
+    await userEvent.click(teamRow)
+    expect(openTeamViewerAttempt).toHaveBeenCalledWith(
+      CID,
+      expect.objectContaining({ runId: "run-9" })
+    )
+
+    await userEvent.click(chip)
+    await userEvent.click(screen.getByText("普通委派查日志").closest("button")!)
+    expect(teamViewer.open).toHaveBeenCalledWith({
+      kind: "delegation",
+      source: expect.objectContaining({
+        parentToolUseId: "call-plain",
+        taskIdHint: "deleg-plain",
+      }),
+    })
+    expect(openTeamViewerAttempt).toHaveBeenCalledTimes(1)
   })
 
   it("同一执行出现普通委派卡片时不再多出一条团队入口", () => {

@@ -47,9 +47,14 @@ import type {
 
 /** The parts of a `DelegationProvider` binding the list reads. */
 export interface LiveRunDelegationBinding {
+  /** 团队派工在此写入 attemptId，普通委派是工具调用 id。 */
   parentToolUseId: string
   /** 本机子连接；远程委派没有本机子连接，为 `null`。 */
   childConnectionId: string | null
+  /** Broker 派工编号，与团队执行记录的 delegationId 对账。 */
+  taskId?: string | null
+  /** 本机子会话编号，与团队执行记录的 childConversationId 对账。 */
+  childConversationId?: number | null
   agentType: AgentType | null
   status: "running" | "ok" | "err"
 }
@@ -128,6 +133,34 @@ export interface LiveRunsInput<
   delegationBindings: readonly B[]
   /** 由会话的 useAgentTeam 快照投影出的执行，而不是从工具调用猜出来的。 */
   team?: readonly TeamAttemptRun[]
+}
+
+/**
+ * 绑定给出的标识必须全部命中同一条活动执行；缺字段不猜，名字不参与匹配。
+ * 团队派工没有普通工具卡片时，后端仍会为每个子连接发出
+ * `DelegationChildRunning`，所以父连接的子连接和团队快照会同时出现。
+ */
+function matchedActiveTeamRun(
+  attempts: readonly TeamAttemptRun[],
+  binding: LiveRunDelegationBinding | null
+): TeamAttemptRun | null {
+  if (!binding) return null
+  const hints: TeamAttemptHints = {
+    attemptId: binding.parentToolUseId || null,
+    delegationId: binding.taskId ?? null,
+    childConversationId: binding.childConversationId ?? null,
+  }
+  if (
+    !hints.attemptId &&
+    !hints.delegationId &&
+    hints.childConversationId == null
+  ) {
+    return null
+  }
+  return (
+    attempts.find((item) => matchesTeamAttemptHints(item.attempt, hints)) ??
+    null
+  )
 }
 
 export function collectLiveRuns<B extends LiveRunDelegationBinding>(
@@ -229,6 +262,11 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
     return true
   })
 
+  // 同一执行只呈现团队行：委派行带的是绑定的真实标识，不用成员名字猜测。
+  const visibleDelegations = delegations.filter(
+    (run) => !matchedActiveTeamRun(uniqueTeam, run.binding)
+  )
+
   return {
     tasks,
     ...(backgroundCommands.size ? { backgroundCommands } : {}),
@@ -236,10 +274,13 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
       ? { claudeConversationId: input.claudeConversationId }
       : {}),
     subagents,
-    delegations,
+    delegations: visibleDelegations,
     ...(uniqueTeam.length ? { team: uniqueTeam } : {}),
     count:
-      tasks.length + subagents.length + delegations.length + uniqueTeam.length,
+      tasks.length +
+      subagents.length +
+      visibleDelegations.length +
+      uniqueTeam.length,
   }
 }
 
@@ -341,6 +382,20 @@ export interface TeamAttemptHints {
   childConversationId?: number | null
 }
 
+/** 多个标识同时给出时必须命中同一执行；名字不是路由键。 */
+function matchesTeamAttemptHints(
+  attempt: TeamAttempt,
+  hints: TeamAttemptHints
+): boolean {
+  const { attemptId, delegationId, childConversationId } = hints
+  return (
+    (!attemptId || attempt.id === attemptId) &&
+    (!delegationId || attempt.delegationId === delegationId) &&
+    (childConversationId == null ||
+      attempt.childConversationId === childConversationId)
+  )
+}
+
 /**
  * 按真实执行记录把委派卡片解析为团队成员。名字不是路由键：只有执行中保存的
  * 真实 ID 命中时才认作团队入口，否则保留原来的普通查看器。
@@ -353,12 +408,8 @@ export function findTeamAttempt(
   if (!run || (!attemptId && !delegationId && childConversationId == null)) {
     return null
   }
-  const attempt = run.attempts.find(
-    (item) =>
-      (!attemptId || item.id === attemptId) &&
-      (!delegationId || item.delegationId === delegationId) &&
-      (childConversationId == null ||
-        item.childConversationId === childConversationId)
+  const attempt = run.attempts.find((item) =>
+    matchesTeamAttemptHints(item, hints)
   )
   if (!attempt) return null
   const member = run.plan?.members.find((item) => item.id === attempt.memberId)
