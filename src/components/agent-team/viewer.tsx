@@ -135,16 +135,32 @@ interface TeamDrawerProps {
   onReplyToChange: (recipient: string, value: string | null) => void
 }
 
+function selectTeamMemberAttempt(
+  run: TeamRun,
+  memberId: string,
+  target: TeamViewerTarget
+): TeamAttempt | null {
+  const attempts = run.attempts ?? []
+  if (target.runId && target.attemptId) {
+    if (target.runId !== run.id) return null
+    return (
+      attempts.find(
+        (item) => item.id === target.attemptId && item.memberId === memberId
+      ) ?? null
+    )
+  }
+  return (
+    [...attempts].reverse().find((item) => item.memberId === memberId) ?? null
+  )
+}
+
 function TeamDrawer(props: TeamDrawerProps) {
   const { target, run } = props
   const memberId = target.memberId
   if (!memberId) return <TeamOverviewDrawer {...props} />
 
   const member = run.plan?.members.find((item) => item.id === memberId)
-  const attempt =
-    [...(run.attempts ?? [])]
-      .reverse()
-      .find((item) => item.memberId === memberId) ?? null
+  const attempt = selectTeamMemberAttempt(run, memberId, target)
   const work = attempt
     ? (run.plan?.tasks.find((item) => item.id === attempt.taskId) ?? null)
     : null

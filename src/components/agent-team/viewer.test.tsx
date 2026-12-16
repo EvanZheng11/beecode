@@ -44,6 +44,7 @@ vi.mock("@/components/message/sub-agent-session-dialog", () => ({
     aboveTranscript,
     composer,
     notificationTaskId,
+    childConversationId,
     resizeResetKey,
   }: {
     open: boolean
@@ -51,12 +52,14 @@ vi.mock("@/components/message/sub-agent-session-dialog", () => ({
     aboveTranscript?: React.ReactNode
     composer?: React.ReactNode
     notificationTaskId?: string | null
+    childConversationId?: number | null
     resizeResetKey?: string | number | null
   }) =>
     open ? (
       <div
         data-testid="team-member-viewer"
         data-notification-task={notificationTaskId ?? ""}
+        data-child-conversation={childConversationId ?? ""}
         data-reset-key={String(resizeResetKey)}
       >
         {headerActions}
@@ -114,6 +117,14 @@ function snapshot(): TeamSnapshot {
             dependsOn: [],
             access: "read",
           },
+          {
+            id: "t2",
+            memberId: "m1",
+            title: "查事件生产",
+            prompt: "核对发出记录",
+            dependsOn: [],
+            access: "read",
+          },
         ],
       },
       settings: {
@@ -123,7 +134,7 @@ function snapshot(): TeamSnapshot {
         strictEffort: false,
         candidates: {},
       },
-      tasks: { t1: "running" },
+      tasks: { t1: "running", t2: "running" },
       attempts: [
         {
           id: "a1",
@@ -134,6 +145,16 @@ function snapshot(): TeamSnapshot {
           childConversationId: 101,
           status: "failed",
           actual: { agent: "codeg", model: "claude" },
+        },
+        {
+          id: "a2",
+          taskId: "t2",
+          memberId: "m1",
+          candidate: 1,
+          delegationId: "d2",
+          childConversationId: 102,
+          status: "running",
+          actual: { agent: "codex", model: "gpt" },
         },
       ],
       messages: [
@@ -200,7 +221,8 @@ describe("TeamViewerHost", () => {
     })
     const member = screen.getByTestId("team-member-viewer")
     expect(member).toBeInTheDocument()
-    expect(member).toHaveAttribute("data-notification-task", "d1")
+    expect(member).toHaveAttribute("data-notification-task", "d2")
+    expect(member).toHaveAttribute("data-child-conversation", "102")
     expect(member).toHaveAttribute("data-reset-key", "7:m1")
     expect(within(member).getByTestId("real-transcript")).toBeInTheDocument()
 
@@ -221,6 +243,21 @@ describe("TeamViewerHost", () => {
     expect(
       tryOpenTeamViewerFromDelegation(7, { delegationId: "ordinary-task" })
     ).toBe(false)
+  })
+
+  it("AT-05/AT-18 历史执行固定转录与通知，成员总览默认最近执行", () => {
+    renderHost()
+    act(() => {
+      openTeamViewer(7, "m1", null, { runId: "run-1", attemptId: "a1" })
+    })
+    let member = screen.getByTestId("team-member-viewer")
+    expect(member).toHaveAttribute("data-notification-task", "d1")
+    expect(member).toHaveAttribute("data-child-conversation", "101")
+
+    open("m1")
+    member = screen.getByTestId("team-member-viewer")
+    expect(member).toHaveAttribute("data-notification-task", "d2")
+    expect(member).toHaveAttribute("data-child-conversation", "102")
   })
 
   it("AC2 筛选、回执、撤回和广播发送都走真实 act", async () => {

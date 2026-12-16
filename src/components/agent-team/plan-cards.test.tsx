@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { TeamPlan, TeamRun, TeamSnapshot } from "@/lib/agent-team-types"
 
@@ -190,6 +196,39 @@ describe("TeamCards", () => {
       op: "send",
       to: "all",
       body: "先别改代码",
+    })
+  })
+
+  it("历史执行入口保留 runId 和 attemptId", () => {
+    const run = makeRun("running")
+    run.attempts.push({
+      id: "a2",
+      taskId: "t1",
+      memberId: "m1",
+      candidate: 1,
+      status: "completed",
+    })
+    render(
+      <TeamCards
+        conversationId={7}
+        snapshot={{ enabled: true, settings, run }}
+        onAction={() => {}}
+      />
+    )
+
+    const taskButtons = within(screen.getByTestId("team-task-t1")).getAllByRole(
+      "button",
+      { name: "viewMember" }
+    )
+    fireEvent.click(taskButtons[0])
+    expect(viewer.openTeamViewer).toHaveBeenCalledWith(7, "m1", null, {
+      runId: "run-1",
+      attemptId: "a1",
+    })
+    fireEvent.click(taskButtons[1])
+    expect(viewer.openTeamViewer).toHaveBeenCalledWith(7, "m1", null, {
+      runId: "run-1",
+      attemptId: "a2",
     })
   })
 

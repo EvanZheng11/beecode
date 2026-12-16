@@ -59,9 +59,13 @@ describe("viewer-store", () => {
     const target = currentTarget(7)
     act(() => openTeamViewer(7))
     expect(target.current?.memberId).toBe(null)
+    expect(target.current?.runId).toBe(null)
+    expect(target.current?.attemptId).toBe(null)
     act(() => openTeamViewerSource(7, "m1", "msg-1"))
     expect(target.current?.memberId).toBe("m1")
     expect(target.current?.focusMessageId).toBe("msg-1")
+    expect(target.current?.runId).toBe(null)
+    expect(target.current?.attemptId).toBe(null)
   })
 
   it("只有命中真实执行记录时才路由到团队", () => {
@@ -76,6 +80,8 @@ describe("viewer-store", () => {
       )
     })
     expect(target.current?.memberId).toBe("m1")
+    expect(target.current?.runId).toBe("run-1")
+    expect(target.current?.attemptId).toBe("a1")
     expect(
       tryOpenTeamViewerFromDelegation(7, { childConversationId: 999 })
     ).toBe(false)
