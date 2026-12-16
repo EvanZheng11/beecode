@@ -74,6 +74,10 @@
         "replyTo": { "type": "string", "description": "ID of the message being answered." },
         "messageId": { "type": "string", "description": "ID of your message to recall while queued." },
         "taskId": { "type": "string" },
+        "runId": { "type": "string", "minLength": 1, "description": "For accept: team run ID from the status used to review evidence." },
+        "revision": { "type": "integer", "minimum": 0, "description": "For accept: plan revision from that same status." },
+        "attemptId": { "type": "string", "minLength": 1, "description": "For accept: attempts[].id of the completed execution whose evidence you reviewed." },
+        "operationId": { "type": "string", "minLength": 1, "description": "For accept: unique ID for this request. Reuse only when retrying the identical request." },
         "a": { "type": "string", "description": "First claim and its evidence." },
         "b": { "type": "string", "description": "Competing claim and its evidence." },
         "disputeId": { "type": "string" },
@@ -83,7 +87,7 @@
         { "if": { "properties": { "op": { "const": "propose" } } }, "then": { "required": ["plan"] } },
         { "if": { "properties": { "op": { "const": "send" } } }, "then": { "required": ["to", "body"] } },
         { "if": { "properties": { "op": { "const": "recall" } } }, "then": { "required": ["messageId"] } },
-        { "if": { "properties": { "op": { "const": "accept" } } }, "then": { "required": ["taskId"] } },
+        { "if": { "properties": { "op": { "const": "accept" } } }, "then": { "required": ["taskId", "runId", "revision", "attemptId", "operationId"] } },
         { "if": { "properties": { "op": { "const": "dispute" } } }, "then": { "required": ["taskId", "a", "b"] } },
         { "if": { "properties": { "op": { "const": "decide" } } }, "then": { "required": ["disputeId", "decision"] } }
       ]

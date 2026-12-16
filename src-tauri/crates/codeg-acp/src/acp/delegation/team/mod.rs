@@ -1,4 +1,6 @@
 //! 会话级团队。命令和 MCP 共用同一份记录，只有 UI 能核准方案和变更权限。
+#[cfg(test)]
+mod acceptance_tests;
 mod execution;
 mod mail;
 mod model;
@@ -310,12 +312,38 @@ pub async fn agent(
                 write(db, &format!("agent_team.archive.{parent}.{}", old.id), old).await?;
             }
             s.operations.clear();
+            s.agent_accept_receipts.clear();
             s.run = Some(Run::new(plan, settings));
             s.directory = dir.to_str().ok_or("工作路径无效")?.to_owned();
             s.connection = connection.to_string();
         }
     }
     let r = s.run.as_mut().ok_or("尚未组队")?;
+    let acceptance_id = if lead && op == "accept" {
+        if input["runId"] != r.id {
+            return Err("团队轮次已变更，请重新核对证据".into());
+        }
+        let operation_id = text(&input, "operationId")?;
+        if let Some((request, result)) = s.agent_accept_receipts.get(operation_id) {
+            return if request == &input {
+                Ok(result.clone())
+            } else {
+                Err("operationId 已用于其他验收请求".into())
+            };
+        }
+        if input["revision"] != r.revision {
+            return Err("团队方案已更新，请重新核对证据".into());
+        }
+        let task_id = text(&input, "taskId")?;
+        let attempt_id = text(&input, "attemptId")?;
+        let latest = r.attempts.iter().rev().find(|a| a.task_id == task_id);
+        if !latest.is_some_and(|a| a.id == attempt_id && a.status == Phase::Completed) {
+            return Err("验收对应的执行已变更或尚未完成".into());
+        }
+        Some(operation_id.to_owned())
+    } else {
+        None
+    };
     // 主连接重建后，仅由同一会话和目录重新认领。已派出的执行继续绑定原连接。
     let rebound =
         lead && s.connection != connection && !r.active() && Path::new(&s.directory) == dir;
@@ -355,6 +383,11 @@ pub async fn agent(
     };
     if op != "status" || rebound {
         r.settle();
+        if let Some(operation_id) = acceptance_id {
+            // 回执和状态一起落盘。重放时直接返回回执，不再次调度。
+            s.agent_accept_receipts
+                .insert(operation_id, (input.clone(), result.clone()));
+        }
         scheduler::commit(broker, parent, &mut s).await?;
         if matches!(op, "send" | "decide") {
             mail::notify(broker, parent, &s);

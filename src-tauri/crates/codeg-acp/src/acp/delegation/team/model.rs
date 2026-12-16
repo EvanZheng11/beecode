@@ -313,6 +313,8 @@ pub(super) struct Session {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,
     pub operations: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agent_accept_receipts: BTreeMap<String, (serde_json::Value, serde_json::Value)>,
     pub connection: String,
     pub directory: String,
 }
