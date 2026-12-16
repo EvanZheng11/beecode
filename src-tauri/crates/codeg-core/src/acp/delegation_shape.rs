@@ -96,13 +96,21 @@ pub fn find_delegation_args(
 /// live and cold-start recognition stay identical by construction.
 pub fn is_delegation_invocation(title: &str, raw_input: Option<&str>) -> bool {
     let normalized_title = title.to_ascii_lowercase().replace([' ', '-'], "_");
-    if normalized_title.contains("delegate_to_agent") {
-        return true;
-    }
+    let named = normalized_title.contains("delegate_to_agent");
     if let Some(raw) = raw_input {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
             if let Some(args) = find_delegation_args(&v, 0) {
                 let has_task = args.get("task").and_then(|t| t.as_str()).is_some();
+                // 即使工具名称匹配，远程目标也必须是派发端能够接受的组合。
+                if args.keys().any(|key| key.starts_with("remote_")) {
+                    use codeg_protocol::acp::delegation::types::{
+                        delegation_target_from_args, has_remote_delegation_fields,
+                    };
+                    let value = serde_json::Value::Object(args.clone());
+                    if has_remote_delegation_fields(&value) {
+                        return has_task && delegation_target_from_args(&value).is_ok();
+                    }
+                }
                 let has_agent_type = args.get("agent_type").and_then(|a| a.as_str()).is_some();
                 let has_assistant_id = args
                     .get("assistant_id")
@@ -114,6 +122,9 @@ pub fn is_delegation_invocation(title: &str, raw_input: Option<&str>) -> bool {
                 }
             }
         }
+    }
+    if named {
+        return true;
     }
     // opencode's code-mode `execute` tool: the call lives in a JS `code`
     // string. Gated on that tool, whose every input-carrying frame (2.0.28

@@ -1162,13 +1162,11 @@
       },
       "methods": {
         "oauth-personal": "Sign in with Google",
-        "oauth-business": "Gemini Enterprise",
         "gemini-api-key": "Gemini API key",
         "agent-platform": "Gemini Enterprise Agent Platform"
       },
       "methodHints": {
-        "oauth-personal": "無料プランを含むすべての Antigravity プランで利用できる Google アカウントです。Antigravity CLI がサインインをキャッシュし、agy acp で再利用します。このマシンにブラウザがない場合は下のブラウザなしサインインを使用してください。",
-        "oauth-business": "Gemini Enterprise アカウントです。GCP プロジェクトとロケーションが必要です。Antigravity CLI はセッション開始時に、codeg が動作するマシンのブラウザでサインインします。ブラウザなしサインインは個人の Google アカウントのみ対応です。",
+        "oauth-personal": "Google アカウントです。無料プラン、有料プラン、Gemini Enterprise のビジネスプラン（サインイン後に Antigravity CLI が選択を求めます）など、すべての Antigravity プランで利用できます。Antigravity CLI がサインインをキャッシュし、agy acp で再利用します。このマシンにブラウザがない場合は下のブラウザなしサインインを使用してください。",
         "gemini-api-key": "A key for the Gemini Developer API, passed to the agent as GEMINI_API_KEY.",
         "agent-platform": "API キー、またはプロジェクトとロケーションをアプリケーションのデフォルト認証情報と併用します。必要なら gcloud auth application-default login を実行してください。"
       },
@@ -1179,9 +1177,7 @@
       "gcpLocationLabel": "GCP location",
       "missingGeminiApiKey": "Enter a Gemini API key, or pick a different authentication method — sessions will fail to start without it.",
       "missingAgentPlatformConfig": "Enter an API key, or both a project and a location — sessions will fail to start without one of the two.",
-      "missingEnterpriseConfig": "Gemini Enterprise needs both a project and a location.",
-      "settingsFileHint": "Saved to auth.type in this file. Any other keys you put there are preserved.",
-      "syncSkipped": "Your choice was saved, but BeeCode could not write it to the ACP server's settings.json, so Antigravity will keep authenticating the way that file says. Set auth.type in it yourself, or move it aside and save again.",
+      "settingsFileHint": "Antigravity CLI 自身の設定ファイル（参照用・BeeCode はこのファイルを上書きしません）。",
       "save": "Save",
       "account": {
         "title": "現在のアカウント",
@@ -1197,7 +1193,7 @@
       },
       "headless": {
         "title": "ブラウザのないマシンでサインイン",
-        "description": "Antigravity の Google サインインはエージェント自身が実行するため、ブラウザはエージェントが動くマシンで開く必要があります。デスクトップのないサーバーに置いた BeeCode にはブラウザがなく、最初のセッション作成は 5 分待ってから失敗します。代わりにここからサインインしてください。リンクを任意の端末で開き、移動先のアドレスを貼り戻します。",
+        "description": "Antigravity CLI は Google サインイン用リンクを表示し、認可コードの入力を待ちます。このマシンにブラウザがなくても利用できます。任意の端末でリンクを開いてアクセスを承認し、認可コード（または移動先の完全な URL）をここに貼り付けてください。ここでサインインできるのは個人の Google アカウントです。Gemini Enterprise のプランを使う場合は、このマシンのターミナルで agy login --no-browser を実行し、そこでプランを選択してください。",
         "start": "サインインリンクを取得",
         "saveFirst": "先に保存してください。サインインは保存済みの設定を使用し、上の入力内容は参照しません。",
         "step1": "1. このリンクを開いて Google にサインインします。",
@@ -1945,7 +1941,7 @@
       "modelNotListed": "Pi はこのプロバイダーでこのモデルを一覧に表示していません。モデル ID を確認してください。Pi は API キーまたはログインがあるプロバイダーのみを表示します。",
       "catalogUnavailable": "このモデルの思考レベルを Pi に問い合わせできませんでした。",
       "configLoadFailed": "Pi の設定を読み込めませんでした：{message}",
-      "runtimeTooOld": "この Pi は古すぎます。BeeCode でセッションを開くには Pi {min} 以降が必要です。先に Pi を更新してください。"
+      "runtimeTooOld": "この Pi は古すぎます。BeeCode には Pi {min} 以降が必要です。先に Pi を更新してください。"
     },
     "addCustomAgent": "カスタムエージェントを追加",
     "addCustomAgentHint": "公開 ACP レジストリから ACP 対応エージェントを選ぶか、レジストリ情報を貼り付けます。",
@@ -2794,7 +2790,8 @@
       "noFolderHint": "フォルダを開くとここに表示されます",
       "openFullPage": "フルページで開く",
       "back": "戻る",
-      "noAutomations": "このプロジェクトにはまだオートメーションがありません"
+      "noAutomations": "このプロジェクトにはまだオートメーションがありません",
+      "chatFilesUnavailable": "最初のメッセージを送信するとファイルを表示できます"
     },
     "windowControls": {
       "minimizeWindow": "ウィンドウを最小化",
@@ -3634,7 +3631,8 @@
       "acpConnections": {
         "actions": {
           "openAgentsSettings": "エージェント設定を開く",
-          "retry": "再試行"
+          "retry": "再試行",
+          "trustFolder": "フォルダーを信頼"
         },
         "blocked": {
           "missingConfig": "現在のエージェント設定を読み取れません。",
@@ -3670,7 +3668,9 @@
           "turnFailedEmpty": "{agent} は応答を生成せずにターンを終了しました。",
           "turnFailedEmptyProtocol": "{agent} の出力を BeeCode が解析できませんでした。エージェントのバージョンがプロトコルと一致していない可能性があります。",
           "turnFailedEmptyMetadata": "{agent} はこのターンでステータス更新（計画 / モード / 使用量）のみを送信し、応答はありませんでした。",
-          "turnFailedEmptyHook": "フックにより {agent} は応答する前に停止されました。"
+          "turnFailedEmptyHook": "フックにより {agent} は応答する前に停止されました。",
+          "cursorWorkspaceTrustRequired": "{agent} は信頼されていないフォルダーを開きません。先に信頼してください: {path}",
+          "cursorWorkspaceTrustRequiredDetail": "信頼すると、{agent} はこのフォルダー独自の .cursor 設定（ルール、MCP サーバー、CLI 設定）を読み込みます。内容を信頼できるフォルダーだけを信頼してください。Run Everything モードでは、{agent} はこの確認を省略します。"
         },
         "unableReadAgentConfig": "エージェント設定を読み取れません: {message}",
         "connectFailedTitle": "{agent} の接続に失敗しました",
@@ -3694,7 +3694,13 @@
         },
         "configOptionAdjusted": "{agent} は{option}を {requested} ではなく {actual} にしました",
         "noticeTitle": "{agent}：{title}",
-        "pluginLoadFailedTitle": "{agent} で {count} 個のプラグインを読み込めませんでした"
+        "pluginLoadFailedTitle": "{agent} で {count} 個のプラグインを読み込めませんでした",
+        "cursorTrust": {
+          "trusted": "{agent} は {path} を信頼しました",
+          "reconnecting": "{agent} に再接続しています。メッセージが送信されていない場合は、もう一度送信してください。",
+          "sendAgain": "続けるには、メッセージをもう一度送信してください。",
+          "failed": "{path} を信頼できませんでした"
+        }
       },
       "connectionLifecycle": {
         "tasks": {
@@ -3724,10 +3730,10 @@
       "chatInput": {
         "connecting": "接続中...",
         "agentResponding": "{agent} が応答中...",
-        "sendMessage": "メッセージを送信..."
+        "sendMessage": "/ を入力してコマンドやスキル · @ でファイルやエージェントなどをメンション"
       },
       "messageInput": {
-        "askAnything": "何でも質問してください...",
+        "askAnything": "/ を入力してコマンドやスキル · @ でファイルやエージェントなどをメンション",
         "promptSuggestion": "{suggestion}（Tab で入力）",
         "usePromptSuggestion": "提案された返信を入力",
         "removeAttachmentAria": "{name} を削除",
@@ -4065,7 +4071,7 @@
         "copyMessage": "コピー",
         "forkFromHere": "ここから分岐",
         "forkBusy": "ターンの実行中は分岐できません",
-        "forkNotReady": "この返信からはまだ分岐できません。少し待ってからお試しください",
+        "forkNotReady": "この返信はまだエージェントが保存した会話記録と照合できていないため、ここで分岐すると位置がずれる可能性があります。会話を開き直すと分岐できます。",
         "appendAsFeedback": "ライブフィードバックとして追加",
         "copied": "コピー済み",
         "selectionActions": "選択範囲の操作",

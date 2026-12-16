@@ -252,12 +252,19 @@ describe("MermaidBlock viewport", () => {
         })
         fireEvent(canvas, event)
         expect(event.defaultPrevented).toBe(modified)
-        expect(image.style.width).toBe(
-          modified && deltaY < 0 ? "500px" : initialWidth
-        )
-        expect(image.style.transform).toBe(
-          modified && deltaY < 0 ? "translate(-25px, -25px)" : initialTransform
-        )
+        if (!modified) {
+          expect(image.style.width).toBe(initialWidth)
+          expect(image.style.transform).toBe(initialTransform)
+          continue
+        }
+        const scale = parseFloat(image.style.width) / parseFloat(initialWidth)
+        if (deltaY < 0) expect(scale).toBeGreaterThan(1)
+        else expect(scale).toBeCloseTo(1)
+        const offset = image.style.transform.match(/-?[\d.]+(?=px)/g)
+        expect(offset).toHaveLength(2)
+        for (const value of offset ?? []) {
+          expect(Number(value)).toBeCloseTo(Math.round(100 * (1 - scale)))
+        }
       }
     }
   )

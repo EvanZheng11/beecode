@@ -783,6 +783,9 @@ pub async fn open_folder_core(
     db: &AppDatabase,
     path: String,
 ) -> Result<FolderDetail, AppCommandError> {
+    let path = crate::paths::expand_home_path(&path)
+        .to_string_lossy()
+        .into_owned();
     // Finder 会先规范化路径；复用已有合法记录，避免符号链接别名产生重复文件夹。
     let path = if let Ok(canonical) = std::fs::canonicalize(&path) {
         folder_at_path(db, &canonical)
@@ -5069,7 +5072,7 @@ pub struct DirectoryEntry {
 #[cfg_attr(feature = "tauri-runtime", tauri::command)]
 #[codeg_macros::boxed_async]
 pub async fn list_directory_entries(path: String) -> Result<Vec<DirectoryEntry>, AppCommandError> {
-    let root = PathBuf::from(&path);
+    let root = crate::paths::expand_home_path(&path);
     if !root.is_dir() {
         return Err(AppCommandError::io_error("Path is not a directory").with_detail(path));
     }
@@ -5146,7 +5149,7 @@ pub struct DirectoryItem {
 pub async fn list_directory_with_files(
     path: String,
 ) -> Result<Vec<DirectoryItem>, AppCommandError> {
-    let root = PathBuf::from(&path);
+    let root = crate::paths::expand_home_path(&path);
     if !root.is_dir() {
         return Err(AppCommandError::io_error("Path is not a directory").with_detail(path));
     }

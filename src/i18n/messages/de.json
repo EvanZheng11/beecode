@@ -1162,13 +1162,11 @@
       },
       "methods": {
         "oauth-personal": "Sign in with Google",
-        "oauth-business": "Gemini Enterprise",
         "gemini-api-key": "Gemini API key",
         "agent-platform": "Gemini Enterprise Agent Platform"
       },
       "methodHints": {
-        "oauth-personal": "Dein Google-Konto, in jedem Antigravity-Tarif einschließlich der kostenlosen Stufe. Die Antigravity-CLI speichert die Anmeldung zwischen und nutzt sie für agy acp wieder. Kein Browser auf diesem Rechner? Nutze die browserfreie Anmeldung unten.",
-        "oauth-business": "Dein Gemini-Enterprise-Konto. Benötigt ein GCP-Projekt und einen Standort. Die Antigravity-CLI meldet sich beim Start einer Sitzung in einem Browser auf dem Rechner an, auf dem codeg läuft; die browserfreie Anmeldung unterstützt nur persönliche Google-Konten.",
+        "oauth-personal": "Dein Google-Konto, in jedem Antigravity-Tarif: kostenlos, kostenpflichtig oder ein Gemini-Enterprise-Business-Tarif, den du nach der Anmeldung in der Antigravity-CLI auswählst. Die CLI speichert die Anmeldung zwischen und nutzt sie für agy acp wieder. Kein Browser auf diesem Rechner? Nutze die browserfreie Anmeldung unten.",
         "gemini-api-key": "A key for the Gemini Developer API, passed to the agent as GEMINI_API_KEY.",
         "agent-platform": "API-Schlüssel oder Projekt und Standort mit Application Default Credentials verwenden. Bei Bedarf gcloud auth application-default login ausführen."
       },
@@ -1179,9 +1177,7 @@
       "gcpLocationLabel": "GCP location",
       "missingGeminiApiKey": "Enter a Gemini API key, or pick a different authentication method — sessions will fail to start without it.",
       "missingAgentPlatformConfig": "Enter an API key, or both a project and a location — sessions will fail to start without one of the two.",
-      "missingEnterpriseConfig": "Gemini Enterprise needs both a project and a location.",
-      "settingsFileHint": "Saved to auth.type in this file. Any other keys you put there are preserved.",
-      "syncSkipped": "Your choice was saved, but BeeCode could not write it to the ACP server's settings.json, so Antigravity will keep authenticating the way that file says. Set auth.type in it yourself, or move it aside and save again.",
+      "settingsFileHint": "Eigene Einstellungsdatei der Antigravity-CLI (nur zur Ansicht – BeeCode überschreibt sie nicht).",
       "save": "Save",
       "account": {
         "title": "Aktuelles Konto",
@@ -1197,7 +1193,7 @@
       },
       "headless": {
         "title": "Ohne Browser auf diesem Rechner anmelden",
-        "description": "Antigravity führt die Google-Anmeldung selbst aus – auf dem Rechner, auf dem der Agent läuft. Fehlt dort ein Browser (BeeCode auf einem Server ohne Desktop), wartet die erste Sitzung fünf Minuten und schlägt dann fehl. Melde dich stattdessen hier an: Link auf einem beliebigen Gerät öffnen und die Zieladresse zurück einfügen.",
+        "description": "Die Antigravity-CLI gibt einen Google-Anmeldelink aus und wartet auf den Autorisierungscode. Das funktioniert ohne Browser auf diesem Rechner: Öffne den Link auf einem beliebigen Gerät, bestätige den Zugriff und füge den Autorisierungscode (oder die vollständige Zieladresse) hier ein. Damit meldest du ein persönliches Google-Konto an; für einen Gemini-Enterprise-Tarif führe agy login --no-browser in einem Terminal auf diesem Rechner aus und wähle dort den Tarif.",
         "start": "Anmeldelink holen",
         "saveFirst": "Zuerst speichern – die Anmeldung nutzt die gespeicherten Einstellungen, nicht das oben Eingetippte.",
         "step1": "1. Öffne diesen Link und melde dich bei Google an.",
@@ -1945,7 +1941,7 @@
       "modelNotListed": "Pi listet dieses Modell für diesen Anbieter nicht auf. Prüfe die Modell-ID — Pi listet nur Anbieter, für die ein API-Schlüssel oder eine Anmeldung vorliegt.",
       "catalogUnavailable": "Pi konnte nicht gefragt werden, welche Denkstufen dieses Modell anbietet.",
       "configLoadFailed": "Die Pi-Einstellungen konnten nicht gelesen werden: {message}",
-      "runtimeTooOld": "Dieses Pi ist zu alt: BeeCode benötigt Pi {min} oder neuer, um eine Sitzung zu öffnen. Aktualisiere es zuerst."
+      "runtimeTooOld": "Dieses Pi ist zu alt: BeeCode benötigt Pi {min} oder neuer. Aktualisiere es zuerst."
     },
     "addCustomAgent": "Eigenen Agenten hinzufügen",
     "addCustomAgentHint": "Registriere einen ACP-kompatiblen Agenten aus der öffentlichen ACP-Registry oder füge seinen Registry-Eintrag ein.",
@@ -2794,7 +2790,8 @@
       "noFolderHint": "Öffnen Sie einen Ordner, um seinen Inhalt hier zu sehen",
       "openFullPage": "Als ganze Seite öffnen",
       "back": "Zurück",
-      "noAutomations": "Für dieses Projekt gibt es noch keine Automatisierungen"
+      "noAutomations": "Für dieses Projekt gibt es noch keine Automatisierungen",
+      "chatFilesUnavailable": "Dateien erscheinen hier, sobald die erste Nachricht gesendet wurde"
     },
     "windowControls": {
       "minimizeWindow": "Fenster minimieren",
@@ -3634,7 +3631,8 @@
       "acpConnections": {
         "actions": {
           "openAgentsSettings": "Agenten-Einstellungen öffnen",
-          "retry": "Erneut versuchen"
+          "retry": "Erneut versuchen",
+          "trustFolder": "Ordner vertrauen"
         },
         "blocked": {
           "missingConfig": "Aktuelle Agenten-Konfiguration kann nicht gelesen werden.",
@@ -3670,7 +3668,9 @@
           "turnFailedEmpty": "{agent} hat die Runde ohne jegliche Antwort beendet.",
           "turnFailedEmptyProtocol": "{agent} hat eine Ausgabe erzeugt, die BeeCode nicht auswerten konnte — die Agent-Version passt möglicherweise nicht zum Protokoll.",
           "turnFailedEmptyMetadata": "{agent} hat in dieser Runde nur Statusaktualisierungen gesendet (Plan / Modus / Verbrauch) und keine Antwort.",
-          "turnFailedEmptyHook": "Ein Hook hat {agent} vor einer Antwort gestoppt."
+          "turnFailedEmptyHook": "Ein Hook hat {agent} vor einer Antwort gestoppt.",
+          "cursorWorkspaceTrustRequired": "{agent} öffnet diesen Ordner erst, wenn du ihm vertraust: {path}",
+          "cursorWorkspaceTrustRequiredDetail": "Wenn du dem Ordner vertraust, lädt {agent} seine eigene .cursor-Konfiguration (Regeln, MCP-Server, CLI-Einstellungen). Vertraue also nur Ordnern, deren Inhalt du vertraust. Im Modus Run Everything überspringt {agent} diese Prüfung."
         },
         "unableReadAgentConfig": "Agenten-Konfiguration kann nicht gelesen werden: {message}",
         "connectFailedTitle": "{agent} Verbindung fehlgeschlagen",
@@ -3694,7 +3694,13 @@
         },
         "configOptionAdjusted": "{agent} hat {option} auf {actual} statt {requested} gesetzt",
         "noticeTitle": "{agent}: {title}",
-        "pluginLoadFailedTitle": "{agent} konnte {count, plural, one {# Plugin} other {# Plugins}} nicht laden"
+        "pluginLoadFailedTitle": "{agent} konnte {count, plural, one {# Plugin} other {# Plugins}} nicht laden",
+        "cursorTrust": {
+          "trusted": "{agent} vertraut jetzt {path}",
+          "reconnecting": "{agent} wird neu verbunden. Falls deine Nachricht nicht gesendet wurde, sende sie erneut.",
+          "sendAgain": "Sende deine Nachricht erneut, um fortzufahren.",
+          "failed": "{path} konnte nicht als vertrauenswürdig markiert werden"
+        }
       },
       "connectionLifecycle": {
         "tasks": {
@@ -3724,10 +3730,10 @@
       "chatInput": {
         "connecting": "Verbinden...",
         "agentResponding": "{agent} antwortet...",
-        "sendMessage": "Nachricht senden..."
+        "sendMessage": "Tippen Sie / für Befehle und Skills · @ zum Erwähnen von Dateien, Agenten u. a."
       },
       "messageInput": {
-        "askAnything": "Fragen Sie alles...",
+        "askAnything": "Tippen Sie / für Befehle und Skills · @ zum Erwähnen von Dateien, Agenten u. a.",
         "promptSuggestion": "{suggestion} (Tab zum Übernehmen)",
         "usePromptSuggestion": "Vorgeschlagene Antwort übernehmen",
         "removeAttachmentAria": "{name} entfernen",
@@ -4065,7 +4071,7 @@
         "copyMessage": "Kopieren",
         "forkFromHere": "Ab hier verzweigen",
         "forkBusy": "Verzweigen nicht möglich, während ein Zug läuft",
-        "forkNotReady": "Von dieser Antwort kann noch nicht verzweigt werden – bitte gleich erneut versuchen",
+        "forkNotReady": "Diese Antwort ist noch nicht dem gespeicherten Verlauf des Agenten zugeordnet, eine Verzweigung hier könnte an der falschen Stelle ansetzen. Öffne die Unterhaltung erneut, um von hier zu verzweigen.",
         "appendAsFeedback": "Als Live-Feedback anhängen",
         "copied": "Kopiert",
         "selectionActions": "Auswahlaktionen",

@@ -7714,6 +7714,36 @@ pub async fn acp_pi_set_project_trust_core(
     .map_err(|e| AcpError::protocol(format!("trust write task failed: {e}")))?
 }
 
+/// Trust `path` for Cursor, which (from 2026.12.14-b001b4d) refuses to open a
+/// session in a folder it does not trust — see
+/// [`crate::acp::cursor_workspace_trust`].
+///
+/// Writes the marker Cursor's own interactive trust prompt writes, in the
+/// projects directory of the Cursor codeg launches (its `CURSOR_DATA_DIR`, if
+/// the agent's settings set one). Runs only from the user's "Trust folder" on
+/// the `cursor_workspace_trust_required` notification: codeg never trusts a
+/// folder on its own. `path` is the folder Cursor named in its refusal (an
+/// absolute path to an existing folder), used exactly as given — not trimmed,
+/// for the same reason as pi's, and not resolved again (see
+/// `trust_workspace_at`). Returns the path now trusted.
+#[codeg_macros::boxed_async]
+pub async fn acp_cursor_trust_workspace_core(
+    db: &AppDatabase,
+    path: String,
+) -> Result<String, AcpError> {
+    let env = agent_setting_service::load_agent_env(&db.conn, AgentType::Cursor).await;
+    tokio::task::spawn_blocking(move || {
+        let workspace = Path::new(&path);
+        let projects = crate::acp::cursor_workspace_trust::projects_dir_for_env(&env, workspace)
+            .ok_or_else(|| {
+                AcpError::protocol("cannot trust the folder: no home directory for Cursor")
+            })?;
+        crate::acp::cursor_workspace_trust::trust_workspace_at(&projects, workspace)
+    })
+    .await
+    .map_err(|e| AcpError::protocol(format!("trust write task failed: {e}")))?
+}
+
 /// Serializes codeg's own trust writes. Two surfaces can issue them at once —
 /// the approval banner and the settings list's revoke buttons — and the write is
 /// a read-modify-write, so without this one call could drop the entry another
@@ -9492,7 +9522,7 @@ async fn hermes_setup_argvs() -> (Vec<String>, Vec<String>) {
         // Unreachable: Hermes is always an Npx distribution. Fall through to
         // the npx guidance with the same pinned spec so a future match-arm
         // change can't resurrect a stale recipe.
-        _ => "hermes-agent@0.23.6",
+        _ => "hermes-agent@1.0.4",
     };
     (
         hermes_npx_argv(package, &["acp", "--setup"]),
@@ -15391,6 +15421,17 @@ pub async fn acp_pi_set_project_trust(
     trusted: Option<bool>,
 ) -> Result<(), AcpError> {
     acp_pi_set_project_trust_core(&db, workspace, trusted).await
+}
+
+/// Trust a folder for Cursor (writes Cursor's own trust marker). Only ever
+/// called from the user's "Trust folder" on Cursor's trust refusal.
+#[cfg(feature = "tauri-runtime")]
+#[cfg_attr(feature = "tauri-runtime", tauri::command)]
+pub async fn acp_cursor_trust_workspace(
+    db: tauri::State<'_, AppDatabase>,
+    path: String,
+) -> Result<String, AcpError> {
+    acp_cursor_trust_workspace_core(&db, path).await
 }
 
 /// Record that the user reviewed an existing grant and chose to keep it, which
@@ -21457,7 +21498,7 @@ wire_api = "chat"
     // version is also the recorded fallback when detection comes up empty.
     #[test]
     fn hermes_custom_version_spec_keeps_lifecycle_scripts_and_records_its_version() {
-        let spec = build_npm_install_spec("hermes-agent@0.23.6", Some("0.24.0")).unwrap();
+        let spec = build_npm_install_spec("hermes-agent@1.0.4", Some("0.24.0")).unwrap();
         assert_eq!(spec, "hermes-agent@0.24.0");
         assert!(npm_package_requires_scripts(&spec));
         assert!(npm_package_bootstraps_runtime(&spec));
@@ -23313,11 +23354,11 @@ wire_api = "chat"
     fn installs_name_the_packages_whose_scripts_npm_must_run() {
         for (specs, name) in [
             (
-                &["hermes-agent@0.23.6", "hermes-agent@0.24.0", "hermes-agent"][..],
+                &["hermes-agent@1.0.4", "hermes-agent@0.24.0", "hermes-agent"][..],
                 "hermes-agent",
             ),
             (
-                &["@xai-official/grok@1.0.106", "@xai-official/grok"][..],
+                &["@xai-official/grok@1.0.112", "@xai-official/grok"][..],
                 "@xai-official/grok",
             ),
         ] {
@@ -23342,16 +23383,16 @@ wire_api = "chat"
             assert!(npm_run_scripts_args(spec).is_empty(), "{spec}");
         }
         // Grok's postinstall downloads nothing and leaves no runtime to check.
-        assert!(!npm_package_bootstraps_runtime("@xai-official/grok@1.0.106"));
+        assert!(!npm_package_bootstraps_runtime("@xai-official/grok@1.0.112"));
         assert_eq!(
-            hermes_npx_argv("hermes-agent@0.23.6", &["acp", "--setup"]),
+            hermes_npx_argv("hermes-agent@1.0.4", &["acp", "--setup"]),
             [
                 "npx",
                 "-y",
                 "--ignore-scripts=false",
                 "--allow-scripts=hermes-agent",
                 "--package",
-                "hermes-agent@0.23.6",
+                "hermes-agent@1.0.4",
                 "hermes",
                 "acp",
                 "--setup",
@@ -23378,7 +23419,7 @@ wire_api = "chat"
                     .expect("npx recipe must pin via --package");
                 assert_eq!(
                     argv.get(pkg_idx + 1).map(String::as_str),
-                    Some("hermes-agent@0.23.6")
+                    Some("hermes-agent@1.0.4")
                 );
                 assert_eq!(argv.get(pkg_idx + 2).map(String::as_str), Some("hermes"));
             } else {
@@ -23990,7 +24031,7 @@ model = "gpt"
             )
         };
 
-        let annotated = annotate_npm_bootstrap_failure("hermes-agent@0.23.6", download());
+        let annotated = annotate_npm_bootstrap_failure("hermes-agent@1.0.4", download());
         let text = annotated.to_string();
         assert!(text.contains("fetch failed"), "keeps the original error");
         assert!(text.contains("HTTP(S)_PROXY"), "adds the proxy hint");
@@ -24000,7 +24041,7 @@ model = "gpt"
         // whose postinstall codeg also runs but which downloads nothing.
         for other in [
             "@zed-industries/claude-code-acp",
-            "@xai-official/grok@1.0.106",
+            "@xai-official/grok@1.0.112",
         ] {
             let other = annotate_npm_bootstrap_failure(other, download());
             assert!(!other.to_string().contains("HTTP(S)_PROXY"));
@@ -24008,7 +24049,7 @@ model = "gpt"
 
         // A hermes failure that isn't a download stays untouched.
         let permissions = annotate_npm_bootstrap_failure(
-            "hermes-agent@0.23.6",
+            "hermes-agent@1.0.4",
             AcpError::Protocol("failed to install npm package globally: EACCES".to_string()),
         );
         assert!(!permissions.to_string().contains("HTTP(S)_PROXY"));

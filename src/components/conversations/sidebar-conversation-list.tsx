@@ -240,6 +240,14 @@ const useIsomorphicLayoutEffect =
 // renders (the `byFolder` / `folderTotalCounts` memos depend on it).
 const EMPTY_CHILD_TO_PARENT: ReadonlyMap<number, number> = new Map()
 
+// The empty hint under an expanded but empty Folders / Chat / Recent section
+// (folderless, so no rail): one list row tall like every other row (virtua's
+// 32px item size), its text on the section label's inset, single-line. On a
+// first start these are all there is below the assistants, so they read as a
+// quiet, even column rather than a stack of differently-sized notes.
+const SECTION_EMPTY_HINT_CLASS =
+  "flex h-[2rem] items-center px-[0.5rem] text-xs text-muted-foreground/60 select-none"
+
 // Shared empty container map used when "Show worktrees" is off: no repo is a
 // worktree container, so every folder renders flat. Stable reference so the
 // `containerChildren` memo (and buildRows through it) doesn't churn.
@@ -3512,9 +3520,6 @@ export function SidebarConversationList({
     if (row.kind === "assistants") {
       return <SidebarAssistants dialogs={rosterDialogs.api} />
     }
-    // 上游的 `workspace-empty` / 助手段落特例分支不并入：本分支的行类型里没有
-    // `workspace-empty`（空工作区由 `showEmptyWorkspaceActions` 单独画），助手段落
-    // 统一由共用标题构建器 `sectionHeaderElement` 画。
     if (row.kind === "section") {
       // Section headers are not folder-scoped, so they skip themeWrap.
       // Every section header carries a top gap: it separates "Folders" from
@@ -3551,7 +3556,7 @@ export function SidebarConversationList({
         />
       )
     }
-    if (row.kind === "empty" || row.kind === "group-empty") return null
+    if (row.kind === "group-empty") return null
     if (row.kind === "folder") {
       return folderHeaderElement(row.folderId, {
         dragging: dragging?.kind === "folder" && dragging.id === row.folderId,
@@ -3575,12 +3580,42 @@ export function SidebarConversationList({
         rootGroup: true,
       })
     }
+    if (row.kind === "empty") {
+      // The empty hint stands where the folder's sessions would: one level
+      // under its header, so its text lines up with theirs. A worktree / root
+      // sub-group's header is itself one level in, and group membership adds
+      // another level on top, exactly as it does for the header.
+      const nested =
+        showWorktrees &&
+        (childToParent.has(row.folderId) || containerRepoIds.has(row.folderId))
+      const depth = (nested ? 1 : 0) + groupDepth(row.folderId) + 1
+      return (
+        // Full row height (h-[2rem], the fixed virtua item size) so the folder's
+        // connector spine stays continuous THROUGH an empty folder / sub-group
+        // ("no conversations") instead of breaking at a shorter box.
+        <div
+          className="relative flex h-[2rem] items-center text-xs text-muted-foreground/70"
+          style={{
+            paddingLeft: `calc(var(--conv-rail-axis) + 0.875rem + ${depth} * ${CONV_RAIL_DEPTH_STEP})`,
+          }}
+        >
+          <SubsessionAncestorRails depth={depth} fullHeight />
+          <span className="relative truncate">
+            {row.totalConversationCount === 0
+              ? t("emptyFolderHint")
+              : t("noUnfinishedConversations")}
+          </span>
+        </div>
+      )
+    }
     if (row.kind === "chats-empty") {
       // Folderless flat hint — no themeWrap, no conversation rail; align with the
       // section header's text inset (px-[0.5rem]) rather than the folder rail.
       return (
-        <div className="px-[0.5rem] py-[0.375rem] text-xs text-muted-foreground/70">
-          {filterNarrowed ? noMatchHint : t("noChats")}
+        <div className={SECTION_EMPTY_HINT_CLASS}>
+          <span className="truncate">
+            {filterNarrowed ? noMatchHint : t("noChats")}
+          </span>
         </div>
       )
     }
@@ -3590,8 +3625,10 @@ export function SidebarConversationList({
       // actions (Open Folder / Clone / Import) are how you add the first folder.
       // Under a tag filter it means no folder has a match, which says so.
       return (
-        <div className="px-[0.5rem] py-[0.375rem] text-xs text-muted-foreground/70">
-          {filterNarrowed ? noMatchHint : t("noFolders")}
+        <div className={SECTION_EMPTY_HINT_CLASS}>
+          <span className="truncate">
+            {filterNarrowed ? noMatchHint : t("noFolders")}
+          </span>
         </div>
       )
     }
@@ -3602,16 +3639,18 @@ export function SidebarConversationList({
       // the kind filter narrows the list to nothing — the hint names the
       // filter so the user knows what to undo.
       return (
-        <div className="px-[0.5rem] py-[0.375rem] text-xs text-muted-foreground/70">
-          {filterNarrowed
-            ? noMatchHint
-            : recentFilter === "chats"
-              ? t("noRecentChats")
-              : recentFilter === "folders"
-                ? t("noRecentFolders")
-                : recentFilter === "cli"
-                  ? t("noRecentCli")
-                  : t("noRecent")}
+        <div className={SECTION_EMPTY_HINT_CLASS}>
+          <span className="truncate">
+            {filterNarrowed
+              ? noMatchHint
+              : recentFilter === "chats"
+                ? t("noRecentChats")
+                : recentFilter === "folders"
+                  ? t("noRecentFolders")
+                  : recentFilter === "cli"
+                    ? t("noRecentCli")
+                    : t("noRecent")}
+          </span>
         </div>
       )
     }
@@ -3774,7 +3813,9 @@ export function SidebarConversationList({
         >
           <SubsessionAncestorRails depth={row.depth} />
           <span className="relative flex items-center gap-1.5">
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden />
+            <span className="inline-flex shrink-0 animate-spin" aria-hidden>
+              <Loader2 className="h-3 w-3" />
+            </span>
             {t("loadingSubsessions")}
           </span>
         </div>
@@ -3863,7 +3904,9 @@ export function SidebarConversationList({
         // z-20 keeps the refresh spinner above the sticky header overlay (z-10),
         // which lives in a later sibling and would otherwise paint over it.
         <div className="absolute top-0 left-0 right-0 flex items-center justify-center py-1 z-20 pointer-events-none">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+          <span className="inline-flex animate-spin" aria-hidden>
+            <Loader2 className="h-3.5 w-3.5 text-muted-foreground" />
+          </span>
         </div>
       )}
 

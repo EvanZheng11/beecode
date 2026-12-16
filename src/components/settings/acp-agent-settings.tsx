@@ -10255,7 +10255,7 @@ export function AcpAgentSettings() {
                           onChange={(event) => {
                             handleCodexConfigTomlTextChange(event.target.value)
                           }}
-                          placeholder={`model = "gpt-6.2-sol"
+                          placeholder={`model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 model_provider = "codeg"
 
@@ -13721,7 +13721,7 @@ base_url = "https://api.openai.com/v1"`}
                                   event.target.value
                                 )
                               }}
-                              placeholder="gpt-6.2-sol / claude-sonnet-5-5 / gemini-3.1-pro-preview"
+                              placeholder="gpt-6.3-astra / claude-sonnet-5-5 / gemini-3.1-pro-preview"
                             />
                           </div>
                         </AgentPanelCard>
@@ -13741,7 +13741,7 @@ base_url = "https://api.openai.com/v1"`}
                           placeholder={`{
   "apiBaseUrl": "https://api.example.com",
   "apiKey": "sk-...",
-  "model": "gpt-6.2-sol",
+  "model": "gpt-6.3-astra",
   "env": {
     "CUSTOM_KEY": "VALUE"
   }

@@ -8,6 +8,10 @@ BeeCode ist eine Arbeitsumgebung für Coding-Agenten wie Claude Code, Codex CLI,
 
 Du kannst vorhandene Gespräche importieren, durchsuchen und fortsetzen, Werkzeugaufrufe und Codeänderungen prüfen und Aufgaben in getrennten Git-Worktrees bearbeiten lassen. Editor, Terminal, Browser und eine freie Arbeitsfläche sind integriert. Modelle, MCP-Dienste und Skills lassen sich ebenfalls verwalten.
 
+[Persönliche Assistenten](https://docs.codeg.app/guide/assistants): Assistenten mit eigener Persona und eigenem Gedächtnis. Chatte mit ihnen oder erwähne sie per `@` in jeder Unterhaltung; sie verteilen Arbeit und begleiten sie bis zum PR.
+
+[Erweiterungen](https://docs.codeg.app/guide/extensions): Füge BeeCode Panels, Befehle, Themes und Hooks hinzu oder gib Agenten neue Werkzeuge. Installierbar aus dem Erweiterungscenter, von npm oder GitHub.
+
 BeeCode läuft als Desktop-App unter macOS, Windows und Linux sowie als eigenständiger Server oder mit Docker. Öffne ein Projekt, richte den Agenten mit deinem Konto oder API-Schlüssel ein und starte ein Gespräch. Funktionen mit Systemberechtigungen hängen von der Plattform ab.
 
 Danke an die Autoren und Mitwirkenden des ursprünglichen Projekts und an die Betreuer der verwendeten Open-Source-Abhängigkeiten.

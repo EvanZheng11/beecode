@@ -164,7 +164,8 @@ describe("conversationRowTimestamp", () => {
 
   it("tells a sub-session apart by its parent, not by its indent", () => {
     // Under Show worktrees a repo's own rows and its worktree's rows both sit
-    // at depth 1, yet they are top-level conversations sorted by `sortMode`.
+    // at depth 2 (one under their depth-1 sub-group header), yet they are
+    // top-level conversations sorted by `sortMode`.
     const rootConv = conv(5, 10, { created_at: created, updated_at: updated })
     const wtConv = conv(6, 11, { created_at: created, updated_at: updated })
     const nested = buildRows({
@@ -564,6 +565,7 @@ describe("buildRows", () => {
       foldersHeader(2),
       { kind: "folder", folderId: 20 },
       { kind: "folder", folderId: 10 },
+      // One level under the folder header, like a delegation child.
       { kind: "conversation", conversation: byFolder.get(10)![0], depth: 1 },
     ])
   })
@@ -1461,7 +1463,7 @@ describe("buildRows — Show worktrees container tree", () => {
     return i === -1 ? rows : rows.slice(0, i)
   }
 
-  it("nests a container repo's root sub-group + worktrees, each with sessions one level below its header", () => {
+  it("nests a container repo's root sub-group + worktrees, sub-groups at depth 1, sessions at 2", () => {
     const rootConv = conv(1, 10)
     const wtConv = conv(2, 11)
     const rows = buildRows({
@@ -1568,7 +1570,7 @@ describe("buildRows — Show worktrees container tree", () => {
     ])
   })
 
-  it("renders a repo with no worktree children flat (no root-group)", () => {
+  it("renders a repo with no worktree children flat (no root-group), sessions at depth 1", () => {
     const c = conv(1, 20)
     const rows = buildRows({
       pinned: [],

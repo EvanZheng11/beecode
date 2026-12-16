@@ -219,7 +219,9 @@ fn ensure_directory(path: &Path) -> Result<(), CreateDirectoryError> {
 /// 路径，也可以是绝对路径。
 ///
 /// - 相对路径按 `parent_path` 展开；`parent_path` 必须是已存在的绝对目录，
-///   并按给定写法使用（符号链接父目录会被跟随，和浏览器列出它时一致）。
+///   支持开头 `~`、`~/` 或 `~\` 按用户主目录展开
+///   （[`crate::paths::expand_home_path`]），其余按给定写法使用并保留空白
+///   （符号链接父目录会被跟随，和浏览器列出它时一致）。
 /// - 绝对路径直接作为目标，`parent_path` 此时不参与；缺失的各级目录逐段创建。
 /// - 逐段校验：空段与 `.` 忽略，`..`、保留名、控制字符等照旧拒绝。
 /// - 末级已存在（文件、目录、符号链接、悬空链接皆然）报 `AlreadyExists`，
@@ -247,11 +249,11 @@ pub fn create_directory_core(
     } else {
         // Relative (or empty) would resolve against the process's working
         // directory, which the user never sees in the browser.
-        let parent = Path::new(parent_path);
+        let parent = crate::paths::expand_home_path(parent_path);
         if !parent.is_absolute() {
             return Err(CreateDirectoryError::InvalidParent(parent_path.to_string()));
         }
-        match std::fs::metadata(parent) {
+        match std::fs::metadata(&parent) {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => return Err(CreateDirectoryError::InvalidParent(parent_path.to_string())),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -315,6 +317,8 @@ pub async fn create_directory(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::app_error::AppErrorCode;
 

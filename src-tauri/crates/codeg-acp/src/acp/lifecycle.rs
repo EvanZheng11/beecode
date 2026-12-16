@@ -466,7 +466,7 @@ pub async fn handle_event(
             else {
                 return Ok(());
             };
-            let (conversation_id, last_text, claimed, prompt_start_seq, delegation_owned) = {
+            let (conversation_id, last_text, turn_error, claimed, prompt_start_seq, delegation_owned) = {
                 let mut snap = state_arc.write().await;
                 if snap.prompt_start_seq.is_some_and(|seq| envelope.seq <= seq) {
                     return Ok(());
@@ -478,6 +478,7 @@ pub async fn handle_event(
                 (
                     snap.conversation_id,
                     snap.last_assistant_text.clone(),
+                    snap.last_turn_error.clone(),
                     claimed,
                     snap.prompt_start_seq,
                     snap.delegation_prompt_owned,
@@ -506,8 +507,17 @@ pub async fn handle_event(
                         if *origin != TurnCompletionOrigin::Prompt {
                             return Ok(());
                         }
-                        let status = claimed.then(|| {
-                            turn_complete_status(stop_reason).unwrap_or(ConversationStatus::Cancelled)
+                        let outcome = delegation_turn_outcome(
+                            cid,
+                            row.agent_type,
+                            stop_reason,
+                            last_text,
+                            turn_error,
+                        );
+                        // 历史委派卡片按落库状态重建，必须和实时回报一致。
+                        let status = claimed.then_some(match &outcome {
+                            DelegationOutcome::Ok(_) => ConversationStatus::PendingReview,
+                            DelegationOutcome::Err { .. } => ConversationStatus::Cancelled,
                         });
                         if let Some(status) = b
                             .complete_local_call(
@@ -521,7 +531,7 @@ pub async fn handle_event(
                                     seq: envelope.seq,
                                     status,
                                 }),
-                                delegation_turn_outcome(cid, row.agent_type, stop_reason, last_text),
+                                outcome,
                             )
                             .await?
                         {
@@ -663,7 +673,15 @@ fn delegation_turn_outcome(
     agent_type: crate::models::AgentType,
     stop_reason: &str,
     last_text: Option<String>,
+    turn_error: Option<String>,
 ) -> DelegationOutcome {
+    // 部分代理用终态 SessionFailure 报错，随后仍返回 end_turn。
+    if let ("end_turn", Some(error)) = (stop_reason, turn_error) {
+        return DelegationOutcome::from_err(
+            DelegationError::SubagentRuntimeError(error),
+            Some(conversation_id),
+        );
+    }
     match stop_reason {
         "end_turn" => DelegationOutcome::Ok(DelegationSuccess {
             text: last_text.unwrap_or_default(),
@@ -1563,6 +1581,57 @@ async fn register_delegation_tool_call_from_event(
                 match_key,
             )
             .await;
+    }
+}
+
+#[cfg(test)]
+mod child_turn_outcome_tests {
+    use super::delegation_turn_outcome;
+    use crate::acp::delegation::types::DelegationOutcome;
+    use crate::models::AgentType;
+
+    /// claude-agent-acp 0.117.1 (#1818) ends a turn refused with HTTP 403
+    /// `end_turn`, its failure told only as a terminal `sessionFailure`
+    /// (0.117.0 rejected the prompt `authRequired`). A delegation child's
+    /// parent hears that failure, not an empty success.
+    #[test]
+    fn a_failed_end_turn_reaches_the_parent_as_a_failure() {
+        let title = "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare";
+        match delegation_turn_outcome(
+            7,
+            AgentType::ClaudeCode,
+            "end_turn",
+            None,
+            Some(title.to_string()),
+        ) {
+            DelegationOutcome::Err {
+                code,
+                message,
+                child_conversation_id,
+            } => {
+                assert_eq!(code, "subagent_error");
+                assert!(message.contains(title), "{message}");
+                assert_eq!(child_conversation_id, Some(7));
+            }
+            other => panic!("expected a failure, got {other:?}"),
+        }
+
+        match delegation_turn_outcome(7, AgentType::ClaudeCode, "end_turn", Some("done".into()), None) {
+            DelegationOutcome::Ok(success) => assert_eq!(success.text, "done"),
+            other => panic!("expected a success, got {other:?}"),
+        }
+
+        // Every other stop reason keeps its own mapping.
+        match delegation_turn_outcome(
+            7,
+            AgentType::ClaudeCode,
+            "auth_required",
+            None,
+            Some(title.to_string()),
+        ) {
+            DelegationOutcome::Err { code, .. } => assert_eq!(code, "child_auth_required"),
+            other => panic!("expected a failure, got {other:?}"),
+        }
     }
 }
 
@@ -4994,21 +5063,31 @@ mod tests {
 
     #[tokio::test]
     async fn delegation_prompt_end_survives_internal_bus_lag() {
-        exercise_lagged_child(false, true, false).await;
+        exercise_lagged_child(false, true, false, None).await;
+    }
+
+    #[tokio::test]
+    async fn replayed_failed_end_turn_is_not_persisted_as_success() {
+        exercise_lagged_child(false, true, false, Some("HTTP 403")).await;
     }
 
     #[tokio::test]
     async fn exited_child_survives_removal_and_internal_bus_lag() {
-        exercise_lagged_child(true, true, false).await;
-        exercise_lagged_child(true, false, false).await;
+        exercise_lagged_child(true, true, false, None).await;
+        exercise_lagged_child(true, false, false, None).await;
     }
 
     #[tokio::test]
     async fn close_request_preserves_success_recorded_after_its_initial_replay() {
-        exercise_lagged_child(false, true, true).await;
+        exercise_lagged_child(false, true, true, None).await;
     }
 
-    async fn exercise_lagged_child(removed: bool, completed: bool, close_before_result: bool) {
+    async fn exercise_lagged_child(
+        removed: bool,
+        completed: bool,
+        close_before_result: bool,
+        failure: Option<&str>,
+    ) {
         let db = test_helpers::fresh_in_memory_db().await;
         let folder = test_helpers::seed_folder(&db, "/tmp/delegate-bus-lag").await;
         let parent = conversation_service::create(&db.conn, folder, AgentType::Pi, None, None)
@@ -5059,6 +5138,21 @@ mod tests {
             stop_reason: "end_turn".into(),
             agent_type: "pi".into(),
         };
+        if let Some(error) = failure {
+            emit_with_state(&state, &EventEmitter::Noop, AcpEvent::SessionFailure {
+                record: crate::acp::types::SessionFailureRecord {
+                    id: "t1:error".into(),
+                    revision: 1,
+                    category: "access".into(),
+                    severity: "error".into(),
+                    title: error.into(),
+                    details: None,
+                    actions: vec![],
+                    resolved: false,
+                    echoed_in_reply: false,
+                },
+            }).await;
+        }
         if close_before_result {
             let gate = manager.delegation_close_gate.read().await;
             let close = broker.close_local_task(
@@ -5113,7 +5207,11 @@ mod tests {
         dispatcher.abort();
         let _ = dispatcher.await;
         let outcome = outcome.unwrap().unwrap();
-        if completed {
+        if let Some(error) = failure {
+            assert!(matches!(outcome, DelegationOutcome::Err { code, message, .. }
+                if code == "subagent_error" && message.contains(error)));
+            assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::Cancelled);
+        } else if completed {
             assert!(matches!(outcome, DelegationOutcome::Ok(_)));
             assert_eq!(read_row_status(&db, child.id).await, ConversationStatus::PendingReview);
         } else {

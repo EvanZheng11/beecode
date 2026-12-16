@@ -12,6 +12,8 @@ BeeCode 是一个多智能体编码工作台，把 Claude Code、Codex CLI、Ope
 - 接入 [MiniMax Code](./docs/agents/minimax-code.md) 等 ACP 智能体，按任务选择工具。
 - 连接远程工作区，通过 Web 服务从浏览器访问，或接入聊天渠道跟进任务。
 - 导出会话、查看用量统计，备份与恢复工作台数据。
+- [个人助手](https://docs.codeg.app/guide/assistants)：有自己人设与记忆的助手。可单独聊天，也能在任意会话里 `@` 它；它会分派工作，一路跟到 PR。
+- [扩展](https://docs.codeg.app/guide/extensions)：为 BeeCode 添加面板、命令、主题和钩子，或给智能体提供新工具。可从扩展中心、npm 或 GitHub 安装。
 
 ## 使用方式
 
