@@ -108,6 +108,8 @@ export interface LiveRuns<
   claudeConversationId?: string
   subagents: LiveSubAgentRun[]
   delegations: LiveDelegationRun<B>[]
+  /** 与团队行去重前的活动子连接，用于订阅待处理请求。 */
+  allDelegations?: readonly LiveDelegationRun<B>[]
   /** 真实团队执行；旧接口未提供时视为空。 */
   team?: readonly TeamAttemptRun[]
   /** Rows in all kinds — what the chip says. */
@@ -136,7 +138,6 @@ export interface LiveRunsInput<
 }
 
 /**
- * 绑定给出的标识必须全部命中同一条活动执行；缺字段不猜，名字不参与匹配。
  * 团队派工没有普通工具卡片时，后端仍会为每个子连接发出
  * `DelegationChildRunning`，所以父连接的子连接和团队快照会同时出现。
  */
@@ -149,13 +150,6 @@ function matchedActiveTeamRun(
     attemptId: binding.parentToolUseId || null,
     delegationId: binding.taskId ?? null,
     childConversationId: binding.childConversationId ?? null,
-  }
-  if (
-    !hints.attemptId &&
-    !hints.delegationId &&
-    hints.childConversationId == null
-  ) {
-    return null
   }
   return (
     attempts.find((item) => matchesTeamAttemptHints(item.attempt, hints)) ??
@@ -275,7 +269,9 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
       : {}),
     subagents,
     delegations: visibleDelegations,
-    ...(uniqueTeam.length ? { team: uniqueTeam } : {}),
+    ...(uniqueTeam.length
+      ? { team: uniqueTeam, allDelegations: delegations }
+      : {}),
     count:
       tasks.length +
       subagents.length +
@@ -382,17 +378,24 @@ export interface TeamAttemptHints {
   childConversationId?: number | null
 }
 
-/** 多个标识同时给出时必须命中同一执行；名字不是路由键。 */
+/** 绑定可能先于快照到达。只有执行编号命中时，才允许快照暂缺其他编号。 */
 function matchesTeamAttemptHints(
   attempt: TeamAttempt,
   hints: TeamAttemptHints
 ): boolean {
   const { attemptId, delegationId, childConversationId } = hints
+  if (attemptId) {
+    if (attempt.id !== attemptId) return false
+  } else if (!delegationId && childConversationId == null) {
+    return false
+  }
   return (
-    (!attemptId || attempt.id === attemptId) &&
-    (!delegationId || attempt.delegationId === delegationId) &&
+    (!delegationId ||
+      attempt.delegationId === delegationId ||
+      (!!attemptId && attempt.delegationId == null)) &&
     (childConversationId == null ||
-      attempt.childConversationId === childConversationId)
+      attempt.childConversationId === childConversationId ||
+      (!!attemptId && attempt.childConversationId == null))
   )
 }
 
@@ -404,10 +407,7 @@ export function findTeamAttempt(
   run: TeamRun | undefined,
   hints: TeamAttemptHints
 ): TeamAttemptMatch | null {
-  const { attemptId, delegationId, childConversationId } = hints
-  if (!run || (!attemptId && !delegationId && childConversationId == null)) {
-    return null
-  }
+  if (!run) return null
   const attempt = run.attempts.find((item) =>
     matchesTeamAttemptHints(item, hints)
   )

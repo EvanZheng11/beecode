@@ -108,7 +108,9 @@ export function LiveRunsChip({
     },
     [onStopAsyncTask]
   )
-  const awaiting = useDelegationsAwaitingUser(runs.delegations)
+  const awaiting = useDelegationsAwaitingUser(
+    runs.allDelegations ?? runs.delegations
+  )
   const label = t("count", { count: runs.count })
 
   return (

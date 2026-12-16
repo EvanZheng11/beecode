@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import enMessages from "@/i18n/messages/en.json"
 import {
   StaticConnectionStoreProvider,
+  type ConnectionState,
   type ConnectionStoreApi,
 } from "@/contexts/acp-connections-context"
 import {
@@ -282,11 +283,12 @@ function seed(): void {
 function view(
   snapshot: TeamSnapshot,
   liveRuns: LiveRunsSource = NO_RUNS,
-  bindings: readonly DelegationBinding[] = []
+  bindings: readonly DelegationBinding[] = [],
+  store = EMPTY_CONNECTION_STORE
 ) {
   return (
     <NextIntlClientProvider locale="en" messages={enMessages}>
-      <StaticConnectionStoreProvider store={EMPTY_CONNECTION_STORE}>
+      <StaticConnectionStoreProvider store={store}>
         <StaticDelegationProvider
           value={{
             findByParentToolUseId: (id) =>
@@ -417,7 +419,7 @@ describe("MessageListView: 真实团队快照入口", () => {
     expect(screen.queryByText("查证停更")).toBeNull()
   })
 
-  it("与无关普通委派并存时保留两行并各自打开目标", async () => {
+  it("队友从启动到运行与普通委派各计一次，保留待处理提示并分别打开目标", async () => {
     const plain = delegationBinding({
       parentToolUseId: "call-plain",
       childConnectionId: "child-plain",
@@ -425,27 +427,49 @@ describe("MessageListView: 真实团队快照入口", () => {
       task: "普通委派查日志",
       taskId: "deleg-plain",
     })
-    render(
-      view(
-        teamSnapshot(),
-        {
-          ...NO_RUNS,
-          delegatedChildren: ["child-team", "child-plain"],
-        },
-        [delegationBinding(), plain]
-      )
+    const live = {
+      ...NO_RUNS,
+      delegatedChildren: ["child-team", "child-plain"],
+    }
+    const bindings = [delegationBinding(), plain]
+    const pending = {
+      pendingPermission: { request_id: "r1" },
+    } as ConnectionState
+    const store: ConnectionStoreApi = {
+      ...EMPTY_CONNECTION_STORE,
+      getConnection: (id) => (id === "child-team" ? pending : undefined),
+    }
+    const starting = teamSnapshot()
+    const attempt = starting.run!.attempts[0]!
+    attempt.status = "starting"
+    delete attempt.delegationId
+    delete attempt.childConversationId
+    const { rerender } = render(view(starting, live, bindings, store))
+    const name = `2 running · ${enMessages.Folder.chat.liveRuns.awaiting}`
+    await userEvent.click(screen.getByRole("button", { name }))
+    await userEvent.click(await screen.findByTestId("team-live-run-row"))
+    expect(openTeamViewerAttempt).toHaveBeenCalledWith(
+      CID,
+      expect.objectContaining({ runId: "run-9", attempt })
     )
 
-    const chip = screen.getByRole("button", { name: "2 running" })
+    rerender(view(teamSnapshot(), live, bindings, store))
+    const chip = screen.getByRole("button", { name })
     await userEvent.click(chip)
     const teamRow = await screen.findByTestId("team-live-run-row")
     expect(teamRow).toHaveAttribute("data-attempt-id", "attempt-1")
     expect(screen.getByText("普通委派查日志").closest("button")).not.toBeNull()
 
     await userEvent.click(teamRow)
-    expect(openTeamViewerAttempt).toHaveBeenCalledWith(
+    expect(openTeamViewerAttempt).toHaveBeenLastCalledWith(
       CID,
-      expect.objectContaining({ runId: "run-9" })
+      expect.objectContaining({
+        runId: "run-9",
+        attempt: expect.objectContaining({
+          id: "attempt-1",
+          status: "running",
+        }),
+      })
     )
 
     await userEvent.click(chip)
@@ -457,7 +481,7 @@ describe("MessageListView: 真实团队快照入口", () => {
         taskIdHint: "deleg-plain",
       }),
     })
-    expect(openTeamViewerAttempt).toHaveBeenCalledTimes(1)
+    expect(openTeamViewerAttempt).toHaveBeenCalledTimes(2)
   })
 
   it("同一执行出现普通委派卡片时不再多出一条团队入口", () => {
