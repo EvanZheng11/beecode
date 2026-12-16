@@ -2,7 +2,7 @@
 # 在临时桌面跑真实 Helper 测试，避免访问日常窗口和剪贴板。
 set -euo pipefail
 cd "$(dirname "$0")/../src-tauri"
-for tool in cargo node pgrep Xvfb xvfb-run dbus-daemon xfwm4 zenity xdotool python3; do
+for tool in cargo node pgrep Xvfb xvfb-run dbus-daemon xfwm4 zenity xmessage xdotool python3; do
   command -v "$tool" >/dev/null || { echo "缺少 $tool" >&2; exit 1; }
 done
 driver=${CODEG_TEST_DRIVER_DIR:-"$HOME/.local/share/app.codeg/acp-binaries/@cua-driver"}
@@ -32,6 +32,13 @@ env -i HOME="$root" XDG_RUNTIME_DIR="$root" CODEG_HOME="$root" CODEG_COMPUTER_HE
     id=$(xdotool search --sync --onlyvisible --name "^BeeCodeForeground$")
     xdotool windowactivate --sync "$id"
     BEECODE_TEST_TARGET_PID=$target BEECODE_TEST_FRONT_ID=$id "$1" --ignored --nocapture real_background_batch
+    xdotool windowmove --sync "$id" 60 70
+    xmessage -title BeeCodePrivate -geometry 240x160+880+600 -buttons OK test & private=$!
+    trap "kill $front $target $private $wm $bus_pid 2>/dev/null || true" EXIT
+    private_id=$(xdotool search --sync --onlyvisible --name "^BeeCodePrivate$")
+    xdotool windowactivate --sync "$private_id"
+    BEECODE_TEST_FRONT_ID=$id BEECODE_TEST_PRIVATE_ID=$private_id "$1" --ignored --nocapture entire_screen_x11
+    kill "$private"
     python3 -I ../scripts/computer-tray-fixture.py & tray=$!
     trap "kill $tray $front $target $wm $bus_pid 2>/dev/null || true" EXIT
     BEECODE_TEST_TRAY_PID=$tray "$1" --ignored --nocapture tray_window_is_restored_once

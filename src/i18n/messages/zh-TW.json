@@ -6316,6 +6316,7 @@
       }
     },
     "share": "分享視窗…",
+    "shareScreenOrWindow": "分享螢幕或視窗…",
     "openSettings": "開啟詳細設定",
     "request": {
       "title": "智慧體請求使用這些視窗",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "把視窗分享給智慧體",
+      "screenOrWindowTitle": "分享整個螢幕或單一視窗",
       "description": "所有對話中的智慧體都能讀取你共享的視窗，並在你允許操作的視窗裡點擊和輸入。僅本次執行的共享在停止共享、視窗關閉或閒置超過設定時長後結束；長期記住的應用程式會在重啟後繼續有效，直到你取消記住，執行「停止共享」只會讓它們在本次執行暫停。",
       "count": "{count, plural, other {# 個視窗}}",
       "sharedCount": "{count, plural, other {已分享 # 個}}",

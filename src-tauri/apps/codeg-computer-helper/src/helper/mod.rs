@@ -843,16 +843,28 @@ impl Delivery {
     }
 }
 
-/// The entire screen is offered on macOS and Windows; Linux has no one list
-/// of every window on it to judge them by (and Wayland no picture of it).
 fn screen_offered() -> Result<(), HelperError> {
-    if cfg!(any(target_os = "macos", windows)) {
+    if codeg_protocol::computer::agent::screen_supported() {
         Ok(())
     } else {
         Err(HelperError::new(
             HelperErrorCode::ActionFailed,
-            "The entire screen is not offered on Linux: share windows or applications instead.",
+            "当前桌面不支持整屏共享。Linux 需要本机 X11 会话。",
         ))
+    }
+}
+
+fn require_unlocked_screen() -> Result<(), HelperError> {
+    match session::state() {
+        session::SessionState::Unlocked => Ok(()),
+        session::SessionState::Locked => Err(HelperError::new(
+            HelperErrorCode::Paused,
+            "The screen is locked, or another user's session is active.",
+        )),
+        session::SessionState::Unknown => Err(HelperError::new(
+            HelperErrorCode::ActionFailed,
+            "无法确认桌面已解锁，已停止本次整屏操作。",
+        )),
     }
 }
 
@@ -1112,7 +1124,13 @@ async fn handle_op(
             state.require(OsPermission::ScreenRecording).await?;
             screen_offered()?;
             let driver = state.driver(stop).await?;
-            value(screen::capture(&driver, &rules, max_dimension).await?)
+            #[cfg(target_os = "linux")]
+            require_unlocked_screen()?;
+            let capture = screen::capture(&driver, &rules, max_dimension).await?;
+            state.check_not_stopped(stop)?;
+            #[cfg(target_os = "linux")]
+            require_unlocked_screen()?;
+            value(capture)
         }
         HelperOp::DriverReady => {
             state.driver(stop).await?;
@@ -1135,18 +1153,8 @@ async fn handle_op(
                 if stopped_now.load(Ordering::Acquire) > stop {
                     return Err(stopped());
                 }
-                match session::state() {
-                    session::SessionState::Unlocked => Ok(()),
-                    session::SessionState::Locked => Err(HelperError::new(
-                        HelperErrorCode::Paused,
-                        "The screen is locked, or another user's session is active.",
-                    )),
-                    session::SessionState::Unknown => Err(HelperError::new(
-                        HelperErrorCode::ActionFailed,
-                        "codeg cannot tell whether this desktop's session is locked, so it does \
-                         not act on the screen here.",
-                    )),
-                }
+                require_unlocked_screen()?;
+                state.check_not_stopped(stop)
             };
             ready()?;
             value(screen::act(&driver, &rules, &action, geometry, ready).await?)

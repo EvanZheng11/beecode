@@ -821,7 +821,8 @@ impl ComputerService {
         };
         let went_off = before.enabled && !after.enabled;
         let previous_stop = self.stop_count();
-        let stop = fence.then(|| self.invalidate_pending_operations());
+        let stop = (fence || (before.screen_enabled && !after.screen_enabled))
+            .then(|| self.invalidate_pending_operations());
         let ended = if went_off || mode_changed {
             #[cfg(feature = "tauri-runtime")]
             self.cancel_share_request();
@@ -1221,22 +1222,18 @@ impl ComputerService {
     /// Share the entire screen, or end its share — as
     /// [`share_unless_stopped`](Self::share_unless_stopped) shares a window,
     /// under the same lock and for the same reasons, and only where it is
-    /// offered: macOS and Windows, with its switch on.
+    /// offered by the host, with its switch on.
     fn share_screen_unless_stopped(
         &self,
         level: GrantLevel,
         since: u64,
-    ) -> Result<AppChange, AppCommandError> {
+    ) -> Result<(AppChange, Option<u64>), AppCommandError> {
         let _gate = self.grant_gate.lock().unwrap_or_else(|p| p.into_inner());
-        let policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
-        if policy.auto_share_active() {
-            return Err(AppCommandError::configuration_invalid(AUTO_SHARE_MANUAL_NOTE));
-        }
+        let mut policy = self.policy.lock().unwrap_or_else(|p| p.into_inner());
         if level != GrantLevel::None {
-            if !cfg!(any(target_os = "macos", windows)) {
+            if !crate::computer::agent::screen_supported() {
                 return Err(AppCommandError::configuration_invalid(
-                    "the entire screen is not offered on Linux; share windows or applications \
-                     instead",
+                    "当前桌面不支持整屏共享。Linux 需要本机 X11 会话。",
                 ));
             }
             if !policy.enabled {
@@ -1255,9 +1252,22 @@ impl ComputerService {
                 ));
             }
         }
-        Ok(self
+        let prior = self
             .targets
-            .share_screen(level, now_ms(), &self.me, &policy.blocklist))
+            .shared_screen()
+            .map_or(GrantLevel::None, |s| s.level);
+        if prior == level {
+            return Ok((AppChange::default(), None));
+        }
+        // 整屏独占共享范围。停止、超时或降为只读都不能令自动授权补回控制权。
+        policy.pause_auto_share();
+        let stop = self.invalidate_pending_operations();
+        #[cfg(feature = "tauri-runtime")]
+        self.cancel_share_request();
+        let change = self
+            .targets
+            .share_screen(level, now_ms(), &self.me, &policy.blocklist);
+        Ok((change, Some(stop)))
     }
 
     /// Whether a share begun at `since` may still land: computer use on,
@@ -2713,8 +2723,7 @@ pub struct ComputerStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codeg: Option<CodegTccStatus>,
     pub shared: Vec<SharedWindow>,
-    /// Whether the share picker offers the entire screen: macOS and
-    /// Windows, with its switch on.
+    /// Whether the host supports the entire screen and the user enabled it.
     pub screen_offered: bool,
 }
 
@@ -2801,9 +2810,7 @@ pub async fn computer_status_core(
         permissions,
         codeg: codeg_tcc(),
         shared: service.targets.shared(),
-        screen_offered: cfg!(any(target_os = "macos", windows))
-            && policy.screen_enabled
-            && !policy.auto_share_active(),
+        screen_offered: crate::computer::agent::screen_supported() && policy.screen_enabled,
     })
 }
 
@@ -3101,8 +3108,11 @@ pub async fn computer_share_screen_core(
     level: GrantLevel,
 ) -> Result<SharedState, AppCommandError> {
     let since = service.stop_count();
-    let change = service.share_screen_unless_stopped(level, since)?;
+    let (change, stop) = service.share_screen_unless_stopped(level, since)?;
     service.announce_change(change);
+    if let Some(stop) = stop {
+        service.halt_after_revocation(stop).await;
+    }
     Ok(service.shared_state())
 }
 
@@ -3184,6 +3194,7 @@ async fn resume_auto_share<F: std::future::Future<Output = ()>>(
             || !policy.enabled
             || !policy.has_automatic_sharing()
             || !policy.auto_share_paused
+            || service.targets.shared_screen().is_some()
         {
             return Err(AppCommandError::configuration_invalid("自动共享未暂停或已关闭"));
         }
@@ -3510,6 +3521,15 @@ mod tests {
         assert_eq!(service.stop_count(), current);
 
         manual_share();
+        assert!(resume_auto_share(&service, current, |_| async { panic!("整屏期间触发了恢复") })
+            .await
+            .is_err());
+        assert!(service.targets.shared_screen().is_some());
+        computer_share_screen_core(&service, GrantLevel::None).await.unwrap();
+        assert!(service.policy.lock().unwrap().auto_share_paused);
+        assert!(service.targets.shared_screen().is_none());
+        assert_eq!(service.stop_count(), current + 1);
+        let current = service.stop_count();
         let (ack, wait) = tokio::sync::oneshot::channel();
         let resume = resume_auto_share(&service, current, |stop| async move {
             assert_eq!(stop, current + 1);

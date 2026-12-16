@@ -6316,6 +6316,7 @@
       }
     },
     "share": "Compartilhar uma janela…",
+    "shareScreenOrWindow": "Compartilhar tela ou janela…",
     "openSettings": "Abrir ajustes detalhados",
     "request": {
       "title": "Um agente pede para usar estas janelas",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "Compartilhar uma janela com os agentes",
+      "screenOrWindowTitle": "Compartilhar a tela inteira ou uma janela",
       "description": "Agentes em todas as conversas podem ler as janelas que você compartilha e clicar e digitar nas que você permite agir. O compartilhamento de sessão única termina quando você o para, a janela fecha ou fica sem uso pelo tempo definido nas Configurações. Aplicativos lembrados de longo prazo continuam válidos após reiniciar até serem revogados, e Parar compartilhamento apenas os pausa nesta execução.",
       "count": "{count, plural, one {# janela} other {# janelas}}",
       "sharedCount": "{count, plural, one {# compartilhada} other {# compartilhadas}}",

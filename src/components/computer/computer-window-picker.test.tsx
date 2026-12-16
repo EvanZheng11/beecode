@@ -250,6 +250,14 @@ describe("ComputerWindowPicker", () => {
       (await appLevelsOf("TextEdit")).getByRole("button", { name: "Act" })
     ).toBeDisabled()
     expect(screen.getByRole("button", { name: /Share all/ })).toBeDisabled()
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop sharing all" }))
+    })
+    expect(card.getByRole("button", { name: "Off" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+    expect(levels.getByRole("button", { name: "Act" })).toBeEnabled()
   })
 
   /** Linux X11 支持整屏：窗口列表为空时也能直接选择整屏并撤权。 */
@@ -287,8 +295,7 @@ describe("ComputerWindowPicker", () => {
     expect(api.computerShareScreen).toHaveBeenLastCalledWith("none")
   })
 
-  /** Where it is not offered — switched off, or on Linux — the screen is
-   * not in the list. */
+  /** 宿主不支持或用户未开启时，选择器只提供窗口。 */
   it("offers the entire screen only where it is offered", async () => {
     api.computerAvailable.mockReturnValue(true)
     api.computerStatus.mockResolvedValue(status(true))

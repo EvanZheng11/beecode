@@ -34,7 +34,7 @@
  * own choices are shown as the application's, and wait until it is no longer
  * shared.
  *
- * Where the person has switched it on (macOS and Windows), the entire screen
+ * Where the person has switched it on (macOS, Windows or X11), the entire screen
  * heads the list: every window that may be shared, the ones that come up
  * later too, and the desktop's own shortcuts. While it is shared, every
  * window and application goes with it, and their own choices wait.
@@ -646,11 +646,11 @@ export function ComputerWindowPicker({
         (screenShared && rememberedApps.length > 0)
       ) {
         await computerStop()
-        setComputerSharedSince([], mark)
+        setComputerStateSince({ shared: [] }, mark)
         await refreshStatus()
       } else {
         await computerRevokeAll()
-        setComputerSharedSince([], mark)
+        setComputerStateSince({ shared: [] }, mark)
       }
     } catch (e) {
       setError(toErrorMessage(e))
@@ -839,7 +839,9 @@ export function ComputerWindowPicker({
       <DialogContent className="flex max-h-[min(calc(100dvh-2rem),52rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
         <div className="px-6 pt-6">
           <DialogHeader>
-            <DialogTitle>{t("title")}</DialogTitle>
+            <DialogTitle>
+              {screenOffered ? t("screenOrWindowTitle") : t("title")}
+            </DialogTitle>
             <DialogDescription>{t("description")}</DialogDescription>
           </DialogHeader>
         </div>

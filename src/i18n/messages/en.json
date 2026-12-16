@@ -6316,6 +6316,7 @@
       }
     },
     "share": "Share a window…",
+    "shareScreenOrWindow": "Share screen or window…",
     "openSettings": "Open full settings",
     "request": {
       "title": "An agent asks to use these windows",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "Share a window with agents",
+      "screenOrWindowTitle": "Share the entire screen or a window",
       "description": "Agents in every conversation can read the windows you share, and click and type in the ones you let them act on. Single-session sharing ends when you stop it, the window closes, or it goes unused for the time set in Settings. Long-term app permissions you remember stay in force across restarts until revoked, and are paused by Stop sharing for this run.",
       "count": "{count, plural, one {# window} other {# windows}}",
       "sharedCount": "{count, plural, one {# shared} other {# shared}}",

@@ -6316,6 +6316,7 @@
       }
     },
     "share": "Compartir una ventana…",
+    "shareScreenOrWindow": "Compartir pantalla o ventana…",
     "openSettings": "Abrir ajustes detallados",
     "request": {
       "title": "Un agente pide usar estas ventanas",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "Compartir una ventana con los agentes",
+      "screenOrWindowTitle": "Compartir toda la pantalla o una ventana",
       "description": "Los agentes de todas las conversaciones pueden leer las ventanas que compartes y hacer clic y escribir en las que les permites actuar. El uso compartido de una sola sesión termina al detenerlo, cerrar la ventana o quedar inactivo durante el tiempo configurado en Ajustes. Las aplicaciones recordadas a largo plazo siguen vigentes tras reiniciar hasta que se revoquen y Detener uso compartido solo las pausa en esta ejecución.",
       "count": "{count, plural, one {# ventana} other {# ventanas}}",
       "sharedCount": "{count, plural, one {# compartida} other {# compartidas}}",

@@ -7,7 +7,8 @@ use codeg_lib::acp::computer_tools::{
 };
 use codeg_lib::acp::InternalEventBus;
 use codeg_lib::commands::computer::{
-    computer_share_window_core, ComputerHost, ComputerService, McpComputerTools,
+    computer_share_screen_core, computer_share_window_core, ComputerHost, ComputerService,
+    McpComputerTools,
 };
 use codeg_lib::computer::agent::GrantLevel;
 use codeg_lib::computer::types::{ActDelivery, ActEffect, ComputerActRequest, ElementTarget};
@@ -21,6 +22,147 @@ fn active_window() -> String {
         .unwrap();
     assert!(result.status.success());
     String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+#[tokio::test]
+#[ignore = "只在 scripts/test-computer-x11.sh 创建的私有 Xvfb 上点击"]
+async fn entire_screen_x11() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use codeg_lib::computer::types::{AgentTarget, PointTarget, WindowCapture};
+
+    assert!(std::env::var("CODEG_VIRTUAL_XVFB_PID").is_ok());
+    let front = std::env::var("BEECODE_TEST_FRONT_ID").unwrap();
+    let private = std::env::var("BEECODE_TEST_PRIVATE_ID").unwrap();
+    let center = |id: &str| {
+        let output = Command::new("xdotool")
+            .args(["getwindowgeometry", "--shell", id])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let number = |prefix: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(prefix))
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()
+        };
+        (
+            number("X=") + number("WIDTH=") / 2,
+            number("Y=") + number("HEIGHT=") / 2,
+        )
+    };
+    let (left, right) = (center(&front), center(&private));
+    assert_eq!(active_window(), private);
+    let config = ComputerToolsRuntimeConfig::new();
+    let mut settings = ComputerToolsConfig {
+        enabled: true,
+        allow_foreground: true,
+        ..Default::default()
+    };
+    config.set(settings.clone()).await;
+    let broadcaster = Arc::new(WebEventBroadcaster::new());
+    let bus = Arc::new(InternalEventBus::new(Default::default()));
+    let emitter = EventEmitter::web_only(broadcaster.clone(), bus);
+    let service = ComputerService::start(
+        ComputerHost::Server {
+            broadcaster,
+            emitter,
+        },
+        config.clone(),
+    );
+    let tools = McpComputerTools::new(service.clone());
+    assert!(computer_share_screen_core(&service, GrantLevel::Read)
+        .await
+        .is_err());
+    settings.screen_enabled = true;
+    config.set(settings.clone()).await;
+    assert!(tools.capture("d1", None).await.capture.is_none());
+    let read = computer_share_screen_core(&service, GrantLevel::Read)
+        .await
+        .unwrap();
+    assert_eq!(read.screen.unwrap().level, GrantLevel::Read);
+    let windows = tools.list_windows(None).await;
+    assert_eq!(windows.screen.unwrap().target_id, "d1");
+    let capture = |result: codeg_lib::acp::computer_tools::ComputerCaptureOutcome| {
+        result
+            .capture
+            .unwrap_or_else(|| panic!("整屏截图失败：{:?}", result.note))
+    };
+    let click = |shot: &WindowCapture, (x, y): (u32, u32)| ComputerActRequest::Click {
+        target: AgentTarget::Point(PointTarget {
+            generation: shot.generation.clone(),
+            x: f64::from(x) * f64::from(shot.width) / shot.window_bounds.width,
+            y: f64::from(y) * f64::from(shot.height) / shot.window_bounds.height,
+        }),
+        button: Default::default(),
+        count: 1,
+        modifiers: Default::default(),
+    };
+    let pixel = |shot: &WindowCapture, (x, y): (u32, u32)| {
+        let bytes = STANDARD.decode(&shot.data).unwrap();
+        image::load_from_memory(&bytes)
+            .unwrap()
+            .to_rgb8()
+            .get_pixel(x, y)
+            .0
+    };
+    let full = capture(tools.capture("d1", None).await);
+    assert_eq!((full.width, full.height), (1280, 1024));
+    assert_ne!(pixel(&full, left), [24, 24, 27]);
+    assert_ne!(pixel(&full, right), [24, 24, 27]);
+    let denied = tools.act("d1", click(&full, left), None).await;
+    assert_eq!(denied.error.as_deref(), Some("computer_control_required"));
+    assert_eq!(active_window(), private);
+    computer_share_screen_core(&service, GrantLevel::Control)
+        .await
+        .unwrap();
+    let small = capture(tools.capture("d1", Some(640)).await);
+    assert_eq!((small.width, small.height), (640, 512));
+    assert!(tools
+        .act("d1", click(&full, left), None)
+        .await
+        .action
+        .is_none());
+    let clicked = tools.act("d1", click(&small, left), None).await;
+    assert!(clicked.action.is_some(), "{:?}", clicked.note);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while active_window() != front {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("缩放坐标点击没有到达目标窗口");
+    settings.blocklist = vec!["xmessage".into()];
+    config.set(settings.clone()).await;
+    let masked = capture(tools.capture("d1", None).await);
+    assert_eq!(pixel(&masked, right), [24, 24, 27]);
+    assert_ne!(pixel(&masked, left), [24, 24, 27]);
+    let blocked = tools.act("d1", click(&masked, right), None).await;
+    assert!(blocked.action.is_none(), "不得点击被遮盖窗口");
+    assert_eq!(active_window(), front);
+    settings.screen_enabled = false;
+    config.set(settings.clone()).await;
+    assert!(tools.capture("d1", None).await.capture.is_none());
+    assert!(tools
+        .act("d1", click(&masked, left), None)
+        .await
+        .action
+        .is_none());
+    settings.screen_enabled = true;
+    config.set(settings).await;
+    computer_share_screen_core(&service, GrantLevel::Control)
+        .await
+        .unwrap();
+    let masked = capture(tools.capture("d1", None).await);
+    service.stop().await;
+    assert!(tools.capture("d1", None).await.capture.is_none());
+    assert!(tools
+        .act("d1", click(&masked, left), None)
+        .await
+        .action
+        .is_none());
+    config.set(ComputerToolsConfig::default()).await;
 }
 
 #[tokio::test]

@@ -620,7 +620,7 @@ describe("StatusBarComputer", () => {
     mount()
     fireEvent.click(await screen.findByRole("button", { name: "Computer use" }))
     fireEvent.click(
-      await screen.findByRole("button", { name: "Share a window…" })
+      await screen.findByRole("button", { name: "Share screen or window…" })
     )
     expect(
       await screen.findByRole("group", {

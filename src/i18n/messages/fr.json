@@ -6316,6 +6316,7 @@
       }
     },
     "share": "Partager une fenêtre…",
+    "shareScreenOrWindow": "Partager l’écran ou une fenêtre…",
     "openSettings": "Ouvrir les réglages détaillés",
     "request": {
       "title": "Un agent demande à utiliser ces fenêtres",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "Partager une fenêtre avec les agents",
+      "screenOrWindowTitle": "Partager tout l’écran ou une fenêtre",
       "description": "Les agents de toutes les conversations peuvent lire les fenêtres que vous partagez et cliquer ou taper dans celles que vous autorisez à actionner. Le partage limité à cette exécution s’arrête quand vous l’arrêtez, que la fenêtre se ferme ou qu’elle reste inutilisée pendant la durée définie dans les Réglages. Les applications mémorisées à long terme restent actives après un redémarrage jusqu’à révocation, et Arrêter le partage ne les met en pause que pour cette exécution.",
       "count": "{count, plural, one {# fenêtre} other {# fenêtres}}",
       "sharedCount": "{count, plural, one {# partagée} other {# partagées}}",

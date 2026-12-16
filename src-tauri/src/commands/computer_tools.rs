@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::acp::computer_tools::{ComputerToolsConfig, ComputerToolsRuntimeConfig};
 use crate::app_error::AppCommandError;
 use crate::computer::agent::{
-    default_blocklist, is_default_key, DefaultBlockView, GrantLevel, RememberedApp,
+    default_blocklist, is_default_key, screen_supported, DefaultBlockView, GrantLevel, RememberedApp,
 };
 use crate::computer::keys::Platform;
 use crate::computer::stop_shortcut::StopShortcut;
@@ -139,6 +139,9 @@ pub struct ComputerToolsSettings {
     /// Whether the entire screen is offered in the share picker.
     #[serde(default)]
     pub screen_enabled: bool,
+    /// 仅报告宿主能力，不从请求或持久化配置读取。
+    #[serde(default = "screen_supported", skip_deserializing)]
+    pub screen_supported: bool,
 }
 
 fn serialize_remembered_apps<S: serde::Serializer>(
@@ -195,6 +198,7 @@ impl Default for ComputerToolsSettings {
             launch_enabled: false,
             clipboard_enabled: false,
             screen_enabled: false,
+            screen_supported: screen_supported(),
         }
     }
 }
@@ -822,6 +826,7 @@ mod tests {
             launch_enabled: true,
             clipboard_enabled: true,
             screen_enabled: true,
+            screen_supported: screen_supported(),
         }
         .into_runtime_config();
         assert!(cfg.launch_enabled);

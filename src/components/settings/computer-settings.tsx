@@ -453,14 +453,11 @@ export function ComputerSettingsSection() {
       setAutoShareBusy(false)
     }
   }, [refreshStatus, t])
-  // The entire screen is offered on macOS and Windows: Linux has no one list
-  // of every window on it to judge them by. The machine is the server's,
-  // where a server shares its screen — not the one this page shows on.
+  // 旧版没有整屏能力字段，按实际提供电脑操作的机器判断。
   const { isLinux: localLinux } = usePlatform()
   const isLinux = desktopHere
     ? localLinux
     : computerServerPlatform() === "linux"
-  /** 新后端按操作机器回报；旧版省略字段时保持原有平台判断。 */
   const canOfferScreen = screenSupported ?? !isLinux
 
   const forgetRemembered = useCallback(

@@ -6316,6 +6316,7 @@
       }
     },
     "share": "Fenster freigeben …",
+    "shareScreenOrWindow": "Bildschirm oder Fenster teilen …",
     "openSettings": "Alle Einstellungen öffnen",
     "request": {
       "title": "Ein Agent bittet um diese Fenster",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "Ein Fenster für Agenten freigeben",
+      "screenOrWindowTitle": "Gesamten Bildschirm oder ein Fenster teilen",
       "description": "Agenten in jeder Unterhaltung können geteilte Fenster lesen und in freigegebenen Fenstern klicken und tippen. Einmalige Freigaben enden beim Stoppen, beim Schließen des Fensters oder nach der in den Einstellungen festgelegten Leerlaufzeit. Langfristig gemerkte Apps bleiben über Neustarts hinweg gültig, bis du sie widerrufst, und werden durch „Teilen stoppen“ nur für diesen Lauf pausiert.",
       "count": "{count, plural, one {# Fenster} other {# Fenster}}",
       "sharedCount": "{count, plural, one {# freigegeben} other {# freigegeben}}",

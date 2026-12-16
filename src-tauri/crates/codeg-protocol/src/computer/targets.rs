@@ -685,7 +685,7 @@ impl TargetTable {
                 let Some(entry) = entries.get_mut(id) else {
                     continue;
                 };
-                if let Some((now, me, blocklist)) = automatic {
+                if let Some((now, me, blocklist)) = automatic.filter(|_| screen.is_none()) {
                     if grantable(&entry.app, me, blocklist).is_err() {
                         ended.extend(Self::revoke_entry(entry, GrantChange::Revoked));
                     } else if entry.grant.is_none() && !entry.gone && entry.worth_listing() {
@@ -3813,6 +3813,30 @@ mod tests {
         table
             .begin_screen_act(3_000, None, request)
             .map_err(|(why, _)| why)
+    }
+
+    #[test]
+    fn a_read_only_screen_never_gives_a_new_window_automatic_control() {
+        let table = TargetTable::new();
+        let me = me();
+        let list = Blocklist::new(&[]);
+        let automatic = Some((1_000, &me, &list));
+        let first = window(10, 111, 5, "One");
+        table.observe_with_policy(std::slice::from_ref(&first), None, automatic);
+        share_screen(&table, GrantLevel::Read, 2_000);
+        let (entries, _) = table.observe_with_policy(
+            &[first, window(20, 222, 7, "Two")],
+            None,
+            automatic,
+        );
+        assert_eq!(entries.len(), 2);
+        for entry in entries {
+            let grant = entry.grant.unwrap();
+            assert_eq!(grant.scope, GrantScope::Screen);
+            assert_eq!(grant.level, GrantLevel::Read);
+        }
+        share_screen(&table, GrantLevel::None, 3_000);
+        assert!(table.shared().is_empty());
     }
 
     /// Sharing the entire screen shares every window the rules allow — one

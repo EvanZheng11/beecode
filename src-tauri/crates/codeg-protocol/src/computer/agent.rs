@@ -28,6 +28,48 @@ use super::protocol::RawApp;
 /// out of reach as this one.
 pub const CODEG_BUNDLE_ID: &str = "app.codeg";
 
+/// 由提供桌面的宿主和 Helper 分别判定，不能用浏览器所在机器的平台代替。
+pub fn screen_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        local_x11(
+            std::env::var("DISPLAY").ok().as_deref(),
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+            std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cfg!(any(target_os = "macos", windows))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn local_x11(display: Option<&str>, wayland: Option<&str>, session: Option<&str>) -> bool {
+    if wayland.is_some_and(|s| !s.is_empty())
+        || session.is_some_and(|s| s.eq_ignore_ascii_case("wayland"))
+    {
+        return false;
+    }
+    let Some(number) = display.and_then(|s| s.strip_prefix(':').or_else(|| s.strip_prefix("unix:")))
+    else {
+        return false;
+    };
+    let number = number.strip_suffix(".0").unwrap_or(number);
+    number.parse::<u16>().is_ok()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_sharing_requires_local_x11_not_xwayland() {
+    assert!(local_x11(Some(":0"), None, Some("x11")));
+    assert!(local_x11(Some(":99.0"), None, None));
+    assert!(!local_x11(Some(":0"), Some("wayland-0"), None));
+    assert!(!local_x11(Some(":0"), None, Some("wayland")));
+    assert!(!local_x11(Some("localhost:10.0"), None, Some("x11")));
+    assert!(!local_x11(None, None, None));
+}
+
 /// The file names codeg's executable goes by, matched on any process's path
 /// for the same reason, where an application has no bundle identifier to
 /// know it by: on Windows, a development build next to the installed one is

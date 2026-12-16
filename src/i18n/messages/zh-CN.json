@@ -6316,6 +6316,7 @@
       }
     },
     "share": "共享窗口…",
+    "shareScreenOrWindow": "共享屏幕或窗口…",
     "openSettings": "打开详细设置",
     "request": {
       "title": "智能体请求使用这些窗口",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "把窗口共享给智能体",
+      "screenOrWindowTitle": "共享整个屏幕或单个窗口",
       "description": "所有对话中的智能体都能读取你共享的窗口，并在你允许操作的窗口里点击和输入。仅本次运行的共享在停止共享、窗口关闭或闲置超过设置时长后结束；长期记住的应用会在重启后继续有效，直到你取消记住，执行「停止共享」只会让它们在本次运行暂停。",
       "count": "{count, plural, other {# 个窗口}}",
       "sharedCount": "{count, plural, other {已共享 # 个}}",

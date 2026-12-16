@@ -34,7 +34,10 @@
 //! any other, and refuses no point — the click lands on what is under it,
 //! judged on its own. An action goes only while the screen is as its
 //! picture was taken: a point read off a picture of another size or scale
-//! would land elsewhere than it was judged. Linux is not offered the screen.
+//! would land elsewhere than it was judged. Linux uses the local X11 root.
+
+#[cfg(target_os = "linux")]
+mod x11;
 
 use std::time::Duration;
 
@@ -43,8 +46,7 @@ use serde_json::{json, Value};
 use super::driver_proc::DriverProc;
 use super::ops::shrink_png;
 #[cfg(any(target_os = "macos", windows))]
-use codeg_protocol::computer::agent::grantable;
-use codeg_protocol::computer::agent::Blocklist;
+use codeg_protocol::computer::agent::{grantable, Blocklist};
 use codeg_protocol::computer::protocol::{
     HelperError, HelperErrorCode, RawAct, RawCapture, ScreenGeometry, ScreenRules, WindowAction,
     WindowPoint,
@@ -99,7 +101,9 @@ impl ScreenWindow {
 
 /// The windows on the screen, judged by `rules`.
 pub async fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperError> {
+    #[cfg(any(target_os = "macos", windows))]
     let blocklist = Blocklist::from_entries(&rules.blocklist);
+    #[cfg(any(target_os = "macos", windows))]
     let me = rules.me.clone();
     #[cfg(target_os = "macos")]
     {
@@ -180,9 +184,16 @@ pub async fn windows(rules: &ScreenRules) -> Result<Vec<ScreenWindow>, HelperErr
         .await
         .map_err(|e| HelperError::failed(format!("the screen's windows could not be read: {e}")))
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
     {
-        let _ = (me, blocklist);
+        let rules = rules.clone();
+        tokio::task::spawn_blocking(move || x11::windows(&rules))
+            .await
+            .map_err(|e| HelperError::failed(format!("读取 X11 窗口失败：{e}")))?
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        let _ = rules;
         Err(HelperError::failed(
             "The entire screen is not offered on this system: share windows or applications \
              instead.",
@@ -353,9 +364,17 @@ pub async fn capture(
     max_dimension: Option<u32>,
 ) -> Result<RawCapture, HelperError> {
     for _ in 0..CAPTURE_ATTEMPTS {
+        #[cfg(target_os = "linux")]
+        let size = x11_size().ok_or_else(|| HelperError::failed("无法确认本机 X11 屏幕尺寸"))?;
         let before = windows(rules).await?;
         let picture = take_picture(driver).await?;
         let after = windows(rules).await?;
+        #[cfg(target_os = "linux")]
+        if size != (picture.screen_width, picture.screen_height) || x11_size() != Some(size) {
+            return Err(HelperError::failed(
+                "截图与 X11 桌面范围不同，请检查显示器布局后重新截图。",
+            ));
+        }
         if refused(&before) != refused(&after) {
             continue;
         }
@@ -552,11 +571,18 @@ fn lands_allowed(windows: &[ScreenWindow], (x, y): (f64, f64)) -> bool {
         })
 }
 
-/// Whether the screen is still as `geometry` says the picture was taken: the
-/// same size, at the same scale. macOS only, where the driver reads the
-/// point off a picture of the screen as it is at the moment of the action;
-/// elsewhere the point goes to the driver in the screen's own pixels, the
-/// units it was judged in.
+#[cfg(target_os = "linux")]
+fn x11_size() -> Option<(f64, f64)> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt;
+
+    let (connection, screen) = super::x11win::local_connection_with_screen()?;
+    let root = connection.setup().roots.get(screen)?.root;
+    let bounds = connection.get_geometry(root).ok()?.reply().ok()?;
+    Some((f64::from(bounds.width), f64::from(bounds.height)))
+}
+
+/// 输入前核对 X11 根窗口的像素尺寸；macOS 还需要核对显示缩放。
 fn same_screen(geometry: &ScreenGeometry) -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -567,7 +593,11 @@ fn same_screen(geometry: &ScreenGeometry) -> bool {
             && (screen.height - geometry.height).abs() < 0.5
             && (scale - geometry.scale).abs() < 0.01
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        x11_size() == Some((geometry.width, geometry.height))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = geometry;
         true

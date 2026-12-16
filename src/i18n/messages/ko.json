@@ -6316,6 +6316,7 @@
       }
     },
     "share": "창 공유…",
+    "shareScreenOrWindow": "화면 또는 창 공유…",
     "openSettings": "상세 설정 열기",
     "request": {
       "title": "에이전트가 이 창들의 사용을 요청합니다",
@@ -6326,6 +6327,7 @@
     },
     "picker": {
       "title": "에이전트와 창 공유",
+      "screenOrWindowTitle": "전체 화면 또는 창 공유",
       "description": "모든 대화의 에이전트는 공유한 창을 읽을 수 있고, 조작을 허용한 창에서 클릭과 입력을 할 수 있습니다. 이번 실행에만 적용되는 공유는 중지하거나 창을 닫거나 설정한 시간 동안 사용하지 않으면 종료됩니다. 장기 기억한 앱은 해제할 때까지 재시작 후에도 유효하며, 모든 공유 중지는 이번 실행 동안만 일시 중지합니다.",
       "count": "{count, plural, other {창 #개}}",
       "sharedCount": "{count, plural, other {#개 공유 중}}",
