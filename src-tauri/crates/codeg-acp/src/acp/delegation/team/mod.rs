@@ -8,7 +8,7 @@ mod scheduler;
 mod tests;
 mod workspace;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -28,6 +28,56 @@ pub(super) struct Coordinator {
     // 仅保护短读改写。绝不持锁等待工具、启动进程、网络或用户答复。
     update: tokio::sync::Mutex<()>,
     workers: Mutex<HashSet<String>>,
+    admissions: Mutex<HashMap<i32, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+}
+
+impl Coordinator {
+    // 按主会话串行化用户撤权与首条正文提交；不得持有全局状态锁等待工具。
+    async fn admission(&self, cid: i32) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.admissions.lock().unwrap();
+            locks.retain(|_, v| v.strong_count() > 0);
+            let lock = locks
+                .get(&cid)
+                .and_then(std::sync::Weak::upgrade)
+                .unwrap_or_else(|| Arc::new(tokio::sync::Mutex::new(())));
+            locks.insert(cid, Arc::downgrade(&lock));
+            lock
+        };
+        lock.lock_owned().await
+    }
+}
+
+pub(super) async fn admit_prompt(
+    broker: &DelegationBroker,
+    cid: i32,
+    connection: &str,
+    attempt_id: &str,
+    call_id: &str,
+) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    let admission = broker.teams.admission(cid).await;
+    let _guard = broker.teams.update.lock().await;
+    let db = db(broker)?;
+    let mut session: Session = read(db, &session_key(cid)).await?;
+    let r = session.run.as_mut().ok_or("无活动团队")?;
+    let a = r
+        .attempts
+        .iter_mut()
+        .find(|a| a.id == attempt_id)
+        .ok_or("执行编号已失效")?;
+    if session.connection != connection
+        || r.status != Status::Running
+        || a.status != Phase::Starting
+        || a.delegation_id.is_some()
+        || r.tasks.get(&a.task_id) != Some(&Task::Running)
+        || r.next.contains_key(&a.task_id)
+        || !broker.config_snapshot().await.enabled
+    {
+        return Err("用户已撤销本次派工或该执行已提交".into());
+    }
+    a.delegation_id = Some(call_id.to_owned());
+    write(db, &session_key(cid), &session).await?;
+    Ok(admission)
 }
 
 fn db(broker: &DelegationBroker) -> Result<&DatabaseConnection, String> {
@@ -184,6 +234,11 @@ pub async fn user(broker: &DelegationBroker, input: Value) -> Result<Value, Stri
     let op = text(&input, "op")?;
     let cid: i32 = parse(&input["conversationId"])?;
     let db = db(broker)?;
+    let _admission = if matches!(op, "cancel" | "pause" | "hold" | "switch") {
+        Some(broker.teams.admission(cid).await)
+    } else {
+        None
+    };
     let _guard = broker.teams.update.lock().await;
     let settings: Settings = read(db, SETTINGS).await?;
     if cid == 0 {

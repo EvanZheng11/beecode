@@ -3930,6 +3930,7 @@ impl DelegationBroker {
             );
         }
 
+        let team_launch = team.is_some();
         if let (Some(team), Some((mode, values))) = (team, verify_preferences) {
             let configured = self
                 .spawner
@@ -4009,6 +4010,24 @@ impl DelegationBroker {
         // `child_connection_id` lets each resolver gate on the id it holds —
         // `complete_call` the `call_id`, `cancel_by_child_connection` the
         // `child_connection_id`.
+        let admission = if team_launch && self.remote_tracker.is_some() {
+            match super::team::admit_prompt(
+                self,
+                req.parent_conversation_id,
+                &req.parent_connection_id,
+                &req.parent_tool_use_id,
+                &call_id,
+            ).await {
+                Ok(guard) => Some(guard),
+                Err(reason) => {
+                    self.drop_inflight(inflight_id).await;
+                    let _ = self.spawner.disconnect(&child_connection_id).await;
+                    return team_setup_report(req.agent_type, super::spawner::TeamSetupError::Blocked(reason));
+                }
+            }
+        } else {
+            None
+        };
         let prompt_boundary = self
             .pending
             .inner
@@ -4027,7 +4046,10 @@ impl DelegationBroker {
             )
             .await
         {
-            Ok(cid) => cid,
+            Ok(cid) => {
+                drop(admission);
+                cid
+            }
             Err(e) => {
                 // Setup failed before parking — release the reservation (and
                 // discard any terminal that buffered against this delegation in

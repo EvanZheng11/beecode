@@ -150,6 +150,74 @@ fn dispute_needs_distinct_verifier_and_blocks_acceptance() {
 }
 
 #[tokio::test]
+async fn cancel_before_submit_revokes_the_reservation() {
+    let db = Arc::new(fresh_in_memory_db().await);
+    let b = DelegationBroker::new(
+        Arc::new(MockSpawner::new()),
+        Arc::new(DbDepthLookup { db: db.clone() }),
+    )
+    .with_remote_db(db.clone());
+    b.set_config(DelegationConfig {
+        enabled: true,
+        ..Default::default()
+    })
+    .await;
+    let folder = seed_folder(&db, "/project").await;
+    let cid = seed_conversation(&db, folder, AgentType::Codex).await;
+    let mut r = run();
+    let mut reservation = r.reserve().remove(0);
+    let cancel = json!({"op":"cancel","runId":r.id,"revision":r.revision,"conversationId":cid,"operationId":id()});
+    let s = Session {
+        run: Some(r),
+        connection: "parent".into(),
+        ..Default::default()
+    };
+    write(&db.conn, &session_key(cid), &s).await.unwrap();
+    user(&b, cancel).await.unwrap();
+    assert!(admit_prompt(&b, cid, "parent", &reservation.id, "call")
+        .await
+        .is_err());
+    scheduler::recover(&b, cid, "parent", &mut reservation)
+        .await
+        .unwrap();
+    assert_eq!(reservation.status, Phase::Failed);
+    assert!(!reservation.active());
+}
+
+#[tokio::test]
+async fn submission_is_recorded_before_dispatch_and_cannot_be_repeated() {
+    let db = Arc::new(fresh_in_memory_db().await);
+    let b = DelegationBroker::new(
+        Arc::new(MockSpawner::new()),
+        Arc::new(DbDepthLookup { db: db.clone() }),
+    )
+    .with_remote_db(db.clone());
+    b.set_config(DelegationConfig {
+        enabled: true,
+        ..Default::default()
+    })
+    .await;
+    let mut r = run();
+    let a = r.reserve().remove(0);
+    let s = Session {
+        run: Some(r),
+        connection: "parent".into(),
+        ..Default::default()
+    };
+    write(&db.conn, &session_key(42), &s).await.unwrap();
+    let lock = admit_prompt(&b, 42, "parent", &a.id, "call").await.unwrap();
+    let saved: Session = read(&db.conn, &session_key(42)).await.unwrap();
+    assert_eq!(
+        saved.run.unwrap().attempts[0].delegation_id.as_deref(),
+        Some("call")
+    );
+    drop(lock);
+    assert!(admit_prompt(&b, 42, "parent", &a.id, "second")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn concurrent_approval_stale_proposal_and_reopen() {
     let db = Arc::new(fresh_in_memory_db().await);
     let folder = seed_folder(&db, "/project").await;

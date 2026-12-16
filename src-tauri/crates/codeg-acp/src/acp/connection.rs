@@ -2972,6 +2972,11 @@ pub async fn spawn_agent_connection(
     terminal_shell_config: TerminalShellRuntimeConfig,
     seed: SpawnSeed,
 ) -> Result<tokio::sync::oneshot::Receiver<Result<(), String>>, AcpError> {
+    if seed.access == crate::acp::delegation::spawner::LaunchAccess::TeamRead
+        && (agent_type != AgentType::ClaudeCode || session_id.is_some() || seed.require_existing_session)
+    {
+        return Err(AcpError::SpawnFailed("只读队友需要新建受限 Claude 会话".into()));
+    }
     // Use the same cwd for launch settings, the subprocess and session/new.
     let launch_cwd = resolve_working_dir(working_dir.as_deref());
     // Create the authoritative session state up front. Subsequent emit_with_state
@@ -44478,12 +44483,19 @@ mod tests {
 
     #[test]
     fn team_read_session_limits_claude_to_inspection() {
-        let req = new_session_request_for(AgentType::ClaudeCode, Path::new("/tmp"), Vec::new(), &ClaudeSessionOptions::new(true), false, true);
-        let meta=req.meta.unwrap();
-        let options=&meta["claudeCode"]["options"];
-        assert_eq!(options["tools"],serde_json::json!(["Read","Glob","Grep"]));
-        assert_eq!(options["strictMcpConfig"],true);
-        assert_eq!(options["settingSources"],serde_json::json!([]));
+        let req = new_session_request_for(
+            AgentType::ClaudeCode,
+            std::path::Path::new("/tmp"),
+            Vec::new(),
+            &ClaudeSessionOptions::new(true),
+            false,
+            true,
+        );
+        let meta = req.meta.unwrap();
+        let options = &meta["claudeCode"]["options"];
+        assert_eq!(options["tools"], serde_json::json!(["Read", "Glob", "Grep"]));
+        assert_eq!(options["strictMcpConfig"], true);
+        assert_eq!(options["settingSources"], serde_json::json!([]));
         assert!(meta.get("systemPrompt").is_none());
     }
 
@@ -56411,6 +56423,7 @@ mod tests {
             "cli-root",
             std::path::Path::new("/tmp"),
             LaunchGroups {
+                team_member: false,
                 tasks: false,
                 result: true,
                 personal_agent: false,

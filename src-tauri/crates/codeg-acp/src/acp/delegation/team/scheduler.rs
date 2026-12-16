@@ -1,3 +1,4 @@
+use sea_orm::{ColumnTrait, QueryFilter};
 use std::time::Duration;
 
 use super::*;
@@ -22,11 +23,7 @@ pub(super) async fn commit(
 // 重新打开只恢复已有任务的观察，不重放启动请求。
 pub(super) fn attach(broker: &DelegationBroker, cid: i32, s: &Session) {
     if let Some(r) = &s.run {
-        for a in r
-            .attempts
-            .iter()
-            .filter(|a| matches!(a.status, Phase::Starting | Phase::Running))
-        {
+        for a in r.attempts.iter().filter(|a| a.active()) {
             spawn(broker, cid, s, a.clone(), false);
         }
     }
@@ -230,6 +227,48 @@ pub(super) fn finish(run: &mut Run, a: &Attempt, unavailable: bool) {
     run.settle();
 }
 
+// 首次正文的提交编号在发送之前落盘。旧版的执行也可通过父子关联找回。
+pub(super) async fn recover(
+    broker: &DelegationBroker,
+    cid: i32,
+    conn: &str,
+    a: &mut Attempt,
+) -> Result<(), String> {
+    let linked = conversation::Entity::find()
+        .filter(conversation::Column::ParentId.eq(cid))
+        .filter(conversation::Column::ParentToolUseId.eq(&a.id))
+        .filter(conversation::Column::DeletedAt.is_null())
+        .one(db(broker)?)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(row) = linked {
+        if a.delegation_id.is_some() && a.delegation_id != row.delegation_call_id {
+            return Err("原委派编号与子会话不匹配".into());
+        }
+        a.child_conversation_id = Some(row.id);
+        a.delegation_id = row.delegation_call_id;
+    } else if a.delegation_id.is_none()
+        && a.child_conversation_id.is_none()
+        && a.status == Phase::Starting
+    {
+        a.status = Phase::Failed;
+        a.result = Some("启动中断，任务正文未提交，可重试".into());
+        return Ok(());
+    }
+    if let Some(task) = a.delegation_id.as_deref() {
+        let report = broker
+            .get_task_status(conn, Some(cid), task, StatusWait::Immediate)
+            .await;
+        apply_report(a, report);
+    } else {
+        a.status = Phase::Uncertain;
+    }
+    if a.status == Phase::Uncertain {
+        a.result = Some("原执行状态待核实".into());
+    }
+    Ok(())
+}
+
 async fn drive(
     broker: &DelegationBroker,
     cid: i32,
@@ -250,9 +289,8 @@ async fn drive(
                 a.result = Some(reason);
             }
         }
-    } else if a.delegation_id.is_none() {
-        a.status = Phase::Uncertain;
-        a.result = Some("启动结果未记录，需核实原执行".into());
+    } else {
+        recover(broker, cid, conn, &mut a).await?;
     }
     if let Some(child) = a.child_conversation_id {
         a.actual = execution::actual(broker, child).await.or(a.actual);
@@ -271,12 +309,22 @@ async fn drive(
             let changed = saved.status != a.status
                 || saved.child_conversation_id != a.child_conversation_id
                 || saved.actual != a.actual;
+            if !changed && a.status == Phase::Uncertain {
+                return Ok(());
+            }
+            if a.delegation_id.is_none() && saved.delegation_id.is_some() {
+                a.delegation_id = saved.delegation_id.clone();
+                a.status = Phase::Uncertain;
+            }
             *saved = a.clone();
             if a.status != Phase::Running {
                 finish(r, &a, unavailable);
                 return commit(broker, cid, &mut s).await;
             }
             let cancel = r.status == Status::Canceled;
+            if !cancel && r.tasks.get(&a.task_id) == Some(&Task::Blocked) {
+                r.tasks.insert(a.task_id.clone(), Task::Running);
+            }
             if changed {
                 write(db, &session_key(cid), &s).await?;
             }
