@@ -334,12 +334,14 @@ describe("MessageListView: 真实团队快照入口", () => {
     await userEvent.click(rows[1]!)
     expect(openTeamViewerAttempt).toHaveBeenCalledTimes(3)
     expect(
-      openTeamViewerAttempt.mock.calls.every(
-        ([conversationId, item]) =>
-          conversationId === CID &&
-          item.runId === "run-9" &&
-          item.attempt.id === "attempt-1"
-      )
+      vi
+        .mocked(openTeamViewerAttempt)
+        .mock.calls.every(
+          ([conversationId, item]) =>
+            conversationId === CID &&
+            item.runId === "run-9" &&
+            item.attempt.id === "attempt-1"
+        )
     ).toBe(true)
   })
 

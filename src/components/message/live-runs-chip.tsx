@@ -268,7 +268,7 @@ const TeamRunRow = memo(function TeamRunRow({
   item: TeamAttemptRun
   onNavigate: () => void
 }) {
-  const t = useTranslations("TeamViewer")
+  const t = useTranslations("TeamPlan")
   const viewer = useSessionViewerHost()
   const conversationId = viewer?.parentConversationId ?? null
   const status: TeamAttemptViewStatus = teamAttemptStatus(item)

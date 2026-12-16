@@ -246,7 +246,8 @@ describe("Assistant editor → Team candidates", () => {
   it("keeps ordered candidates and writes the real tool config keys", async () => {
     const user = userEvent.setup()
     renderEditor()
-
+    expect(screen.queryByTestId("team-candidate-0")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Team candidates" }))
     expect(team.conversationId).toBe(0)
     const first = screen.getByTestId("team-candidate-0")
     expect(within(first).getByText("Assistant default")).toBeInTheDocument()
@@ -284,6 +285,7 @@ describe("Assistant editor → Team candidates", () => {
   it("uses the selected tool's own option ids and drops the old tool's keys", async () => {
     const user = userEvent.setup()
     renderEditor()
+    await user.click(screen.getByRole("button", { name: "Team candidates" }))
     const first = screen.getByTestId("team-candidate-0")
 
     await choose(user, first, "Agent", "OpenCode")
@@ -306,6 +308,7 @@ describe("Assistant editor → Team candidates", () => {
   it("allows one to three ordered entries and marks stale values unverified", async () => {
     const user = userEvent.setup()
     renderEditor()
+    await user.click(screen.getByRole("button", { name: "Team candidates" }))
     const add = screen.getByRole("button", { name: "Add candidate" })
     await user.click(add)
     await user.click(add)
