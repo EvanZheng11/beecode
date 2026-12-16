@@ -109,14 +109,19 @@ async fn plan_for(
     existing: Option<&Run>,
 ) -> Result<Plan, String> {
     let mut plan: Plan = parse(&input["plan"])?;
+    let mut snapshots = Vec::new();
     for m in &mut plan.members {
+        // 引用只能来自本次解析或本轮已保存的同一成员。
+        m.assistant_snapshot_id = None;
         if let Some(uid) = &m.bot {
             if let Some(saved) = existing.and_then(|r| {
                 r.plan
                     .members
                     .iter()
-                    .find(|x| x.id == m.id && x.bot == m.bot)
+                    .chain(r.proposed.iter().flat_map(|p| &p.members))
+                    .find(|x| x.id == m.id && x.bot == m.bot && x.assistant_snapshot_id.is_some())
             }) {
+                m.assistant_snapshot_id = saved.assistant_snapshot_id.clone();
                 m.candidates = saved.candidates.clone();
                 continue;
             }
@@ -124,15 +129,18 @@ async fn plan_for(
                 .resolve_bot(uid)
                 .await
                 .ok_or_else(|| format!("助手 {} 不可用", m.name))?;
-            // 工具提供的候选不得改写用户在助手里保存的配置。
+            // 保存完整的助手设置。候选附带的探测参数不进入计划和执行。
             m.candidates = settings.candidates.get(uid).cloned().unwrap_or_else(|| {
                 vec![Candidate {
                     agent: tool.as_wire().into_owned(),
                     model: None,
                     effort: None,
-                    config_values: Some(assistant.agent_options.config_values),
+                    config_values: None,
                 }]
             });
+            let snapshot_id = id();
+            snapshots.push((Member::assistant_snapshot_key(&snapshot_id), (tool, assistant)));
+            m.assistant_snapshot_id = Some(snapshot_id);
         } else if m
             .candidates
             .iter()
@@ -140,8 +148,14 @@ async fn plan_for(
         {
             return Err("临时成员只能指定工具、模型和强度".into());
         }
+        for candidate in &mut m.candidates {
+            candidate.config_values = None;
+        }
     }
     plan.validate(settings)?;
+    for (key, assistant) in snapshots {
+        write(db(broker)?, &key, &assistant).await?;
+    }
     Ok(plan)
 }
 

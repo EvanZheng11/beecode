@@ -1,9 +1,12 @@
 use super::*;
 use crate::acp::delegation::{
+    assistants::{AssistantLookup, DelegatableAssistant},
     broker::{DbDepthLookup, DelegationConfig},
     spawner::mock::MockSpawner,
+    types::AgentDelegationDefaults,
 };
 use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
+use crate::models::personal_agent_bots::BotAvatar;
 use crate::models::AgentType;
 
 fn plan() -> Plan {
@@ -15,6 +18,153 @@ fn plan() -> Plan {
         {"id":"T2","memberId":"b","title":"核验","prompt":"核验"},
         {"id":"T3","memberId":"a","title":"总结","prompt":"总结","dependsOn":["T1","T2"]}
     ]})).unwrap()
+}
+
+struct TestAssistant(std::sync::Mutex<DelegatableAssistant>);
+
+#[async_trait::async_trait]
+impl AssistantLookup for TestAssistant {
+    async fn by_uid(&self, uid: &str) -> Option<DelegatableAssistant> {
+        let assistant = self.0.lock().unwrap();
+        (assistant.uid == uid).then(|| assistant.clone())
+    }
+
+    async fn by_legacy_id(&self, _: i32) -> Option<DelegatableAssistant> {
+        None
+    }
+
+    async fn roster(&self) -> Vec<DelegatableAssistant> {
+        vec![self.0.lock().unwrap().clone()]
+    }
+}
+
+#[tokio::test]
+async fn approved_assistant_snapshot_preserves_permissions_across_candidates() {
+    let db = Arc::new(fresh_in_memory_db().await);
+    let project = tempfile::tempdir().unwrap();
+    let folder = seed_folder(&db, project.path().to_str().unwrap()).await;
+    let cid = seed_conversation(&db, folder, AgentType::Codex).await;
+    let original = AgentDelegationDefaults {
+        mode_id: Some("manual".into()),
+        config_values: [
+            ("model".into(), "preferred".into()),
+            ("effort".into(), "high".into()),
+            ("sandbox".into(), "workspace-write".into()),
+        ]
+        .into(),
+    };
+    let assistants = Arc::new(TestAssistant(std::sync::Mutex::new(DelegatableAssistant {
+        id: 42,
+        uid: "reviewer".into(),
+        name: "复验员".into(),
+        persona: String::new(),
+        agent_type: AgentType::Codex,
+        agent_options: original.clone(),
+        instructions: "测试常驻指令".into(),
+        avatar: BotAvatar::default_for("reviewer"),
+        legacy_id: None,
+    })));
+    let broker = DelegationBroker::new(
+        Arc::new(MockSpawner::new()),
+        Arc::new(DbDepthLookup { db: db.clone() }),
+    )
+    .with_remote_db(db.clone())
+    .with_assistants(assistants.clone());
+    broker
+        .set_config(DelegationConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .await;
+    user(
+        &broker,
+        json!({
+            "op":"enable","enabled":true,"operationId":id(),"conversationId":cid
+        }),
+    )
+    .await
+    .unwrap();
+    let settings: Settings = parse(&json!({
+        "maxParallel":3,"fallback":"same","allowTemp":true,"strictEffort":true,
+        "candidates":{"reviewer":[
+            {"agent":"codex","model":"preferred","effort":"high",
+             "configValues":{"model":"preferred","effort":"high","sandbox":"untrusted"}},
+            {"agent":"codex","model":"backup","effort":"medium"}
+        ]}
+    }))
+    .unwrap();
+    user(
+        &broker,
+        json!({
+            "op":"settings","conversationId":0,"settings":settings,"previous":Settings::default()
+        }),
+    )
+    .await
+    .unwrap();
+    let mut input = json!(plan());
+    input["members"][0]["bot"] = json!("reviewer");
+    input["members"][0]["assistantSnapshotId"] = json!("forged");
+    input["members"][1]["assistantSnapshotId"] = json!("forged");
+    input["tasks"][0]["access"] = json!("write");
+    let propose = || {
+        agent(
+            &broker,
+            "main",
+            cid,
+            project.path(),
+            json!({
+                "op":"propose","plan":input
+            }),
+        )
+    };
+    let view = propose().await.unwrap();
+    {
+        let mut current = assistants.0.lock().unwrap();
+        current.instructions = "改过的指令".into();
+        current.agent_options = AgentDelegationDefaults::default();
+    }
+    let repeated = propose().await.unwrap();
+    assert_eq!(view["revision"], repeated["revision"]);
+    let serialized = view.to_string();
+    for private in [
+        "forged",
+        "sandbox",
+        "untrusted",
+        "测试常驻指令",
+        "改过的指令",
+    ] {
+        assert!(!serialized.contains(private));
+    }
+
+    // 核准后从持久化计划加载，验证启动阶段拿到原快照和独立候选。
+    user(
+        &broker,
+        json!({
+            "op":"approve","conversationId":cid,"operationId":id(),
+            "runId":view["runId"],"revision":view["revision"]
+        }),
+    )
+    .await
+    .unwrap();
+    let stored: Session = read(&db.conn, &session_key(cid)).await.unwrap();
+    let run = stored.run.unwrap();
+    let member = &run.plan.members[0];
+    assert_eq!(member.candidates.len(), 2);
+    assert_eq!(member.candidates[1].model.as_deref(), Some("backup"));
+    assert_eq!(member.candidates[1].effort.as_deref(), Some("medium"));
+    assert!(member.candidates.iter().all(|c| c.config_values.is_none()));
+    let pinned = execution::assistant_for_launch(&broker, member, AgentType::Codex)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pinned.agent_options, original);
+    assert_eq!(pinned.instructions, "测试常驻指令");
+    assert!(
+        execution::assistant_for_launch(&broker, member, AgentType::OpenCode)
+            .await
+            .unwrap_err()
+            .starts_with("team_assistant_restrictions:")
+    );
 }
 
 fn run() -> Run {
