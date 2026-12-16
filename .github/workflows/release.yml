@@ -401,21 +401,26 @@ jobs:
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
           cat > /tmp/sources.list << 'EOF'
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu jammy main restricted universe multiverse
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu jammy-updates main restricted universe multiverse
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu jammy-backports main restricted universe multiverse
-          deb [arch=amd64] http://security.ubuntu.com/ubuntu jammy-security main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://archive.ubuntu.com/ubuntu jammy main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://archive.ubuntu.com/ubuntu jammy-updates main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://archive.ubuntu.com/ubuntu jammy-backports main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://security.ubuntu.com/ubuntu jammy-security main restricted universe multiverse
 
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-backports main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy-backports main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
           EOF
           sudo mv /etc/apt/sources.list /etc/apt/sources.list.default
           sudo mv /tmp/sources.list /etc/apt/sources.list
 
           sudo dpkg --add-architecture arm64
-          sudo apt-get update
+          # 镜像同步期间，按签名元数据中的哈希取索引，短暂失败时重新获取元数据。
+          for delay in 0 15 45; do
+            sleep "$delay"
+            if sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; then break; fi
+            if [ "$delay" = 45 ]; then exit 1; fi
+          done
           # libgraphite2-3 / libharfbuzz0b / libfreetype6 / libssl3 are
           # Multi-Arch: same — their :arm64 and :amd64 copies must be the
           # EXACT same version. The runner ships stale :amd64 copies, and a
@@ -1151,21 +1156,26 @@ jobs:
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
           cat > /tmp/sources.list << 'EOF'
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu jammy main restricted universe multiverse
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu jammy-updates main restricted universe multiverse
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu jammy-backports main restricted universe multiverse
-          deb [arch=amd64] http://security.ubuntu.com/ubuntu jammy-security main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://archive.ubuntu.com/ubuntu jammy main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://archive.ubuntu.com/ubuntu jammy-updates main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://archive.ubuntu.com/ubuntu jammy-backports main restricted universe multiverse
+          deb [arch=amd64 by-hash=force] https://security.ubuntu.com/ubuntu jammy-security main restricted universe multiverse
 
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-backports main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy-backports main restricted universe multiverse
+          deb [arch=arm64 by-hash=force] https://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
           EOF
           sudo mv /etc/apt/sources.list /etc/apt/sources.list.default
           sudo mv /tmp/sources.list /etc/apt/sources.list
 
           sudo dpkg --add-architecture arm64
-          sudo apt-get update
+          # 桌面和服务器都需要能从索引同步冲突中恢复。
+          for delay in 0 15 45; do
+            sleep "$delay"
+            if sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update; then break; fi
+            if [ "$delay" = 45 ]; then exit 1; fi
+          done
           # libssl3 is Multi-Arch: same; align the preinstalled :amd64 copy
           # with the version libssl-dev:arm64 pins so the cross install isn't
           # blocked by a held-back amd64 copy (same failure mode as the desktop
@@ -1739,7 +1749,6 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name != 'workflow_dispatch'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -1782,7 +1791,6 @@ jobs:
       # onto it; the line that would name `latest` is left empty, and
       # build-push-action skips empty lines.
       - name: Build and push Docker image
-        if: github.event_name != 'workflow_dispatch'
         uses: docker/build-push-action@v6
         with:
           context: .

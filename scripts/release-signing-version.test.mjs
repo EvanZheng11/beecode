@@ -595,6 +595,21 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
   const server = jobs["build-server"]
   assert.equal(server.strategy["fail-fast"], false)
   assert.equal(server.strategy.matrix.include.length, 5)
+  const docker = jobs["build-docker"]
+  assert.equal(docker.if, "needs.create-draft-release.outputs.release_id != ''")
+  for (const name of [
+    "Log in to GitHub Container Registry",
+    "Build and push Docker image",
+  ]) {
+    const step = docker.steps.find((step) => step.name === name)
+    assert.ok(step, `缺少 Docker 发布步骤：${name}`)
+    assert.equal(step.if, undefined, `${name} 必须覆盖手动标签发布`)
+  }
+  assert.equal(
+    docker.steps.find((step) => step.name === "Build and push Docker image")
+      .with.push,
+    true
+  )
   const install = readFileSync(
     new URL("../src-tauri/src/update/install.rs", import.meta.url),
     "utf8"
