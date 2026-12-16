@@ -30,8 +30,15 @@ pub enum SpawnerError {
     Cancel(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeamAccess {
+    Read,
+    Write,
+}
+
 #[derive(Debug)]
 pub struct TeamLaunchOptions {
+    pub access: TeamAccess,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub config_values: BTreeMap<String, String>,
@@ -112,7 +119,7 @@ pub trait ConnectionSpawner: Send + Sync {
     /// without leaking those types into the broker. If `working_dir` is
     /// `None`, the impl may fall back to the parent connection's `working_dir`.
     ///
-    /// `team_member` restricts the BeeCode companion to team communication.
+    /// `Some` 限制为团队通信；只读还必须在子进程执行前完成隔离。
     ///
     /// Returns the new connection id (codeg-internal UUID, not the ACP
     /// session id assigned by the agent).
@@ -123,7 +130,7 @@ pub trait ConnectionSpawner: Send + Sync {
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
-        team_member: bool,
+        team: Option<TeamAccess>,
     ) -> Result<String, SpawnerError>;
 
     async fn check_team_parent(
@@ -276,7 +283,7 @@ pub mod mock {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct SpawnCallArgs {
-        pub team_member: bool,
+        pub team: Option<TeamAccess>,
         pub parent_connection_id: String,
         pub agent_type: AgentType,
         pub working_dir: Option<String>,
@@ -384,10 +391,10 @@ pub mod mock {
             working_dir: Option<String>,
             preferred_mode_id: Option<String>,
             preferred_config_values: BTreeMap<String, String>,
-            team_member: bool,
+            team: Option<TeamAccess>,
         ) -> Result<String, SpawnerError> {
             self.spawn_args.lock().await.push(SpawnCallArgs {
-                team_member,
+                team,
                 parent_connection_id: parent_connection_id.to_string(),
                 agent_type,
                 working_dir,
@@ -564,7 +571,7 @@ pub mod mock {
                     Some("/tmp".into()),
                     None,
                     BTreeMap::new(),
-                    false,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -576,7 +583,7 @@ pub mod mock {
                     None,
                     None,
                     BTreeMap::new(),
-                    false,
+                    None,
                 )
                 .await
                 .unwrap_err();
@@ -593,7 +600,7 @@ pub mod mock {
                     None,
                     None,
                     BTreeMap::new(),
-                    false,
+                    None,
                 )
                 .await
                 .unwrap_err();
@@ -615,7 +622,7 @@ pub mod mock {
                 Some("/work".into()),
                 Some("auto".into()),
                 cfg.clone(),
-                false,
+                None,
             )
             .await
             .unwrap();

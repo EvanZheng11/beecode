@@ -42,6 +42,7 @@ use agent_client_protocol::{
     UntypedMessage,
 };
 use crate::acp::agent_process::AcpAgent;
+use crate::acp::delegation::spawner::TeamAccess;
 use crate::acp::agent_session::AgentSession;
 use tokio::sync::{mpsc, oneshot, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -2936,7 +2937,7 @@ pub struct SpawnSeed {
     /// The personal agent's own connection.
     pub personal_agent: bool,
     pub(crate) require_existing_session: bool,
-    pub(crate) team_member: bool,
+    pub(crate) team: Option<TeamAccess>,
     /// The extensions' part of this launch (`ext_launch`): why it is started,
     /// and what `session.open.before` decided. `Default`: none.
     pub launch: crate::acp::ext_launch::LaunchExtensions,
@@ -2974,6 +2975,10 @@ pub async fn spawn_agent_connection(
 ) -> Result<tokio::sync::oneshot::Receiver<Result<(), String>>, AcpError> {
     // Use the same cwd for launch settings, the subprocess and session/new.
     let launch_cwd = resolve_working_dir(working_dir.as_deref());
+    let read_only = seed.team == Some(TeamAccess::Read);
+    if read_only && (session_id.is_some() || working_dir.is_none()) {
+        return Err(AcpError::protocol("团队只读任务必须指定目录并新建隔离会话"));
+    }
     // Create the authoritative session state up front. Subsequent emit_with_state
     // calls write through this state and increment its seq counter so the first
     // event the frontend sees has seq=1, not the placeholder 0 from Phase 0.
@@ -3113,7 +3118,7 @@ pub async fn spawn_agent_connection(
     // `None` (isolation off, not applied to this agent on this platform, or the
     // directory could not be created) means the child inherits the ambient
     // temp dir exactly as it did before.
-    let scratch = crate::acp::scratch_dir::create(agent_type);
+    let scratch = if read_only { None } else { crate::acp::scratch_dir::create(agent_type) };
     let (agent, prompt_usage_mode) = match build_agent(
         agent_type,
         // Extension seam (§7.2, D7): the launch's extension env reaches the
@@ -3135,6 +3140,11 @@ pub async fn spawn_agent_connection(
             }
             return Err(e);
         }
+    };
+    let agent = if read_only {
+        agent.with_team_read_only(agent_type, &launch_cwd).map_err(AcpError::protocol)?
+    } else {
+        agent
     };
     session_state.write().await.prompt_usage_mode = prompt_usage_mode;
     // Claude Code, a custom agent that is the official claude-agent-acp, and
@@ -3219,7 +3229,11 @@ pub async fn spawn_agent_connection(
     // them back to the agent so the agent's OWN sandbox covers them (#436).
     // Resolved here for the same reason as `fs_policy`: it reads the full
     // per-agent `runtime_env`, which does not survive into `run_connection`.
-    let host_tools = HostToolsPolicy::from_env(&runtime_env);
+    let host_tools = if read_only {
+        HostToolsPolicy::Agent
+    } else {
+        HostToolsPolicy::from_env(&runtime_env)
+    };
 
     // Where this launch's Claude writes its transcripts, for the background
     // watcher. Resolved here for the same reason as `fs_policy`: a
@@ -3314,7 +3328,7 @@ pub async fn spawn_agent_connection(
             working_dir,
             session_id,
             seed.require_existing_session,
-            seed.team_member,
+            seed.team,
             cmd_rx,
             handshake,
             emitter_clone.clone(),
@@ -10145,7 +10159,7 @@ async fn run_connection(
     working_dir: Option<String>,
     session_id: Option<String>,
     require_existing_session: bool,
-    team_member: bool,
+    team: Option<TeamAccess>,
     mut cmd_rx: mpsc::Receiver<ConnectionCommand>,
     // `AgentConnection::handshake`: once cancelled, every wait on the agent
     // that establishes the session gives up.
@@ -10872,7 +10886,9 @@ async fn run_connection(
                 sign_in_antigravity_non_interactive(&cx, &handshake, method_id).await?;
             }
 
-            let supports_fork = agent_type != AgentType::ZCode && init_resp
+            // fork 会重新组装 MCP 和原生设置，不能复用只读启动时的校验结果。
+            let read_only = team == Some(TeamAccess::Read);
+            let supports_fork = !read_only && agent_type != AgentType::ZCode && init_resp
                 .agent_capabilities
                 .session_capabilities
                 .fork
@@ -10986,7 +11002,9 @@ async fn run_connection(
             // Load MCP servers configured for this agent and filter by the
             // capabilities the agent just declared. Stdio is mandatory per
             // ACP spec; HTTP/SSE are gated on `mcp_capabilities.{http,sse}`.
-            let mut mcp_servers: Vec<McpServer> = if offer_mcp {
+            let mut mcp_servers: Vec<McpServer> = if read_only {
+                Vec::new()
+            } else if offer_mcp {
                 let mcp_caps = &init_resp.agent_capabilities.mcp_capabilities;
                 // What this agent just declared, kept for the MCP page: it
                 // marks the HTTP and SSE servers a session would leave out.
@@ -11055,7 +11073,7 @@ async fn run_connection(
                     let groups = {
                         let s = state.read().await;
                         LaunchGroups {
-                            team_member,
+                            team_member: team.is_some(),
                             tasks: s.owner_window_label == "work_task",
                             result: s.cli_output_schema.is_some(),
                             personal_agent: s.personal_agent,
@@ -11079,6 +11097,10 @@ async fn run_connection(
             } else {
                 None
             };
+            if read_only && delegate_injection.is_none() {
+                return Err(agent_client_protocol::Error::invalid_params()
+                    .data("团队只读任务无法注册受限通信服务"));
+            }
             if agent_type == AgentType::Antigravity {
                 keep_antigravity_codeg_mcp_eager(&mut mcp_servers);
             }
@@ -11945,23 +11967,25 @@ async fn run_connection(
                     return Err(agent_client_protocol::Error::invalid_params()
                         .data("an existing session ID is required"));
                 }
-                // Create new session
+                // 只读任务只走新建会话，禁止原生 CLI 另行发现用户或项目 MCP。
+                let mut request = new_session_request_for(
+                    agent_type, &cwd, mcp_servers.clone(), &claude, one_shot,
+                );
+                if read_only {
+                    let meta = request.meta.as_mut().and_then(|m| m.get_mut("claudeCode"))
+                        .ok_or_else(|| agent_client_protocol::Error::invalid_params()
+                            .data("只读会话缺少 Claude 启动参数"))?;
+                    meta["options"]["strictMcpConfig"] = true.into();
+                    meta["options"]["settingSources"] = serde_json::json!([]);
+                    meta["options"]["tools"] = serde_json::json!(["Read", "Glob", "Grep"]);
+                }
                 let (new_resp, models_raw) = retry_session_establishment(
                     &handshake,
                     startup_deadline,
                     || {
                         send_new_session_capturing_models(
                             &cx,
-                            new_request_with_system_prompt(
-                                new_session_request_for(
-                                    agent_type,
-                                    &cwd,
-                                    mcp_servers.clone(),
-                                    &claude,
-                                    one_shot,
-                                ),
-                                ext_system_prompt.as_ref(),
-                            ),
+                            new_request_with_system_prompt(request.clone(), ext_system_prompt.as_ref()),
                         )
                     },
                 )
@@ -45227,7 +45251,7 @@ mod tests {
                         Some(cwd.to_string_lossy().into_owned()),
                         session_id,
                         require_existing_session,
-                        false,
+                        None,
                         cmd_rx,
                         run_handshake,
                         EventEmitter::Noop,
@@ -56397,6 +56421,45 @@ mod tests {
             .map(|i| server.args[i + 1].clone());
         assert_eq!(features.as_deref(), Some("result"));
         assert!(injection.tokens.lookup(&injected.token).await.is_some());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "需要本机 claude-agent-acp、codeg-mcp 和 Landlock；仅建立会话，不发送提示"]
+    async fn team_read_only_real_claude_handshake() {
+        let manager = crate::acp::manager::ConnectionManager::new();
+        let project = tempfile::tempdir().unwrap();
+        let mut injection = test_delegation_injection(Arc::new(TestAllAgentsAvailable));
+        injection.socket_path = project.path().join("offline.sock");
+        manager.install_delegation(injection);
+        let result = manager.spawn_agent_seeded(
+            crate::acp::ext_launch::LaunchPurpose::Session,
+            AgentType::ClaudeCode,
+            Some(project.path().to_string_lossy().into_owned()),
+            None,
+            BTreeMap::from([
+                ("ANTHROPIC_BASE_URL".into(), "http://127.0.0.1:1".into()),
+                ("ANTHROPIC_API_KEY".into(), "offline".into()),
+                ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".into(), "1".into()),
+            ]),
+            "team-read-only-test".into(),
+            EventEmitter::Noop,
+            None,
+            BTreeMap::new(),
+            SpawnSeed { team: Some(TeamAccess::Read), ..Default::default() },
+        ).await.unwrap();
+        let state = manager.get_state(&result.connection_id).await.unwrap();
+        assert!(state.read().await.delegation_token.is_some());
+        assert!(!state.read().await.delegation_enabled);
+        assert!(!state.read().await.fork_supported);
+        let pid = manager.connections.lock().await[&result.connection_id].child_pid.clone();
+        assert_ne!(pid.load(std::sync::atomic::Ordering::SeqCst), 0);
+        manager.disconnect(&result.connection_id).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while pid.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }).await.unwrap();
     }
 
     #[tokio::test]
