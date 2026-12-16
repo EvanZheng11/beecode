@@ -9,7 +9,7 @@ import gi
 from dbus.mainloop.glib import DBusGMainLoop
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk
 
 if not os.environ.get("CODEG_VIRTUAL_XVFB_PID"):
     raise SystemExit("需要独立的测试桌面")
@@ -31,6 +31,11 @@ class Properties(dbus.service.Object):
     def GetAll(self, interface):
         if interface == "org.kde.StatusNotifierWatcher":
             return {"RegisteredStatusNotifierItems": dbus.Array([item_name], signature="s")}
+        marker = Path.home() / "show-during-query"
+        if marker.exists():
+            window.show_all()
+            window.get_display().sync()
+            marker.unlink()
         return {"ItemIsMenu": dbus.Boolean(False)}
 
 
@@ -49,4 +54,16 @@ item = Item(bus, "/StatusNotifierItem")
 watcher = Properties(bus, "/StatusNotifierWatcher")
 item_service = dbus.service.BusName(item_name, bus=bus, do_not_queue=True)
 watcher_service = dbus.service.BusName("org.kde.StatusNotifierWatcher", bus=bus, do_not_queue=True)
+
+
+def hide_on_request():
+    marker = Path.home() / "hide-window"
+    if marker.exists():
+        window.hide()
+        window.get_display().sync()
+        marker.unlink()
+    return True
+
+
+GLib.timeout_add(40, hide_on_request)
 Gtk.main()

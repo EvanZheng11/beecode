@@ -1,6 +1,7 @@
 //! Linux 状态通知区：只调用已登记且属于目标进程的标准 Activate。
 use super::{session, DriverProc, HelperState};
 use crate::procinfo::process_start;
+use codeg_protocol::computer::agent::{WECHAT_KEYS, WECHAT_MAIN_PATH};
 use codeg_protocol::computer::protocol::{
     HelperError, HelperErrorCode, InstalledApp, RawApp, RawLaunch, RawWindow,
 };
@@ -88,23 +89,26 @@ async fn items() -> Vec<Item> {
 
 pub(super) async fn include_running(mut apps: Vec<RawApp>) -> Vec<RawApp> {
     for Item { app, .. } in items().await {
-        if let Some(old) = apps.iter_mut().find(|old| old.pid == app.pid) {
-            if old.key().is_none() {
-                *old = app;
-            }
-        } else {
-            apps.push(app);
-        }
+        merge_app(&mut apps, app);
     }
     apps
 }
 
+fn merge_app(apps: &mut Vec<RawApp>, mut app: RawApp) {
+    // 列表中返回可在下一次查找时复核的可执行路径，不沿用启动器的别名。
+    if let Some(old) = apps.iter_mut().find(|old| old.pid == app.pid) {
+        app.active = old.active;
+        *old = app;
+    } else {
+        apps.push(app);
+    }
+}
+
 fn matches(app: &RawApp, name: Option<&str>, key: Option<&str>) -> bool {
-    let wechat = app.key() == Some("/opt/wechat/wechat");
+    let wechat = app.key() == Some(WECHAT_MAIN_PATH);
     if let Some(key) = key {
         let key = key.trim();
-        return app.key() == Some(key)
-            || (wechat && matches!(key, "wechat" | "/usr/bin/wechat"));
+        return app.key() == Some(key) || (wechat && WECHAT_KEYS.contains(&key));
     }
     name.is_some_and(|name| {
         let name = name.trim();
@@ -147,7 +151,9 @@ fn visible(windows: &[RawWindow], app: &RawApp) -> bool {
 
 async fn activate(
     item: &Item,
-    check: impl FnOnce() -> Result<(), HelperError>,
+    state: &HelperState,
+    driver: &DriverProc,
+    stop: u64,
 ) -> Result<(), HelperError> {
     let failed = |_: zbus::Error| HelperError::failed("托盘未确认唤回请求，请重新查看窗口状态。");
     let proxy = Proxy::new(&item.bus, item.owner.as_str(), item.path.as_str(), ITEM)
@@ -162,7 +168,21 @@ async fn activate(
             "此托盘图标仅提供菜单，无法直接打开窗口。",
         ));
     }
-    check()?;
+    if !matches!(session::state(), session::SessionState::Unlocked) {
+        return Err(HelperError::new(
+            HelperErrorCode::Paused,
+            "桌面未确认解锁，未唤回窗口。",
+        ));
+    }
+    // 属性查询和解锁检查期间，用户可能已经自行打开窗口。
+    let windows = state.list_windows(driver, Some(item.app.pid)).await?;
+    if running(item.app.pid).as_ref() != Some(&item.app) {
+        return Err(HelperError::failed("托盘目标已改变，请重新列出应用。"));
+    }
+    state.check_not_stopped(stop)?;
+    if visible(&windows, &item.app) {
+        return Ok(());
+    }
     proxy.call("Activate", &(0i32, 0i32)).await.map_err(failed)
 }
 
@@ -186,23 +206,9 @@ pub(super) async fn restore(
     if visible(&state.list_windows(driver, Some(app.pid)).await?, app) {
         return Ok(result());
     }
-    timeout(
-        Duration::from_secs(4),
-        activate(&item, || {
-            if !matches!(session::state(), session::SessionState::Unlocked) {
-                return Err(HelperError::new(
-                    HelperErrorCode::Paused,
-                    "桌面未确认解锁，未唤回窗口。",
-                ));
-            }
-            if running(app.pid).as_ref() != Some(app) {
-                return Err(stale());
-            }
-            state.check_not_stopped(stop)
-        }),
-    )
-    .await
-    .map_err(|_| HelperError::failed("等待托盘响应超时，请重新列窗，勿重复点击。"))??;
+    timeout(Duration::from_secs(4), activate(&item, state, driver, stop))
+        .await
+        .map_err(|_| HelperError::failed("等待托盘响应超时，请重新列窗，勿重复点击。"))??;
     for delay in [0, 80, 160, 320, 640, 1000] {
         sleep(Duration::from_millis(delay)).await;
         state.check_not_stopped(stop)?;
@@ -219,10 +225,28 @@ pub(super) async fn restore(
 mod tests {
     use super::*;
 
+    #[test]
+    fn driver_and_tray_share_a_resolvable_key() {
+        let mut tray = running(std::process::id()).unwrap();
+        tray.path = Some(WECHAT_MAIN_PATH.to_owned());
+        let mut driver = tray.clone();
+        driver.bundle_id = Some("wechat.desktop".into());
+        driver.active = true;
+        let mut apps = vec![driver];
+        merge_app(&mut apps, tray.clone());
+        assert_eq!(apps.len(), 1);
+        assert!(apps[0].active);
+        assert!(matches(&tray, None, apps[0].key()));
+        assert!(matches(&tray, None, Some("wechat.desktop")));
+    }
+
     #[tokio::test]
     #[ignore = "只读核对本机微信托盘的真实所有者，不调用 Activate"]
     async fn wechat_tray_matches_running_process() {
-        let pid = std::env::var("BEE_WECHAT_TEST_PID").unwrap().parse::<u32>().unwrap();
+        let pid = std::env::var("BEE_WECHAT_TEST_PID")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
         let target = find(Some("微信"), None).await.unwrap().unwrap();
         assert!(target.is_tray_item());
         assert_eq!(target.app.pid, pid);

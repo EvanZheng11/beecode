@@ -75,7 +75,39 @@ async fn tray_window_is_restored_once() {
     );
     assert!(!count.exists());
     settings.allow_foreground = true;
+    settings.blocklist = vec![app.key.clone()];
+    config.set(settings.clone()).await;
+    let blocked = tools.launch_app(None, Some(app.key.clone())).await;
+    assert_eq!(blocked.error.as_deref(), Some("computer_blocked"));
+    assert!(!count.exists());
+    settings.blocklist.clear();
     config.set(settings).await;
+    let show = count.with_file_name("show-during-query");
+    std::fs::write(&show, b"show").unwrap();
+    let restored = tools.launch_app(None, Some(app.key.clone())).await;
+    assert_eq!(
+        restored.app.map(|a| a.pid),
+        Some(pid),
+        "{:?}",
+        restored.note
+    );
+    assert!(!show.exists() && !count.exists());
+    let hide = count.with_file_name("hide-window");
+    std::fs::write(&hide, b"hide").unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while hide.exists()
+            || tools
+                .list_windows(Some(pid))
+                .await
+                .windows
+                .iter()
+                .any(|w| w.on_screen)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("窗口未隐藏");
     for _ in 0..2 {
         let result = tools.launch_app(None, Some(app.key.clone())).await;
         assert_eq!(result.app.map(|a| a.pid), Some(pid), "{:?}", result.note);
