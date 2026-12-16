@@ -5,8 +5,9 @@ import {
   findTeamAttempt,
   type LiveRunDelegationBinding,
   type LiveRunsInput,
+  type TeamAttemptRun,
 } from "./live-runs"
-import type { TeamAttemptRun, TeamRun } from "@/lib/agent-team-types"
+import type { TeamRun } from "@/lib/agent-team-types"
 
 const run: TeamRun = {
   id: "run-1",
@@ -89,11 +90,11 @@ describe("findTeamAttempt", () => {
   })
 })
 
-function activeTeam(): TeamAttemptRun[] {
+function activeTeam(attempt = run.attempts[0]!): TeamAttemptRun[] {
   return [
     {
       runId: run.id,
-      attempt: run.attempts[0]!,
+      attempt,
       member: run.plan.members[0]!,
       work: run.plan.tasks[0] ?? null,
       taskStatus: "running",
@@ -130,6 +131,48 @@ function liveInput(
 }
 
 describe("collectLiveRuns: 委派子连接与团队执行去重", () => {
+  it.each([undefined, "d1"])(
+    "启动快照仅凭执行编号容纳先到的绑定（委派编号 %s）",
+    (delegationId) => {
+      const attempt = {
+        ...run.attempts[0]!,
+        status: "starting" as const,
+        delegationId,
+        childConversationId: undefined,
+      }
+      const snapshot = { ...run, attempts: [attempt] }
+      const hints = { delegationId: "d1", childConversationId: 101 }
+      expect(findTeamAttempt(snapshot, hints)).toBeNull()
+      expect(
+        findTeamAttempt(snapshot, { ...hints, attemptId: "a1" })?.attempt
+      ).toBe(attempt)
+      const runs = collectLiveRuns(
+        liveInput({
+          delegatedChildren: ["child-team"],
+          delegationBindings: [binding()],
+          team: activeTeam(attempt),
+        })
+      )
+      expect(runs.count).toBe(1)
+      expect(runs.delegations).toEqual([])
+    }
+  )
+
+  it("启动快照已知的委派编号冲突时，即使执行编号相同也不合并", () => {
+    const runs = collectLiveRuns(
+      liveInput({
+        delegatedChildren: ["child-team"],
+        delegationBindings: [binding({ taskId: "d-other" })],
+        team: activeTeam({
+          ...run.attempts[0]!,
+          status: "starting",
+          childConversationId: undefined,
+        }),
+      })
+    )
+    expect(runs.count).toBe(2)
+  })
+
   it("同一执行加子连接只留团队行，计数为 1", () => {
     const runs = collectLiveRuns(
       liveInput({
