@@ -3893,6 +3893,7 @@ impl DelegationBroker {
                 req.working_dir.clone(),
                 preferred_mode_id,
                 preferred_config_values,
+                team.is_some(),
             )
             .await
         {
@@ -8074,6 +8075,7 @@ mod tests {
             .await;
         assert_eq!(report.status, TaskStatus::Running);
         assert_eq!(report.child_conversation_id, Some(42));
+        assert!(mock.spawn_args.lock().await[0].team_member);
         let sent = mock.send_args.lock().await;
         assert_eq!(sent[0].link.parent_conversation_id, 1);
         assert_eq!(sent[0].link.parent_tool_use_id, "attempt-2");

@@ -2936,6 +2936,7 @@ pub struct SpawnSeed {
     /// The personal agent's own connection.
     pub personal_agent: bool,
     pub(crate) require_existing_session: bool,
+    pub(crate) team_member: bool,
     /// The extensions' part of this launch (`ext_launch`): why it is started,
     /// and what `session.open.before` decided. `Default`: none.
     pub launch: crate::acp::ext_launch::LaunchExtensions,
@@ -3313,6 +3314,7 @@ pub async fn spawn_agent_connection(
             working_dir,
             session_id,
             seed.require_existing_session,
+            seed.team_member,
             cmd_rx,
             handshake,
             emitter_clone.clone(),
@@ -9717,6 +9719,7 @@ struct CompanionInjection {
 /// launched it. Named fields, as in [`CompanionFeatureFlags`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct LaunchGroups {
+    team_member: bool,
     /// `task_progress` / `task_complete`: a task-engine launch.
     tasks: bool,
     /// `submit_result`: the root of a `codeg-cli` run given `--output-schema`.
@@ -9793,6 +9796,26 @@ async fn inject_codeg_mcp_with_binary_locator<F>(
 where
     F: FnOnce() -> Option<PathBuf>,
 {
+    use crate::acp::delegation::listener::CompanionTokenScope;
+
+    if groups.team_member {
+        return Some(
+            register_codeg_companion(
+                servers,
+                injection,
+                parent_connection_id,
+                working_dir,
+                host_tools,
+                locate_binary()?,
+                codeg_protocol::acp::delegation::transport::AGENT_TEAM_FEATURE.to_owned(),
+                CompanionTokenScope::AgentTeamOnly,
+                CompanionFeatureFlags::default(),
+                Default::default(),
+                &[],
+            )
+            .await,
+        );
+    }
     // codeg-mcp carries BOTH the delegation tools and the live-feedback tool.
     // Inject it when EITHER feature is enabled; the `--features` arg tells the
     // companion which tool groups to expose so a disabled feature's tools never
@@ -9891,23 +9914,55 @@ where
         );
         return None;
     };
-    // Registered-and-enabled custom agents become extra `delegate_to_agent`
-    // targets; disabled BUILT-INS are subtracted companion-side
-    // (`--disabled-agents`) so the embedded schema stays the single source of
-    // truth for the builtin list and its order. Either flag is omitted when
-    // empty, which also keeps an older codeg-mcp binary — one that rejects
-    // unknown flags at startup — working for installations needing neither.
-    let (custom_slugs, disabled_builtins) = delegate_target_args(&disabled);
+    Some(
+        register_codeg_companion(
+            servers,
+            injection,
+            parent_connection_id,
+            working_dir,
+            host_tools,
+            binary_path,
+            features_arg,
+            CompanionTokenScope::General,
+            flags,
+            extension_tools,
+            &disabled,
+        )
+        .await,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn register_codeg_companion(
+    servers: &mut Vec<McpServer>,
+    injection: &DelegationInjection,
+    parent_connection_id: &str,
+    working_dir: &Path,
+    host_tools: HostToolsPolicy,
+    binary_path: PathBuf,
+    features_arg: String,
+    scope: crate::acp::delegation::listener::CompanionTokenScope,
+    flags: CompanionFeatureFlags,
+    extension_tools: crate::acp::ext_tools::LaunchTools,
+    disabled: &[String],
+) -> CompanionInjection {
+    let (custom_slugs, disabled_builtins) =
+        if scope == crate::acp::delegation::listener::CompanionTokenScope::General {
+            delegate_target_args(disabled)
+        } else {
+            Default::default()
+        };
     let token = uuid::Uuid::new_v4().to_string();
     injection
         .tokens
-        .register(
+        .register_scoped(
             token.clone(),
             crate::acp::delegation::listener::TokenEntry {
                 parent_connection_id: parent_connection_id.to_string(),
                 working_dir: working_dir.to_path_buf(),
                 agent_hosts_tools: !host_tools.hosts_channels(),
             },
+            scope,
         )
         .await;
     // Extension seam (§7.7): the broker resolves this launch's extension tool
@@ -9941,14 +9996,14 @@ where
     }
     server = server.args(args);
     servers.push(McpServer::Stdio(server));
-    Some(CompanionInjection {
+    CompanionInjection {
         token,
         // What was actually exposed, not the setting: the personal agent never
         // gets the tool, so it must not accept notes it has no way to read.
         feedback_available: flags.feedback,
         delegation_enabled: flags.delegation,
         result_enabled: flags.result,
-    })
+    }
 }
 
 /// Split the delegate-target adjustments into the two companion flags:
@@ -10090,6 +10145,7 @@ async fn run_connection(
     working_dir: Option<String>,
     session_id: Option<String>,
     require_existing_session: bool,
+    team_member: bool,
     mut cmd_rx: mpsc::Receiver<ConnectionCommand>,
     // `AgentConnection::handshake`: once cancelled, every wait on the agent
     // that establishes the session gives up.
@@ -10999,6 +11055,7 @@ async fn run_connection(
                     let groups = {
                         let s = state.read().await;
                         LaunchGroups {
+                            team_member,
                             tasks: s.owner_window_label == "work_task",
                             result: s.cli_output_schema.is_some(),
                             personal_agent: s.personal_agent,
@@ -45170,6 +45227,7 @@ mod tests {
                         Some(cwd.to_string_lossy().into_owned()),
                         session_id,
                         require_existing_session,
+                        false,
                         cmd_rx,
                         run_handshake,
                         EventEmitter::Noop,
@@ -56338,6 +56396,47 @@ mod tests {
             .map(|i| server.args[i + 1].clone());
         assert_eq!(features.as_deref(), Some("result"));
         assert!(injection.tokens.lookup(&injected.token).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn team_member_companion_uses_only_the_scoped_broker_token() {
+        use codeg_protocol::acp::delegation::transport::AGENT_TEAM_FEATURE;
+
+        let injection = test_delegation_injection(Arc::new(TestAllAgentsAvailable));
+        injection
+            .broker
+            .set_config(crate::acp::delegation::broker::DelegationConfig {
+                enabled: true,
+                ..Default::default()
+            })
+            .await;
+        let mut servers = Vec::new();
+        let companion = inject_codeg_mcp_with_binary_locator(
+            &mut servers,
+            &injection,
+            "team-child",
+            Path::new("/tmp"),
+            LaunchGroups {
+                team_member: true,
+                tasks: true,
+                result: true,
+                ..Default::default()
+            },
+            HostToolsPolicy::Default,
+            || Some(PathBuf::from("/opt/codeg/codeg-mcp")),
+        )
+        .await
+        .expect("团队成员的通信工具");
+        let [McpServer::Stdio(server)] = servers.as_slice() else {
+            panic!("应注入一个团队通信服务");
+        };
+        assert_eq!(
+            server.args.last().map(String::as_str),
+            Some(AGENT_TEAM_FEATURE)
+        );
+        assert!(!companion.delegation_enabled);
+        assert!(!companion.result_enabled);
+        assert!(injection.tokens.lookup(&companion.token).await.is_none());
     }
 
     /// The personal agent's connection gets its own group whatever the
