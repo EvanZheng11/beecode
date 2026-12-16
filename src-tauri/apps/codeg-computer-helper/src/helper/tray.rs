@@ -270,7 +270,7 @@ mod tests {
         tray.path = Some("/opt/foo/foo".into());
         let mut driver = tray.clone();
         driver.bundle_id = Some("foo.desktop".into());
-        driver.path = Some("/usr/bin/foo".into());
+        driver.path = Some("/opt/Foo App/launcher".into());
         let mut apps = vec![driver];
         merge_app(&mut apps, tray.clone());
         let selected = target(tray, &apps).unwrap();
@@ -278,7 +278,7 @@ mod tests {
         assert!(selected.is_tray_item());
         assert!(Blocklist::new(&["foo.desktop".into()]).matches(&selected.app));
         assert!(Blocklist::new(&["/opt/foo/foo".into()]).matches(&selected.app));
-        assert!(Blocklist::new(&["/usr/bin/foo".into()])
+        assert!(Blocklist::new(&["/opt/Foo App/launcher".into()])
             .matches_command(selected.launch_path.as_deref().unwrap()));
         assert!(require_unlocked(session::SessionState::Locked).is_err());
         assert!(require_unlocked(session::SessionState::Unknown).is_err());

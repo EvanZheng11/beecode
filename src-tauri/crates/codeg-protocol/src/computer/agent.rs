@@ -515,13 +515,20 @@ pub fn command_words(command: &str) -> Vec<String> {
     words
 }
 
+// 同一字段既可能是未加引号的完整路径，也可能是带参数的启动命令。
+fn launch_names(command: &str) -> impl Iterator<Item = String> + '_ {
+    let words = command_words(command);
+    let whole = (!command.is_empty() && words.len() > 1).then(|| command.to_owned());
+    whole.into_iter().chain(words)
+}
+
 impl Blocklist {
     /// Whether any word of a launch command names an application on the
     /// list — as a whole, or by the file name at the end of a path — the
     /// executable, an argument, a wrapper's application id. Erring towards
     /// refusing: a command that so much as mentions one is not started.
     pub fn matches_command(&self, command: &str) -> bool {
-        command_words(command).iter().any(|word| {
+        launch_names(command).any(|word| {
             let file = word.rsplit(['/', '\\']).find(|part| !part.is_empty());
             [Some(word.as_str()), file]
                 .into_iter()
@@ -596,12 +603,12 @@ impl SelfIdentity {
     /// identifier, an executable of its name, or this very executable or
     /// bundle.
     pub fn owns_command(&self, command: &str) -> bool {
-        command_words(command).iter().any(|word| {
+        launch_names(command).any(|word| {
             self.owns(&RawApp {
                 pid: 0,
                 name: String::new(),
                 bundle_id: Some(word.clone()),
-                path: Some(word.clone()),
+                path: Some(word),
                 active: false,
                 started_at: None,
             })
@@ -805,6 +812,10 @@ mod tests {
             assert!(list.matches_command(command), "{command}");
         }
         assert!(!list.matches_command("/usr/bin/gnome-calculator"));
+        let spaced = Blocklist::new(&["/opt/Foo App/launcher".into()]);
+        assert!(spaced.matches_command("/opt/Foo App/launcher"));
+        assert!(spaced.matches_command(r#""/opt/Foo App/launcher" --show"#));
+        assert!(!spaced.matches_command("/opt/Other App/launcher"));
         let me = SelfIdentity {
             pid: 1,
             exe: Some(PathBuf::from("/opt/codeg/codeg")),
