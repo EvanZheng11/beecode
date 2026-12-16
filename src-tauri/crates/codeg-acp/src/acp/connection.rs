@@ -2936,7 +2936,7 @@ pub struct SpawnSeed {
     /// The personal agent's own connection.
     pub personal_agent: bool,
     pub(crate) require_existing_session: bool,
-    pub(crate) access: crate::acp::delegation::spawner::LaunchAccess,
+    pub(crate) team_member: bool,
     /// The extensions' part of this launch (`ext_launch`): why it is started,
     /// and what `session.open.before` decided. `Default`: none.
     pub launch: crate::acp::ext_launch::LaunchExtensions,
@@ -2972,11 +2972,6 @@ pub async fn spawn_agent_connection(
     terminal_shell_config: TerminalShellRuntimeConfig,
     seed: SpawnSeed,
 ) -> Result<tokio::sync::oneshot::Receiver<Result<(), String>>, AcpError> {
-    if seed.access == crate::acp::delegation::spawner::LaunchAccess::TeamRead
-        && (agent_type != AgentType::ClaudeCode || session_id.is_some() || seed.require_existing_session)
-    {
-        return Err(AcpError::SpawnFailed("只读队友需要新建受限 Claude 会话".into()));
-    }
     // Use the same cwd for launch settings, the subprocess and session/new.
     let launch_cwd = resolve_working_dir(working_dir.as_deref());
     // Create the authoritative session state up front. Subsequent emit_with_state
@@ -3224,11 +3219,7 @@ pub async fn spawn_agent_connection(
     // them back to the agent so the agent's OWN sandbox covers them (#436).
     // Resolved here for the same reason as `fs_policy`: it reads the full
     // per-agent `runtime_env`, which does not survive into `run_connection`.
-    let host_tools = if seed.access == crate::acp::delegation::spawner::LaunchAccess::TeamRead {
-        HostToolsPolicy::Agent
-    } else {
-        HostToolsPolicy::from_env(&runtime_env)
-    };
+    let host_tools = HostToolsPolicy::from_env(&runtime_env);
 
     // Where this launch's Claude writes its transcripts, for the background
     // watcher. Resolved here for the same reason as `fs_policy`: a
@@ -3323,7 +3314,7 @@ pub async fn spawn_agent_connection(
             working_dir,
             session_id,
             seed.require_existing_session,
-            seed.access,
+            seed.team_member,
             cmd_rx,
             handshake,
             emitter_clone.clone(),
@@ -8954,20 +8945,8 @@ fn new_session_request_for(
     mcp_servers: Vec<McpServer>,
     claude: &ClaudeSessionOptions,
     one_shot: bool,
-    team_read: bool,
 ) -> NewSessionRequest {
     let req = build_new_session_request(agent_type, cwd, mcp_servers, claude);
-    if team_read {
-        // 只允许新建 Claude 只读会话。保留团队通信服务，排除用户和项目的工具配置。
-        let mut meta = claude_raw_sdk_session_meta(agent_type, &ClaudeSessionOptions::new(false))
-            .expect("只读团队会话须在启动前校验工具");
-        let options = &mut meta.get_mut("claudeCode").unwrap()["options"];
-        options["tools"] = serde_json::json!(["Read", "Glob", "Grep"]);
-        options["strictMcpConfig"] = serde_json::json!(true);
-        options["settingSources"] = serde_json::json!([]);
-        options["persistSession"] = serde_json::json!(false);
-        return req.meta(meta);
-    }
     match one_shot
         .then(|| crate::acp::one_shot::session_meta(agent_type))
         .flatten()
@@ -10166,7 +10145,7 @@ async fn run_connection(
     working_dir: Option<String>,
     session_id: Option<String>,
     require_existing_session: bool,
-    access: crate::acp::delegation::spawner::LaunchAccess,
+    team_member: bool,
     mut cmd_rx: mpsc::Receiver<ConnectionCommand>,
     // `AgentConnection::handshake`: once cancelled, every wait on the agent
     // that establishes the session gives up.
@@ -11002,17 +10981,12 @@ async fn run_connection(
             // `_meta` at `session/new` below.
             let one_shot =
                 crate::acp::one_shot::is_one_shot_owner(&state.read().await.owner_window_label);
-            use crate::acp::delegation::spawner::LaunchAccess;
-            let team_read = access == LaunchAccess::TeamRead;
-            let team_member = access != LaunchAccess::Ordinary;
             let offer_mcp = agent_supports_mcp && !one_shot;
 
             // Load MCP servers configured for this agent and filter by the
             // capabilities the agent just declared. Stdio is mandatory per
             // ACP spec; HTTP/SSE are gated on `mcp_capabilities.{http,sse}`.
-            let mut mcp_servers: Vec<McpServer> = if team_read {
-                Vec::new()
-            } else if offer_mcp {
+            let mut mcp_servers: Vec<McpServer> = if offer_mcp {
                 let mcp_caps = &init_resp.agent_capabilities.mcp_capabilities;
                 // What this agent just declared, kept for the MCP page: it
                 // marks the HTTP and SSE servers a session would leave out.
@@ -11850,7 +11824,6 @@ async fn run_connection(
                                             mcp_servers.clone(),
                                             &claude,
                                             one_shot,
-                                            team_read,
                                         ),
                                         ext_system_prompt.as_ref(),
                                     ),
@@ -11986,7 +11959,6 @@ async fn run_connection(
                                     mcp_servers.clone(),
                                     &claude,
                                     one_shot,
-                                    team_read,
                                 ),
                                 ext_system_prompt.as_ref(),
                             ),
@@ -44482,24 +44454,6 @@ mod tests {
     }
 
     #[test]
-    fn team_read_session_limits_claude_to_inspection() {
-        let req = new_session_request_for(
-            AgentType::ClaudeCode,
-            std::path::Path::new("/tmp"),
-            Vec::new(),
-            &ClaudeSessionOptions::new(true),
-            false,
-            true,
-        );
-        let meta = req.meta.unwrap();
-        let options = &meta["claudeCode"]["options"];
-        assert_eq!(options["tools"], serde_json::json!(["Read", "Glob", "Grep"]));
-        assert_eq!(options["strictMcpConfig"], true);
-        assert_eq!(options["settingSources"], serde_json::json!([]));
-        assert!(meta.get("systemPrompt").is_none());
-    }
-
-    #[test]
     fn a_one_shot_session_new_carries_the_one_shot_meta_for_claude_only() {
         let cwd = std::path::PathBuf::from("/tmp/codeg");
         let req = new_session_request_for(
@@ -44508,7 +44462,6 @@ mod tests {
             Vec::new(),
             &ClaudeSessionOptions::new(false),
             true,
-            false,
         );
         let meta = req.meta.expect("claude gets a meta");
         assert_eq!(
@@ -44524,7 +44477,6 @@ mod tests {
             Vec::new(),
             &ClaudeSessionOptions::new(true),
             false,
-            false,
         );
         let meta = req.meta.expect("claude gets a meta");
         assert!(!meta.contains_key("systemPrompt"));
@@ -44537,7 +44489,6 @@ mod tests {
             Vec::new(),
             &ClaudeSessionOptions::new(false),
             true,
-            false,
         );
         assert!(req.meta.is_none());
     }
@@ -45276,7 +45227,7 @@ mod tests {
                         Some(cwd.to_string_lossy().into_owned()),
                         session_id,
                         require_existing_session,
-                        crate::acp::delegation::spawner::LaunchAccess::Ordinary,
+                        false,
                         cmd_rx,
                         run_handshake,
                         EventEmitter::Noop,

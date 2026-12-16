@@ -45,7 +45,6 @@ pub(super) async fn launch(
         asked: Some(asked),
     };
     let options = TeamLaunchOptions {
-        read_only,
         model: candidate.model.clone(),
         effort: candidate.effort.clone(),
         config_values: Default::default(),
@@ -89,8 +88,12 @@ pub(super) async fn assistant_for_launch(
 }
 
 fn require_supported_access(agent: AgentType, read_only: bool) -> Result<(), String> {
-    if read_only && agent != AgentType::ClaudeCode {
-        return Err("team_read_only_unsupported: 当前委派运行时无法强制只读".into());
+    // 工具白名单属于请求参数。当前 ACP 能力快照不提供生效回执，不能据此授权。
+    if read_only {
+        return Err(format!(
+            "team_read_only_unsupported: {} 未提供可核实的只读能力，未发送任务正文",
+            agent.as_wire()
+        ));
     }
     Ok(())
 }
@@ -127,8 +130,8 @@ mod tests {
     use crate::acp::delegation::types::AgentDelegationDefaults;
 
     #[test]
-    fn read_only_requires_a_dedicated_tool_allowlist() {
-        assert!(require_supported_access(AgentType::ClaudeCode, true).is_ok());
+    fn requested_allowlist_without_confirmation_is_not_read_only() {
+        assert!(require_supported_access(AgentType::ClaudeCode, true).is_err());
         assert!(require_supported_access(AgentType::Codex, true)
             .unwrap_err()
             .starts_with("team_read_only_unsupported:"));

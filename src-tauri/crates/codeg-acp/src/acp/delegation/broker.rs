@@ -3895,11 +3895,7 @@ impl DelegationBroker {
                 req.working_dir.clone(),
                 preferred_mode_id,
                 preferred_config_values,
-                match team.as_ref() {
-                    None => super::spawner::LaunchAccess::Ordinary,
-                    Some(options) if options.read_only => super::spawner::LaunchAccess::TeamRead,
-                    Some(_) => super::spawner::LaunchAccess::TeamWrite,
-                },
+                team.is_some(),
             )
             .await
         {
@@ -8062,7 +8058,6 @@ mod tests {
             .start_team_delegation(
                 request(1, "attempt-1"),
                 TeamLaunchOptions {
-                    read_only: false,
                     model: None,
                     effort: Some("high".into()),
                     config_values: BTreeMap::new(),
@@ -8095,7 +8090,6 @@ mod tests {
             .start_team_delegation(
                 request(1, "attempt-2"),
                 TeamLaunchOptions {
-                    read_only: false,
                     model: None,
                     effort: None,
                     config_values: BTreeMap::new(),
@@ -8105,7 +8099,7 @@ mod tests {
             .await;
         assert_eq!(report.status, TaskStatus::Running);
         assert_eq!(report.child_conversation_id, Some(42));
-        assert_eq!(mock.spawn_args.lock().await[0].access, crate::acp::delegation::spawner::LaunchAccess::TeamWrite);
+        assert!(mock.spawn_args.lock().await[0].team_member);
         let sent = mock.send_args.lock().await;
         assert_eq!(sent[0].link.parent_conversation_id, 1);
         assert_eq!(sent[0].link.parent_tool_use_id, "attempt-2");

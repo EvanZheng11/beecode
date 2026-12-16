@@ -191,7 +191,10 @@ async fn plan_for(
                 }]
             });
             let snapshot_id = id();
-            snapshots.push((Member::assistant_snapshot_key(&snapshot_id), (tool, assistant)));
+            snapshots.push((
+                Member::assistant_snapshot_key(&snapshot_id),
+                (tool, assistant),
+            ));
             m.assistant_snapshot_id = Some(snapshot_id);
         } else if m
             .candidates
@@ -244,6 +247,16 @@ async fn save_settings(
     Ok(snapshot(&Session::default(), &next))
 }
 
+fn verify_evidence(run: &Run, input: &Value) -> Result<(), String> {
+    let task_id = text(input, "taskId")?;
+    let attempt_id = text(input, "attemptId")?;
+    let latest = run.attempts.iter().rev().find(|a| a.task_id == task_id);
+    if !latest.is_some_and(|a| a.id == attempt_id && a.status == Phase::Completed) {
+        return Err("验收对应的执行已变更或尚未完成".into());
+    }
+    Ok(())
+}
+
 /// 桌面和服务器使用相同的会话入口。0 只用于全局设置。
 #[codeg_macros::boxed_async]
 pub async fn user(broker: &DelegationBroker, input: Value) -> Result<Value, String> {
@@ -290,6 +303,9 @@ pub async fn user(broker: &DelegationBroker, input: Value) -> Result<Value, Stri
             "approve" | "reject" | "pause" | "resume" | "cancel" => r.control(op)?,
             "amend" => r.propose(plan_for(broker, &input, &settings, Some(r)).await?)?,
             "accept" | "retry" | "hold" | "release" | "switch" => {
+                if op == "accept" {
+                    verify_evidence(r, &input)?;
+                }
                 let switch = if op == "switch" {
                     Some((parse(&input["candidate"])?, input["confirmCross"] == true))
                 } else {
@@ -403,12 +419,7 @@ pub async fn agent(
         if input["revision"] != r.revision {
             return Err("团队方案已更新，请重新核对证据".into());
         }
-        let task_id = text(&input, "taskId")?;
-        let attempt_id = text(&input, "attemptId")?;
-        let latest = r.attempts.iter().rev().find(|a| a.task_id == task_id);
-        if !latest.is_some_and(|a| a.id == attempt_id && a.status == Phase::Completed) {
-            return Err("验收对应的执行已变更或尚未完成".into());
-        }
+        verify_evidence(r, &input)?;
         Some(operation_id.to_owned())
     } else {
         None

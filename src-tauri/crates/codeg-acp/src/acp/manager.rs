@@ -7954,7 +7954,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
-        access: crate::acp::delegation::spawner::LaunchAccess,
+        team_member: bool,
     ) -> Result<String, crate::acp::delegation::spawner::SpawnerError> {
         use crate::acp::delegation::spawner::SpawnerError;
         // 在实际新建子连接前再次按父连接验门禁，不取消已运行子任务。
@@ -8012,7 +8012,7 @@ impl crate::acp::delegation::spawner::ConnectionSpawner for ConnectionManagerSpa
                 preferred_mode_id,
                 preferred_config_values,
                 crate::acp::connection::SpawnSeed {
-                    access,
+                    team_member,
                     ..Default::default()
                 },
             )

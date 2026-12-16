@@ -79,6 +79,14 @@ async fn mcp_accept_binds_evidence_and_replays_persisted_result() {
         .contains("方案已更新"));
     let mut stale_attempt = old;
     stale_attempt["revision"] = json!(revision);
+    let mut ui_request = stale_attempt.clone();
+    ui_request["conversationId"] = json!(cid);
+    assert!(user(&b, ui_request.clone())
+        .await
+        .unwrap_err()
+        .contains("执行已变更"));
+    ui_request.as_object_mut().unwrap().remove("attemptId");
+    assert!(user(&b, ui_request).await.is_err());
     assert!(submit(stale_attempt.clone())
         .await
         .unwrap_err()
