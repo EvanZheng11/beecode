@@ -22,6 +22,8 @@ use super::tree::{
     APP_MENU_ROLES,
 };
 use crate::procinfo::process_start;
+#[cfg(target_os = "linux")]
+use codeg_protocol::computer::agent::WECHAT_MINI_PROGRAM_PATH;
 use codeg_protocol::computer::protocol::{
     HelperError, HelperErrorCode, InstalledApp, OsPermission, RawApp, RawCapture, RawClipboard,
     RawLaunch, RawSnapshot, RawVerify, RawWindow, SnapshotRef,
@@ -482,10 +484,10 @@ pub async fn list_windows(
                     });
             }
         }
-        // 只有已核验的独立桌面允许用进程路径补全；按次核验一次，且不写入缓存。
+        // 只有已核验的独立桌面允许通用路径补全，补全结果按次核验且不写入缓存。
         #[cfg(target_os = "linux")]
         let private_display = super::session::private_xvfb().is_some();
-        Ok(windows
+        let windows: Vec<_> = windows
             .into_iter()
             .zip(stamps)
             .map(|(mut window, started_at)| {
@@ -500,8 +502,86 @@ pub async fn list_windows(
                 window.app.started_at = started_at;
                 window
             })
-            .collect())
+            .collect();
+        drop(cache);
+        #[cfg(target_os = "linux")]
+        let windows = identify_wechat_windows(windows).await?;
+        Ok(windows)
     }
+}
+
+#[cfg(target_os = "linux")]
+async fn identify_wechat_windows(mut windows: Vec<RawWindow>) -> Result<Vec<RawWindow>, HelperError> {
+    use std::path::Path;
+
+    let candidates: Vec<_> = windows
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| {
+            w.app.key().is_none()
+                && w.app.started_at.is_some()
+                && std::fs::read_link(format!("/proc/{}/exe", w.pid))
+                    .is_ok_and(|path| path == Path::new(WECHAT_MINI_PROGRAM_PATH))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if candidates.is_empty() {
+        return Ok(windows);
+    }
+    tokio::task::spawn_blocking(move || {
+        if let Some(conn) = super::x11win::local_connection() {
+            for index in candidates {
+                identify_wechat_window(&conn, &mut windows[index]);
+            }
+        }
+        windows
+    })
+    .await
+    .map_err(|e| HelperError::failed(format!("the WeChat window owners could not be read: {e}")))
+}
+
+#[cfg(target_os = "linux")]
+fn identify_wechat_window(conn: &x11rb::rust_connection::RustConnection, window: &mut RawWindow) {
+    if super::x11win::window_client_pid(conn, window.window_id) == Some(window.pid)
+        && verified_wechat_runtime(window.pid, window.app.started_at).is_some()
+    {
+        window.app.path = Some(WECHAT_MINI_PROGRAM_PATH.into());
+        window.app.name = "微信小程序".into();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn verified_wechat_runtime(pid: u32, started_at: Option<u64>) -> Option<()> {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    let started_at = started_at?;
+    if process_start(pid) != Some(started_at) {
+        return None;
+    }
+    let path = Path::new(WECHAT_MINI_PROGRAM_PATH);
+    // 安装路径的每级目录都由 root 控制，且路径中没有符号链接。
+    for directory in path.ancestors().skip(1) {
+        let meta = fs::symlink_metadata(directory).ok()?;
+        if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return None;
+        }
+    }
+    let installed = fs::symlink_metadata(path).ok()?;
+    let proc_exe = format!("/proc/{pid}/exe");
+    let running = fs::metadata(&proc_exe).ok()?;
+    if !installed.is_file()
+        || installed.uid() != 0
+        || installed.mode() & 0o022 != 0
+        || installed.mode() & 0o111 == 0
+        || (installed.dev(), installed.ino()) != (running.dev(), running.ino())
+        || fs::read_link(&proc_exe).ok()? != path
+        || process_start(pid) != Some(started_at)
+    {
+        return None;
+    }
+    Some(())
 }
 
 #[cfg(target_os = "linux")]
@@ -1908,6 +1988,55 @@ mod tests {
                 (Some(true), Some(true)),
             ]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wechat_runtime_rejects_an_unrelated_executable_or_missing_start() {
+        let pid = std::process::id();
+        assert_eq!(verified_wechat_runtime(pid, process_start(pid)), None);
+        assert_eq!(verified_wechat_runtime(pid, None), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "需要本机 X11 和已打开的微信小程序窗口"]
+    async fn running_wechat_mini_program_is_identified_on_local_x11() {
+        let pid = std::env::var("BEE_WECHAT_TEST_PID").unwrap().parse().unwrap();
+        let started = process_start(pid).unwrap();
+        let ids = std::env::var("BEE_WECHAT_TEST_XIDS").unwrap();
+        let windows: Vec<_> = ids
+            .split(',')
+            .map(|id| {
+                let mut window = owned_window(pid, started, None, true, 1);
+                window.window_id =
+                    u64::from_str_radix(id.trim_start_matches("0x"), 16).unwrap();
+                window
+            })
+            .collect();
+        let mut missing = windows[0].clone();
+        missing.window_id = 0;
+        let mut wrong_start = windows[0].clone();
+        wrong_start.app.started_at = Some(started + 1);
+        let expected = windows.len();
+        let checked = identify_wechat_windows(
+            windows.into_iter().chain([missing, wrong_start]).collect(),
+        )
+        .await
+        .unwrap();
+        for window in &checked[..expected] {
+            assert_eq!(
+                window.app.key(),
+                Some(WECHAT_MINI_PROGRAM_PATH),
+                "XID={:#x}",
+                window.window_id
+            );
+            assert_eq!(window.app.pid, pid);
+            assert_eq!(window.app.started_at, Some(started));
+        }
+        for window in &checked[expected..] {
+            assert_eq!(window.app.key(), None);
+        }
     }
 
     fn owned_window(
