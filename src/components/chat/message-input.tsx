@@ -101,6 +101,7 @@ import {
 import { ComposerContextUsage } from "@/components/chat/composer-context-usage"
 import { ComposerConnectionStatus } from "@/components/chat/composer-connection-status"
 import { SessionSettingsPicker } from "@/components/chat/session-settings-picker"
+import { TeamModeToggle } from "@/components/agent-team/plan-team-toggle"
 import {
   buildSessionSettings,
   type SessionSettingTarget,
@@ -320,6 +321,10 @@ interface MessageInputProps {
   /** Grey out the live-feedback "+" entry when a note can't be sent right now
    *  (no active turn / agent lacks the tool). */
   feedbackAddDisabled?: boolean
+  /** Backend-backed Agent Team state for this conversation. */
+  teamEnabled?: boolean
+  teamBusy?: boolean
+  onTeamEnabledChange?: (enabled: boolean) => void | Promise<unknown>
   /**
    * The current session's user prompts, oldest first — the ArrowUp/ArrowDown
    * recall history. A GETTER rather than an array on purpose: prompts are
@@ -469,6 +474,9 @@ export function MessageInput({
   steerChannel = "pull",
   onAddFeedback,
   feedbackAddDisabled,
+  teamEnabled = false,
+  teamBusy = false,
+  onTeamEnabledChange,
   injectContent,
   onInjectConsumed,
   conversationId,
@@ -2695,6 +2703,14 @@ export function MessageInput({
                           : null
                       }
                       onChange={handleSessionSettingChange}
+                    />
+                  )}
+                  {conversationId !== undefined && (
+                    <TeamModeToggle
+                      conversationId={conversationId}
+                      enabled={teamEnabled}
+                      busy={teamBusy}
+                      onEnabledChange={onTeamEnabledChange}
                     />
                   )}
                   {/* Extension composer buttons (plan §8.5); nothing while

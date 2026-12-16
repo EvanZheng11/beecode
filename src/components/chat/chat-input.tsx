@@ -98,6 +98,10 @@ interface ChatInputProps {
   steerChannel?: "native" | "pull"
   onAddFeedback?: () => void
   feedbackAddDisabled?: boolean
+  /** Backend-backed Agent Team state for this conversation. */
+  teamEnabled?: boolean
+  teamBusy?: boolean
+  onTeamEnabledChange?: (enabled: boolean) => void | Promise<unknown>
   /**
    * Keep the composer usable even while disconnected. Set for a folderless chat
    * draft: it has no working dir yet (so it never auto-connects), and the FIRST
@@ -162,6 +166,9 @@ export const ChatInput = memo(function ChatInput({
   steerChannel,
   onAddFeedback,
   feedbackAddDisabled,
+  teamEnabled,
+  teamBusy,
+  onTeamEnabledChange,
   allowOfflineCompose = false,
   injectContent,
   onInjectConsumed,
@@ -265,6 +272,9 @@ export const ChatInput = memo(function ChatInput({
         steerChannel={steerChannel}
         onAddFeedback={onAddFeedback}
         feedbackAddDisabled={feedbackAddDisabled}
+        teamEnabled={teamEnabled}
+        teamBusy={teamBusy}
+        onTeamEnabledChange={onTeamEnabledChange}
         injectContent={injectContent}
         onInjectConsumed={onInjectConsumed}
         conversationId={conversationId}
