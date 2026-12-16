@@ -1011,6 +1011,27 @@ fn report_err(
     report_from_outcome(None, Some(agent_type), &outcome, None)
 }
 
+fn team_setup_report(
+    agent_type: AgentType,
+    error: super::spawner::TeamSetupError,
+) -> DelegationTaskReport {
+    use super::spawner::TeamSetupError;
+    let code = match &error {
+        TeamSetupError::CandidateUnavailable(_) => "team_candidate_unavailable",
+        TeamSetupError::Blocked(_) => "team_setup_blocked",
+    };
+    report_from_outcome(
+        None,
+        Some(agent_type),
+        &DelegationOutcome::Err {
+            code: code.into(),
+            message: error.to_string(),
+            child_conversation_id: None,
+        },
+        None,
+    )
+}
+
 /// The `Running` ack returned by `start_delegation` for a backgrounded task.
 fn running_ack(
     call_id: String,
@@ -3593,12 +3614,34 @@ impl DelegationBroker {
         // Every report this call returns — the ack, a setup failure, a
         // setup-window terminal — names the assistant the task runs as.
         let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
-        self.start_delegation_inner(req)
+        self.start_delegation_inner(req, None)
             .await
             .with_assistant(identity.as_ref())
     }
 
-    async fn start_delegation_inner(&self, mut req: DelegationRequest) -> DelegationTaskReport {
+    pub(super) async fn start_team_delegation(
+        &self,
+        req: DelegationRequest,
+        options: super::spawner::TeamLaunchOptions,
+    ) -> DelegationTaskReport {
+        let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
+        self.start_delegation_inner(req, Some(options))
+            .await
+            .with_assistant(identity.as_ref())
+    }
+
+    pub(super) async fn team_selection(
+        &self,
+        conversation_id: i32,
+    ) -> Option<super::spawner::TeamSelection> {
+        self.spawner.team_selection(conversation_id).await
+    }
+
+    async fn start_delegation_inner(
+        &self,
+        mut req: DelegationRequest,
+        team: Option<super::spawner::TeamLaunchOptions>,
+    ) -> DelegationTaskReport {
         let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
         // Register this setup as the VERY FIRST thing — before the pre-cancel
         // check's `.await` and the (possibly multi-second) claim poll — so a
@@ -3641,7 +3684,7 @@ impl DelegationBroker {
                     let _ = self
                         .take_matching_tool_call(&req.parent_connection_id, &key)
                         .await;
-                } else {
+                } else if team.is_none() {
                     self.consume_explicit_tool_call(
                         &req.parent_connection_id,
                         &req.parent_tool_use_id,
@@ -3748,7 +3791,7 @@ impl DelegationBroker {
                     )
                     .await;
             }
-        } else {
+        } else if team.is_none() {
             // The client gave us the real ACP tool_call_id directly
             // (`_meta.tool_use_id`), so we skip the claim path — but the
             // lifecycle dispatcher may already have registered that same id as
@@ -3831,6 +3874,19 @@ impl DelegationBroker {
         if req.remote.is_some() {
             return self.start_remote_delegation(req, inflight_id).await;
         }
+        if team.is_some() {
+            if let Err(error) = self
+                .spawner
+                .check_team_parent(&req.parent_connection_id, req.parent_conversation_id)
+                .await
+            {
+                self.drop_inflight(inflight_id).await;
+                return team_setup_report(req.agent_type, error);
+            }
+        }
+        let verify_preferences = team
+            .as_ref()
+            .map(|_| (preferred_mode_id.clone(), preferred_config_values.clone()));
         let child_connection_id = match self
             .spawner
             .spawn(
@@ -3867,6 +3923,38 @@ impl DelegationBroker {
                 },
                 None,
             );
+        }
+
+        if let (Some(team), Some((mode, values))) = (team, verify_preferences) {
+            let configured = self
+                .spawner
+                .configure_team_child(&child_connection_id, &team, mode.as_deref(), &values)
+                .await;
+            let setup = self
+                .spawner
+                .check_team_parent(&req.parent_connection_id, req.parent_conversation_id)
+                .await
+                .and(configured);
+            if self.take_inflight_cancel(inflight_id).await {
+                let _ = self.spawner.disconnect(&child_connection_id).await;
+                return report_err(
+                    req.agent_type,
+                    DelegationError::Canceled {
+                        reason: "parent canceled".into(),
+                    },
+                    None,
+                );
+            }
+            if let Err(error) = setup {
+                self.drop_inflight(inflight_id).await;
+                let error = match self.spawner.disconnect(&child_connection_id).await {
+                    Ok(()) => error,
+                    Err(_) => super::spawner::TeamSetupError::Blocked(
+                        "配置校验失败后无法确认子连接已清理".into(),
+                    ),
+                };
+                return team_setup_report(req.agent_type, error);
+            }
         }
 
         // --- Send linked prompt ------------------------------------------------
@@ -7930,6 +8018,72 @@ mod tests {
     }
 
     // -- Task 4.5: error paths ---------------------------------------------
+
+    #[tokio::test]
+    async fn team_candidate_rejection_disconnects_without_sending_the_task() {
+        use crate::acp::delegation::spawner::{TeamLaunchOptions, TeamSetupError};
+        let mock = Arc::new(MockSpawner::new());
+        *mock.team_parent.lock().await = Some(("parent-conn".into(), 1));
+        *mock.team_setup.lock().await = Some(Err(TeamSetupError::CandidateUnavailable(
+            "强度不可用".into(),
+        )));
+        mock.queue_spawn(Ok("team-child".into())).await;
+        let broker = DelegationBroker::new(mock.clone(), shallow_lookup());
+        enable_delegation(&broker).await;
+
+        let report = broker
+            .start_team_delegation(
+                request(1, "attempt-1"),
+                TeamLaunchOptions {
+                    model: None,
+                    effort: Some("high".into()),
+                    config_values: BTreeMap::new(),
+                    strict_effort: true,
+                },
+            )
+            .await;
+        assert_eq!(
+            report.error_code.as_deref(),
+            Some("team_candidate_unavailable")
+        );
+        assert!(report.task_id.is_none());
+        assert!(report.child_conversation_id.is_none());
+        assert!(mock.send_args.lock().await.is_empty());
+        assert_eq!(mock.disconnects.lock().await.as_slice(), &["team-child"]);
+    }
+
+    #[tokio::test]
+    async fn team_delegation_links_the_verified_parent_and_attempt() {
+        use crate::acp::delegation::spawner::TeamLaunchOptions;
+        let mock = Arc::new(MockSpawner::new());
+        *mock.team_parent.lock().await = Some(("parent-conn".into(), 1));
+        *mock.team_setup.lock().await = Some(Ok(()));
+        mock.queue_spawn(Ok("team-child".into())).await;
+        mock.queue_send(Ok(42)).await;
+        let broker = DelegationBroker::new(mock.clone(), shallow_lookup());
+        enable_delegation(&broker).await;
+
+        let report = broker
+            .start_team_delegation(
+                request(1, "attempt-2"),
+                TeamLaunchOptions {
+                    model: None,
+                    effort: None,
+                    config_values: BTreeMap::new(),
+                    strict_effort: false,
+                },
+            )
+            .await;
+        assert_eq!(report.status, TaskStatus::Running);
+        assert_eq!(report.child_conversation_id, Some(42));
+        let sent = mock.send_args.lock().await;
+        assert_eq!(sent[0].link.parent_conversation_id, 1);
+        assert_eq!(sent[0].link.parent_tool_use_id, "attempt-2");
+        assert_eq!(
+            Some(sent[0].link.delegation_call_id.as_str()),
+            report.task_id.as_deref()
+        );
+    }
 
     #[tokio::test]
     async fn spawn_failure_maps_to_spawn_failed() {
