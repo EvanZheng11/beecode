@@ -228,7 +228,8 @@ jobs:
   build-macos-signature-test:
     name: Compile macOS arm64 signature tests
     needs: create-draft-release
-    runs-on: macos-latest
+    # 与 arm64 安装包构建及运行时验签使用相同系统版本。
+    runs-on: macos-15
     permissions:
       contents: read
     outputs:
@@ -305,7 +306,7 @@ jobs:
             runner: "macos-latest"
             target: "x86_64-apple-darwin"
           - name: "macOS arm64"
-            runner: "macos-latest"
+            runner: "macos-15"
             target: "aarch64-apple-darwin"
           - name: "Linux x64"
             runner: "ubuntu-22.04"
@@ -1113,7 +1114,7 @@ jobs:
             target: "x86_64-apple-darwin"
             artifact: "beecode-server-darwin-x64"
           - name: "macOS arm64"
-            runner: "macos-latest"
+            runner: "macos-15"
             target: "aarch64-apple-darwin"
             artifact: "beecode-server-darwin-arm64"
           - name: "Windows x64"
@@ -1568,7 +1569,7 @@ jobs:
   verify-macos-signature:
     name: Verify macOS arm64 package at runtime
     needs: [build-tauri, build-macos-signature-test]
-    runs-on: macos-latest
+    runs-on: macos-15
     permissions:
       contents: read
     steps:
