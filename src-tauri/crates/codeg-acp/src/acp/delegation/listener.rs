@@ -118,8 +118,16 @@ pub struct TokenRegistry {
     inner: RwLock<HashMap<String, RegisteredToken>>,
 }
 
+/// 令牌作用域由宿主签发，客户端无法通过 MCP 参数扩大。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CompanionTokenScope {
+    General,
+    AgentTeamOnly,
+}
+
 struct RegisteredToken {
     entry: TokenEntry,
+    scope: CompanionTokenScope,
     computer_caller: Arc<ComputerCaller>,
 }
 
@@ -131,10 +139,21 @@ impl Drop for RegisteredToken {
 
 impl TokenRegistry {
     pub async fn register(&self, token: String, entry: TokenEntry) {
+        self.register_scoped(token, entry, CompanionTokenScope::General)
+            .await;
+    }
+
+    pub async fn register_scoped(
+        &self,
+        token: String,
+        entry: TokenEntry,
+        scope: CompanionTokenScope,
+    ) {
         self.inner.write().await.insert(
             token,
             RegisteredToken {
                 entry,
+                scope,
                 computer_caller: Arc::default(),
             },
         );
@@ -149,7 +168,16 @@ impl TokenRegistry {
             .read()
             .await
             .get(token)
+            .filter(|registered| registered.scope == CompanionTokenScope::General)
             .map(|registered| registered.entry.clone())
+    }
+
+    async fn lookup_agent_team(&self, token: &str) -> Option<(TokenEntry, CompanionTokenScope)> {
+        self.inner
+            .read()
+            .await
+            .get(token)
+            .map(|registered| (registered.entry.clone(), registered.scope))
     }
 
     async fn computer_caller(&self, token: &str) -> Option<Arc<ComputerCaller>> {
@@ -157,6 +185,7 @@ impl TokenRegistry {
             .read()
             .await
             .get(token)
+            .filter(|registered| registered.scope == CompanionTokenScope::General)
             .map(|registered| registered.computer_caller.clone())
     }
 
@@ -1782,9 +1811,9 @@ impl DelegationListener {
     }
 
     async fn process_agent_team(&self, req: BrokerAgentTeamRequest) -> Result<Value, String> {
-        let entry = self
+        let (entry, scope) = self
             .tokens
-            .lookup(&req.token)
+            .lookup_agent_team(&req.token)
             .await
             .ok_or("invalid token")?;
         let conversation_id = self
@@ -1792,11 +1821,17 @@ impl DelegationListener {
             .current_conversation_id(&entry.parent_connection_id)
             .await
             .ok_or("parent has no active conversation")?;
+        let op = req.arguments.get("op").and_then(Value::as_str);
         if !matches!(
-            req.arguments.get("op").and_then(Value::as_str),
+            op,
             Some("propose" | "status" | "inbox" | "send" | "recall" | "accept" | "dispute" | "decide")
         ) {
             return Err("agent_team 操作无效或仅限用户执行".into());
+        }
+        if scope == CompanionTokenScope::AgentTeamOnly
+            && !matches!(op, Some("status" | "inbox" | "send" | "accept" | "dispute"))
+        {
+            return Err("该令牌仅限团队通信".into());
         }
         team::agent(
             &self.broker,
@@ -3246,6 +3281,55 @@ mod tests {
                 .unwrap_err()
                 .contains("仅限用户"));
         }
+    }
+
+    #[tokio::test]
+    async fn team_only_token_denies_direct_broker_delegation_and_team_control() {
+        let tokens = Arc::new(TokenRegistry::default());
+        let broker = make_broker(Arc::new(MockSpawner::new())).await;
+        let listener = make_listener(broker, tokens.clone(), Some(1));
+        tokens
+            .register_scoped(
+                "tok".into(),
+                TokenEntry {
+                    parent_connection_id: "parent-conn".into(),
+                    working_dir: PathBuf::from("/tmp"),
+                    agent_hosts_tools: true,
+                },
+                CompanionTokenScope::AgentTeamOnly,
+            )
+            .await;
+
+        let call = BrokerMessage::Call(
+            make_request(json!({
+                "agent_type": "codex",
+                "task": "x",
+            }))
+            .await,
+        );
+        let (mut client, mut server) = duplex(8 * 1024);
+        let server_task = tokio::spawn({
+            let listener = listener.clone();
+            async move { listener.serve_one(&mut server).await.unwrap() }
+        });
+        write_frame(&mut client, &call).await.unwrap();
+        let resp: BrokerResponse = read_frame(&mut client).await.unwrap();
+        server_task.await.unwrap();
+        assert_eq!(resp.outcome["status"], "canceled");
+        assert!(tokens.computer_caller("tok").await.is_none());
+        assert!(tokens.lookup_agent_team("tok").await.is_some());
+
+        for op in ["propose", "recall", "decide"] {
+            let result = listener
+                .process_agent_team(BrokerAgentTeamRequest {
+                    token: "tok".into(),
+                    arguments: json!({"op": op}),
+                })
+                .await;
+            assert_eq!(result, Err("该令牌仅限团队通信".into()));
+        }
+        tokens.revoke_by_parent("parent-conn").await;
+        assert!(tokens.lookup_agent_team("tok").await.is_none());
     }
 
     #[tokio::test]

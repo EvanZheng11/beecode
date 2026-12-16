@@ -620,6 +620,9 @@ pub enum BrokerMessage {
 /// to the host.
 pub const EXTENSION_TOOL_NAME_PREFIX: &str = "ext_";
 
+/// 只提供团队通信工具的 companion 功能组。
+pub const AGENT_TEAM_FEATURE: &str = "agent_team";
+
 /// The `--features` word that tells the companion its launch has extension
 /// tools: it then lists them ([`BrokerMessage::ListExtensionTools`]) and routes
 /// calls of their names to the host. The host adds it only for a launch it

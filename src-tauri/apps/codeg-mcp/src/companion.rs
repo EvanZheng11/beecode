@@ -174,6 +174,8 @@ pub fn err(id: Value, code: i64, message: impl Into<String>) -> JsonRpcResponse 
 #[derive(Debug, Clone, Copy)]
 pub struct CompanionFeatures {
     pub delegation: bool,
+    /// 该组独占工具列表，混入的其他功能组一律忽略。
+    pub agent_team_only: bool,
     pub feedback: bool,
     pub ask: bool,
     pub sessions: bool,
@@ -248,6 +250,7 @@ impl CompanionFeatures {
         let Some(s) = raw else {
             return Self {
                 delegation: true,
+                agent_team_only: false,
                 feedback: false,
                 ask: false,
                 sessions: false,
@@ -266,6 +269,7 @@ impl CompanionFeatures {
         };
         let mut f = Self {
             delegation: false,
+            agent_team_only: false,
             feedback: false,
             ask: false,
             sessions: false,
@@ -281,7 +285,15 @@ impl CompanionFeatures {
             computer_clipboard: false,
             extension_tools: false,
         };
-        for tok in s.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        let tokens = s.split(',').map(str::trim);
+        if tokens
+            .clone()
+            .any(|token| token == codeg_protocol::acp::delegation::transport::AGENT_TEAM_FEATURE)
+        {
+            f.agent_team_only = true;
+            return f;
+        }
+        for tok in tokens {
             match tok {
                 "delegation" => f.delegation = true,
                 "feedback" => f.feedback = true,
@@ -308,6 +320,9 @@ impl CompanionFeatures {
 
     /// Whether the named MCP tool is exposed under the enabled feature groups.
     pub fn allows_tool(&self, name: &str) -> bool {
+        if self.agent_team_only {
+            return name == "agent_team";
+        }
         match name {
             "check_user_feedback" => self.feedback,
             "ask_user_question" | "request_project_trust" => self.ask,
@@ -5355,6 +5370,7 @@ mod tests {
         // 委派相关测试默认只启用委派能力。
         ctx_with(CompanionFeatures {
             delegation: true,
+            agent_team_only: false,
             feedback: false,
             ask: false,
             sessions: false,
@@ -5408,6 +5424,33 @@ mod tests {
         let result = resp.result.unwrap();
         assert_eq!(result["protocolVersion"], "2024-11-05");
         assert_eq!(result["serverInfo"]["name"], "codeg-mcp");
+    }
+
+    #[tokio::test]
+    async fn team_only_exposes_only_agent_team_even_if_other_groups_are_requested() {
+        let features = CompanionFeatures::parse(Some("delegation,browser,agent_team"));
+        assert!(features.allows_tool("agent_team"));
+        assert!(!features.allows_tool("delegate_to_agent"));
+        assert!(!features.allows_tool("browser_snapshot"));
+
+        let response = unwrap_respond(
+            dispatch_line(
+                &ctx_with(features),
+                Arc::new(InflightCalls::new()),
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            )
+            .await,
+        );
+        let result = response.result.unwrap();
+        let tools = result["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "agent_team");
+
+        let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"delegate_to_agent","arguments":{}}}"#;
+        let response = unwrap_respond(dispatch_with_features(features, call).await);
+        let error = response.error.unwrap();
+        assert_eq!(error.code, -32602);
+        assert!(error.message.contains("unknown tool"));
     }
 
     #[tokio::test]
@@ -5989,6 +6032,7 @@ mod tests {
 
     const FEEDBACK_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
+        agent_team_only: false,
         feedback: true,
         ask: false,
         sessions: false,
@@ -6006,6 +6050,7 @@ mod tests {
     };
     const BOTH: CompanionFeatures = CompanionFeatures {
         delegation: true,
+        agent_team_only: false,
         feedback: true,
         ask: false,
         sessions: false,
@@ -6023,6 +6068,7 @@ mod tests {
     };
     const ASK_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
+        agent_team_only: false,
         feedback: false,
         ask: true,
         sessions: false,
@@ -6040,6 +6086,7 @@ mod tests {
     };
     const SESSIONS_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
+        agent_team_only: false,
         feedback: false,
         ask: false,
         sessions: true,
@@ -6786,6 +6833,7 @@ mod tests {
 
     const AUTOMATIONS_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
+        agent_team_only: false,
         feedback: false,
         ask: false,
         sessions: false,
@@ -6803,6 +6851,7 @@ mod tests {
     };
     const TASKBOARD_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
+        agent_team_only: false,
         feedback: false,
         ask: false,
         sessions: false,
@@ -6840,6 +6889,7 @@ mod tests {
 
     const PERSONAL_AGENT_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
+        agent_team_only: false,
         feedback: false,
         ask: false,
         sessions: false,
@@ -7836,6 +7886,7 @@ mod tests {
 
     const BROWSER_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
+        agent_team_only: false,
         feedback: false,
         ask: false,
         sessions: false,
@@ -8993,6 +9044,7 @@ mod tests {
         for personal_agent in [false, true] {
             let features = CompanionFeatures {
                 delegation: !personal_agent,
+                agent_team_only: false,
                 personal_agent,
                 feedback: true,
                 ask: true,
