@@ -44,10 +44,14 @@ pub fn is_x11_session() -> bool {
 
 /// 只有本机 Unix 套接字上的 X server 才能提供可与本机 /proc 核对的 PID。
 pub(super) fn local_connection() -> Option<RustConnection> {
+    local_connection_with_screen().map(|(conn, _)| conn)
+}
+
+pub(super) fn local_connection_with_screen() -> Option<(RustConnection, usize)> {
     if !is_x11_session() {
         return None;
     }
-    let (conn, _) = RustConnection::connect(None).ok()?;
+    let (conn, screen) = RustConnection::connect(None).ok()?;
     let mut domain: libc::c_int = 0;
     let mut size = std::mem::size_of_val(&domain) as libc::socklen_t;
     // SAFETY: 套接字由 conn 持有，domain 和 size 在调用期间可写。
@@ -60,7 +64,7 @@ pub(super) fn local_connection() -> Option<RustConnection> {
             &mut size,
         )
     };
-    (result == 0 && domain == libc::AF_UNIX).then_some(conn)
+    (result == 0 && domain == libc::AF_UNIX).then_some((conn, screen))
 }
 
 /// 从 X-Resource 读取创建此窗口的连接的 PID。
