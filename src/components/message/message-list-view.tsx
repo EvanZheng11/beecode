@@ -67,10 +67,7 @@ import {
   AgentPlanOverlay,
   getLatestPlanEntries,
 } from "@/components/chat/agent-plan-overlay"
-import {
-  SubAgentOverlay,
-  TeamAttemptTimelineRows,
-} from "@/components/chat/sub-agent-overlay"
+import { SubAgentOverlay } from "@/components/chat/sub-agent-overlay"
 import { SessionViewerHost } from "@/components/message/session-viewer-host"
 import {
   ExtensionSurfaceVisibleProvider,
@@ -130,12 +127,9 @@ import type {
 import {
   collectLiveRuns,
   collectNativeSubAgentCalls,
-  collectTeamAttempts,
   runningSubAgentCalls,
   subAgentCallsById,
-  type TeamAttemptRun,
 } from "@/lib/live-runs"
-import type { TeamSnapshot } from "@/lib/agent-team-types"
 import {
   useOptionalDelegation,
   type DelegationBinding,
@@ -298,8 +292,6 @@ interface MessageListViewProps {
    * referentially stable while its contents are unchanged.
    */
   liveRuns?: LiveRunsSource | null
-  /** 会话级 useAgentTeam 快照，真实团队执行由此投影成消息与列表入口。 */
-  teamSnapshot?: TeamSnapshot | null
 }
 
 /** What `MessageListView` lists under its "N running" chip. */
@@ -394,12 +386,6 @@ export type ThreadRenderItem =
       /** The compaction call's id — the event's own name wherever the live
        *  and history channels agree on one (see `dedupeCompactionItems`). */
       callId?: string
-    }
-  | {
-      // 真实团队执行入口，附在消息流末尾；不是工具调用，也不参与回复折叠。
-      key: string
-      kind: "team-attempts"
-      attempts: readonly TeamAttemptRun[]
     }
   | {
       // The extensions' items of the conversation (plan §8.5
@@ -702,33 +688,6 @@ function startedTaskIdOf(source: DelegationCardSource): string | null {
     startedTaskIdBySource.set(source, taskId)
   }
   return taskId
-}
-
-/** 同一执行既出现在转录工具卡片又出现在团队快照时，只保留团队入口一份。 */
-export function dedupeTeamAttempts(
-  attempts: readonly TeamAttemptRun[],
-  delegations: readonly DelegationCardSource[]
-): readonly TeamAttemptRun[] {
-  if (attempts.length === 0) return attempts
-  const seen = new Set<string>()
-  const out: TeamAttemptRun[] = []
-  for (const item of attempts) {
-    const key = `${item.runId}:${item.attempt.id}`
-    if (seen.has(key)) continue
-    const duplicate = delegations.some((source) => {
-      if (source.parentToolUseId === item.attempt.id) return true
-      const delegationId = item.attempt.delegationId
-      if (!delegationId) return false
-      return (
-        source.taskIdHint === delegationId ||
-        startedTaskIdOf(source) === delegationId
-      )
-    })
-    if (duplicate) continue
-    seen.add(key)
-    out.push(item)
-  }
-  return out
 }
 
 export function groupDelegationSources(
@@ -1918,7 +1877,6 @@ export function MessageListView({
   onForkFromTurn,
   onEditUserTurn,
   liveRuns = null,
-  teamSnapshot = null,
 }: MessageListViewProps) {
   const t = useTranslations("Folder.chat.messageList")
   const sharedT = useTranslations("Folder.chat.shared")
@@ -2251,34 +2209,6 @@ export function MessageListView({
     mergedRunCache,
   ])
   const { threadItems, nonStreamingAdapted, lastAssistantRunning } = threadState
-  // 团队入口与转录里的普通委派卡片共用同一套去重规则：执行编号、委派编号
-  // 命中同一批真实记录时只留团队入口，不把执行伪装成工具调用。
-  const lastAssistantGroup = useMemo(() => {
-    let group: ResolvedMessageGroup | null = null
-    for (let i = threadItems.length - 1; i >= 0; i -= 1) {
-      const item = threadItems[i]
-      if (item.kind === "turn" && item.group.role === "assistant") {
-        group = item.group
-        break
-      }
-    }
-    return group
-  }, [threadItems])
-  const lastAssistantDelegations = useMemo(
-    () =>
-      lastAssistantGroup
-        ? groupDelegationSources(lastAssistantGroup)
-        : EMPTY_DELEGATIONS,
-    [lastAssistantGroup]
-  )
-  const teamAttempts = useMemo(
-    () =>
-      dedupeTeamAttempts(
-        collectTeamAttempts(teamSnapshot?.run),
-        lastAssistantDelegations
-      ),
-    [teamSnapshot?.run, lastAssistantDelegations]
-  )
   const scrollApiRef = useRef<MessageScrollContextValue | null>(null)
   const searchRows = useMemo(
     () =>
@@ -2325,37 +2255,26 @@ export function MessageListView({
   const extensionsShown = useExtensionUiEnabled()
   const extensionTimelineId =
     dbConversationId ?? (conversationId > 0 ? conversationId : null)
-  const extensionTimelineRendered =
-    extensionsShown && extensionTimelineId !== null && threadItems.length > 0
-  const teamAttemptItem = useMemo<ThreadRenderItem | null>(
+  const renderedThreadItems = useMemo<ThreadRenderItem[]>(
     () =>
-      teamAttempts.length > 0
-        ? {
-            key: `team-attempts:${teamAttempts[0].runId}`,
-            kind: "team-attempts",
-            attempts: teamAttempts,
-          }
-        : null,
-    [teamAttempts]
+      extensionsShown && extensionTimelineId !== null && threadItems.length > 0
+        ? [
+            ...threadItems,
+            {
+              key: "extension-timeline",
+              kind: "extension-timeline",
+              conversationId: extensionTimelineId,
+            },
+          ]
+        : threadItems,
+    [extensionsShown, extensionTimelineId, threadItems]
   )
-  // 虚拟列表的尾部块：团队执行块在扩展时间线之前，索引与 threadItems 对齐。
-  const renderedThreadItems = useMemo<ThreadRenderItem[]>(() => {
-    const extras: ThreadRenderItem[] = []
-    if (teamAttemptItem) extras.push(teamAttemptItem)
-    if (extensionTimelineRendered && extensionTimelineId !== null) {
-      extras.push({
-        key: "extension-timeline",
-        kind: "extension-timeline",
-        conversationId: extensionTimelineId,
-      })
-    }
-    return extras.length > 0 ? [...threadItems, ...extras] : threadItems
-  }, [
-    extensionTimelineId,
-    extensionTimelineRendered,
-    teamAttemptItem,
-    threadItems,
-  ])
+  // The extensions' timeline block stays mounted however far the view
+  // scrolls from it: mounted again, it would read its items afresh, draw
+  // nothing until they came, and boot every frame item over (their state
+  // lost).
+  const extensionTimelineRendered =
+    renderedThreadItems.length > threadItems.length
 
   // See `ReplyFoldState`. Derived during render rather than in an effect so a
   // send and the fold it causes land in the same commit — an effect would paint
@@ -2477,8 +2396,6 @@ export function MessageListView({
               />
             </div>
           )
-        case "team-attempts":
-          return <TeamAttemptTimelineRows attempts={item.attempts} />
         case "extension-timeline":
           return <ExtensionTimelineItems conversationId={item.conversationId} />
         default:
@@ -2535,7 +2452,29 @@ export function MessageListView({
       ? `plan-${liveMessage.id}`
       : `plan-history-${conversationId}`
 
-  // 最后一条助手回复里智能体自带的子智能体；团队执行已在上方单独投影。
+  // Sub-agents delegated in the LAST agent reply. Scan the merged timeline
+  // backward for the most recent assistant turn (the live streaming turn is
+  // merged in too, so this covers both live and historical), and pull its
+  // `delegate_to_agent` tool calls. The list holds only while the last reply
+  // carries delegation cards — a newer non-delegating reply clears it.
+  const lastAssistantGroup = useMemo(() => {
+    let group: ResolvedMessageGroup | null = null
+    for (let i = threadItems.length - 1; i >= 0; i -= 1) {
+      const item = threadItems[i]
+      if (item.kind === "turn" && item.group.role === "assistant") {
+        group = item.group
+        break
+      }
+    }
+    return group
+  }, [threadItems])
+  const lastAssistantDelegations = useMemo(
+    () =>
+      lastAssistantGroup
+        ? groupDelegationSources(lastAssistantGroup)
+        : EMPTY_DELEGATIONS,
+    [lastAssistantGroup]
+  )
   const lastAssistantNativeSubAgents = useMemo(() => {
     if (!lastAssistantGroup) return EMPTY_AGENT_CALLS
     const calls = groupNativeSubAgentCalls(lastAssistantGroup)
@@ -2865,7 +2804,6 @@ export function MessageListView({
         },
         delegatedChildren: liveRuns?.delegatedChildren ?? EMPTY_IDS,
         delegationBindings,
-        team: teamAttempts,
       }),
     [
       agentType,
@@ -2876,7 +2814,6 @@ export function MessageListView({
       backgroundTasks,
       cardThread,
       delegationBindings,
-      teamAttempts,
     ]
   )
   // 实时查看抽屉按调用 ID 取子智能体卡片的最新一份（从最新的回复往前找），
@@ -3111,7 +3048,6 @@ export function MessageListView({
             <SubAgentOverlay
               key={subAgentOverlayKey}
               delegations={lastAssistantDelegations}
-              teamAttempts={teamAttempts}
               nativeSubAgents={lastAssistantNativeSubAgents}
               overlayKey={subAgentOverlayKey}
             />

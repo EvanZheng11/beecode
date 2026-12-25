@@ -22,7 +22,6 @@ import {
 import { DelegationStatusRow } from "@/components/message/delegation-status-row"
 import { CloseDelegationButton } from "@/components/message/close-delegation-button"
 import { useSessionViewerHost } from "@/components/message/session-viewer-host-context"
-import { tryOpenTeamViewerFromDelegation } from "@/components/agent-team/viewer-store"
 import { SubAgentSessionDialog } from "@/components/message/sub-agent-session-dialog"
 import {
   useDelegationCardModel,
@@ -324,7 +323,6 @@ function DelegationStepRow({
   const statusText = useStatusText()
   const { pinnedOnly } = useActivityRender()
   const viewerHost = useSessionViewerHost()
-  const conversationId = viewerHost?.parentConversationId ?? null
   const [dialogOpen, setDialogOpen] = useState(false)
   const status = delegationStepStatus(model.status)
   const working = status === "running" || status === "awaiting"
@@ -387,21 +385,10 @@ function DelegationStepRow({
   const openSession = remote
     ? null
     : model.childConversationId != null
-      ? () => {
-          if (
-            conversationId != null &&
-            tryOpenTeamViewerFromDelegation(conversationId, {
-              // 团队派工把 attemptId 当作 parentToolUseId；taskId 是委派编号。
-              attemptId: source.parentToolUseId,
-              delegationId: model.taskId,
-              childConversationId: model.childConversationId,
-            })
-          ) {
-            return
-          }
-          if (viewerHost) viewerHost.open({ kind: "delegation", source })
-          else setDialogOpen(true)
-        }
+      ? () =>
+          viewerHost
+            ? viewerHost.open({ kind: "delegation", source })
+            : setDialogOpen(true)
       : null
   const resumedWord = tDelegation("resumed")
 

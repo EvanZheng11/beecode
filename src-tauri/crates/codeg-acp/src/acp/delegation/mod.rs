@@ -47,7 +47,6 @@ pub mod live_reply;
 pub mod meta_writer;
 pub mod service;
 pub mod spawner;
-pub mod team;
 pub use codeg_protocol::acp::delegation::transport;
 pub use codeg_protocol::acp::delegation::types;
 pub mod project_trust_access;

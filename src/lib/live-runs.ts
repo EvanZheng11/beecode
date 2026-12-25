@@ -26,12 +26,6 @@
  */
 
 import type {
-  TeamAttempt,
-  TeamMember,
-  TeamRun,
-  TeamWork,
-} from "@/lib/agent-team-types"
-import type {
   AdaptedContentPart,
   AdaptedToolCallPart,
 } from "@/lib/adapters/ai-elements-adapter"
@@ -47,25 +41,11 @@ import type {
 
 /** The parts of a `DelegationProvider` binding the list reads. */
 export interface LiveRunDelegationBinding {
-  /** 团队派工在此写入 attemptId，普通委派是工具调用 id。 */
   parentToolUseId: string
   /** 本机子连接；远程委派没有本机子连接，为 `null`。 */
   childConnectionId: string | null
-  /** Broker 派工编号，与团队执行记录的 delegationId 对账。 */
-  taskId?: string | null
-  /** 本机子会话编号，与团队执行记录的 childConversationId 对账。 */
-  childConversationId?: number | null
   agentType: AgentType | null
   status: "running" | "ok" | "err"
-}
-
-/** 一条真实团队执行投影出的入口行；不带伪造的工具调用。 */
-export interface TeamAttemptRun {
-  runId: string
-  attempt: TeamAttempt
-  member: TeamMember
-  work: TeamWork | null
-  taskStatus: TeamRun["tasks"][string] | null
 }
 
 /** One of the agent's own sub-agents still running. */
@@ -108,11 +88,7 @@ export interface LiveRuns<
   claudeConversationId?: string
   subagents: LiveSubAgentRun[]
   delegations: LiveDelegationRun<B>[]
-  /** 与团队行去重前的活动子连接，用于订阅待处理请求。 */
-  allDelegations?: readonly LiveDelegationRun<B>[]
-  /** 真实团队执行；旧接口未提供时视为空。 */
-  team?: readonly TeamAttemptRun[]
-  /** Rows in all kinds — what the chip says. */
+  /** Rows in all three — what the chip says. */
   count: number
 }
 
@@ -133,28 +109,6 @@ export interface LiveRunsInput<
   delegatedChildren: readonly string[]
   /** This connection's delegation bindings, finished ones included. */
   delegationBindings: readonly B[]
-  /** 由会话的 useAgentTeam 快照投影出的执行，而不是从工具调用猜出来的。 */
-  team?: readonly TeamAttemptRun[]
-}
-
-/**
- * 团队派工没有普通工具卡片时，后端仍会为每个子连接发出
- * `DelegationChildRunning`，所以父连接的子连接和团队快照会同时出现。
- */
-function matchedActiveTeamRun(
-  attempts: readonly TeamAttemptRun[],
-  binding: LiveRunDelegationBinding | null
-): TeamAttemptRun | null {
-  if (!binding) return null
-  const hints: TeamAttemptHints = {
-    attemptId: binding.parentToolUseId || null,
-    delegationId: binding.taskId ?? null,
-    childConversationId: binding.childConversationId ?? null,
-  }
-  return (
-    attempts.find((item) => matchesTeamAttemptHints(item.attempt, hints)) ??
-    null
-  )
 }
 
 export function collectLiveRuns<B extends LiveRunDelegationBinding>(
@@ -247,20 +201,6 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
     delegations.push({ childConnectionId: child, binding })
   }
 
-  const team = (input.team ?? []).filter((item) => isTeamAttemptActive(item))
-  const seenTeam = new Set<string>()
-  const uniqueTeam = team.filter((item) => {
-    const key = `${item.runId}:${item.attempt.id}`
-    if (!item.attempt.id || seenTeam.has(key)) return false
-    seenTeam.add(key)
-    return true
-  })
-
-  // 同一执行只呈现团队行：委派行带的是绑定的真实标识，不用成员名字猜测。
-  const visibleDelegations = delegations.filter(
-    (run) => !matchedActiveTeamRun(uniqueTeam, run.binding)
-  )
-
   return {
     tasks,
     ...(backgroundCommands.size ? { backgroundCommands } : {}),
@@ -268,155 +208,9 @@ export function collectLiveRuns<B extends LiveRunDelegationBinding>(
       ? { claudeConversationId: input.claudeConversationId }
       : {}),
     subagents,
-    delegations: visibleDelegations,
-    ...(uniqueTeam.length
-      ? { team: uniqueTeam, allDelegations: delegations }
-      : {}),
-    count:
-      tasks.length +
-      subagents.length +
-      visibleDelegations.length +
-      uniqueTeam.length,
+    delegations,
+    count: tasks.length + subagents.length + delegations.length,
   }
-}
-
-const EMPTY_TEAM_ATTEMPTS: readonly TeamAttemptRun[] = []
-
-/** 从真实团队快照投影入口行：一个执行一条，成员不存在则不产生入口。 */
-export function collectTeamAttempts(
-  run: TeamRun | undefined
-): readonly TeamAttemptRun[] {
-  if (!run) return EMPTY_TEAM_ATTEMPTS
-  const members = new Map(
-    (run.plan?.members ?? []).map((member) => [member.id, member])
-  )
-  const works = new Map((run.plan?.tasks ?? []).map((work) => [work.id, work]))
-  const seen = new Set<string>()
-  const out: TeamAttemptRun[] = []
-  for (const attempt of run.attempts ?? []) {
-    if (!attempt.id || seen.has(attempt.id)) continue
-    const member = members.get(attempt.memberId)
-    if (!member) continue
-    seen.add(attempt.id)
-    out.push({
-      runId: run.id,
-      attempt,
-      member,
-      work: works.get(attempt.taskId) ?? null,
-      taskStatus: run.tasks?.[attempt.taskId] ?? null,
-    })
-  }
-  return out
-}
-
-/** 仍占用执行资源的尝试才进“运行中”；已完成的待验收任务不占执行名额。 */
-export function isTeamAttemptActive(item: TeamAttemptRun): boolean {
-  return (
-    item.attempt.status === "starting" ||
-    item.attempt.status === "running" ||
-    // 失联执行尚未确认停机，按仍占用资源处理。
-    item.attempt.status === "uncertain"
-  )
-}
-
-export type TeamAttemptViewStatus =
-  | "starting"
-  | "running"
-  | "waiting"
-  | "ok"
-  | "err"
-
-export function teamAttemptStatus(item: TeamAttemptRun): TeamAttemptViewStatus {
-  if (item.taskStatus === "held" || item.taskStatus === "blocked") {
-    return "waiting"
-  }
-  switch (item.attempt.status) {
-    case "starting":
-      return "starting"
-    case "running":
-    case "uncertain":
-      return "running"
-    case "completed":
-      return "ok"
-    case "failed":
-    case "canceled":
-      return "err"
-    default:
-      return "waiting"
-  }
-}
-
-/** 只有任务处于 review 且最后一次执行成功，旧证据才算当前可验收证据。 */
-export function teamAcceptAttempt(
-  run: TeamRun,
-  taskId: string,
-  taskStatus: TeamRun["tasks"][string] | undefined
-): TeamAttempt | null {
-  if (taskStatus !== "review") return null
-  const attempts = (run.attempts ?? []).filter(
-    (attempt) => attempt.taskId === taskId
-  )
-  const latest = attempts[attempts.length - 1]
-  return latest?.status === "completed" ? latest : null
-}
-
-/** 一次团队执行对应的成员和任务，供各入口解析到同一个成员抽屉。 */
-export interface TeamAttemptMatch {
-  attempt: TeamAttempt
-  member: TeamMember
-  work: TeamWork | null
-}
-
-/**
- * 委派入口能拿到的三种真实标识。后端把 `attemptId` 写进子会话的
- * `parentToolUseId`，`delegationId` 是 broker 的任务编号，两者不能互换。
- * 同时给出多个标识时，必须命中同一条执行，避免串用其他执行或委派。
- */
-export interface TeamAttemptHints {
-  attemptId?: string | null
-  delegationId?: string | null
-  childConversationId?: number | null
-}
-
-/** 绑定可能先于快照到达。只有执行编号命中时，才允许快照暂缺其他编号。 */
-function matchesTeamAttemptHints(
-  attempt: TeamAttempt,
-  hints: TeamAttemptHints
-): boolean {
-  const { attemptId, delegationId, childConversationId } = hints
-  if (attemptId) {
-    if (attempt.id !== attemptId) return false
-  } else if (!delegationId && childConversationId == null) {
-    return false
-  }
-  return (
-    (!delegationId ||
-      attempt.delegationId === delegationId ||
-      (!!attemptId && attempt.delegationId == null)) &&
-    (childConversationId == null ||
-      attempt.childConversationId === childConversationId ||
-      (!!attemptId && attempt.childConversationId == null))
-  )
-}
-
-/**
- * 按真实执行记录把委派卡片解析为团队成员。名字不是路由键：只有执行中保存的
- * 真实 ID 命中时才认作团队入口，否则保留原来的普通查看器。
- */
-export function findTeamAttempt(
-  run: TeamRun | undefined,
-  hints: TeamAttemptHints
-): TeamAttemptMatch | null {
-  if (!run) return null
-  const attempt = run.attempts.find((item) =>
-    matchesTeamAttemptHints(item, hints)
-  )
-  if (!attempt) return null
-  const member = run.plan?.members.find((item) => item.id === attempt.memberId)
-  if (!member) return null
-  const work =
-    run.plan?.tasks.find((item) => item.id === attempt.taskId) ?? null
-  return { attempt, member, work }
 }
 
 /** Whether a tool call starts one of the agent's own sub-agents. */

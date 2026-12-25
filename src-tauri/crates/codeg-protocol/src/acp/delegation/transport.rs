@@ -21,7 +21,6 @@
 //!   * `call` — [`BrokerRequest`] for `delegate_to_agent`; returns a
 //!     [`BrokerResponse`] wrapping a `DelegationTaskReport` (a `Running` ack, or
 //!     a terminal report).
-//!   * `agent_team` — [`BrokerAgentTeamRequest`]，以 token 绑定会话并转交团队操作。
 //!   * `status` — [`BrokerStatusRequest`] for `get_delegation_status`. Carries a
 //!     `task_ids` list (one or many) and an optional `wait_ms` long-poll —
 //!     omitted is an immediate snapshot, an explicit `0` blocks until a task is
@@ -312,13 +311,6 @@ pub struct BrokerPersonalAgentRequest {
     pub arguments: serde_json::Value,
 }
 
-/// 团队工具的调用身份由 listener 通过 token 解析。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BrokerAgentTeamRequest {
-    pub token: String,
-    pub arguments: Value,
-}
-
 /// List the built-in browser's tabs as an agent may see them. Backs the
 /// `browser_list_tabs` MCP tool. Authenticated by the per-launch `token`, and
 /// — like [`BrokerSessionRequest`] and for the same single-tenant reason — not
@@ -540,7 +532,6 @@ pub struct BrokerComputerBatchRequest {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BrokerMessage {
     Call(BrokerRequest),
-    AgentTeam(BrokerAgentTeamRequest),
     Cancel(BrokerCancelRequest),
     Status(BrokerStatusRequest),
     CancelTask(BrokerCancelTaskRequest),
@@ -619,9 +610,6 @@ pub enum BrokerMessage {
 /// built-in companion tool does, so the companion routes the whole namespace
 /// to the host.
 pub const EXTENSION_TOOL_NAME_PREFIX: &str = "ext_";
-
-/// 只提供团队通信工具的 companion 功能组。
-pub const AGENT_TEAM_FEATURE: &str = "agent_team";
 
 /// The `--features` word that tells the companion its launch has extension
 /// tools: it then lists them ([`BrokerMessage::ListExtensionTools`]) and routes
@@ -1058,14 +1046,6 @@ pub async fn client_personal_agent_round_trip(
     req: &BrokerPersonalAgentRequest,
 ) -> io::Result<BrokerResponse> {
     message_round_trip(socket_path, &BrokerMessage::PersonalAgent(req.clone())).await
-}
-
-/// 提交团队操作，返回 `{"result": ...}` 或 `{"error": "..."}`。
-pub async fn client_agent_team_round_trip(
-    socket_path: &str,
-    req: &BrokerAgentTeamRequest,
-) -> io::Result<BrokerResponse> {
-    message_round_trip(socket_path, &BrokerMessage::AgentTeam(req.clone())).await
 }
 
 /// Dispatch a `browser_list_tabs` request and read back the serialized

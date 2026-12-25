@@ -11,12 +11,6 @@
 //! the manager's surface area contiguous.
 
 use std::collections::BTreeMap;
-use std::sync::{
-    atomic::{AtomicU32, Ordering},
-    Arc, OnceLock,
-};
-
-use tokio::sync::mpsc;
 
 use async_trait::async_trait;
 
@@ -34,64 +28,6 @@ pub enum SpawnerError {
     Disconnect(String),
     #[error("cancel failed: {0}")]
     Cancel(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TeamAccess {
-    Read,
-    Write,
-}
-
-/// 在握手、配置和正文准入之前交给执行记录的子连接回收凭据。
-#[derive(Clone)]
-pub struct TeamSpawn {
-    pub access: TeamAccess,
-    pub child: Arc<OnceLock<TeamChild>>,
-}
-
-pub enum TeamChild {
-    Tracked {
-        pid: Arc<AtomicU32>,
-        commands: mpsc::Sender<crate::acp::connection::ConnectionCommand>,
-    },
-    Unconfirmed,
-}
-
-impl TeamChild {
-    pub(super) fn may_be_live(&self) -> bool {
-        match self {
-            // 接收端关闭前仍可能启动进程，不能把尚未填入的 PID 当成已退出。
-            Self::Tracked { pid, commands } => {
-                !commands.is_closed() || pid.load(Ordering::SeqCst) != 0
-            }
-            Self::Unconfirmed => true,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct TeamLaunchOptions {
-    pub access: TeamAccess,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub config_values: BTreeMap<String, String>,
-    pub strict_effort: bool,
-}
-
-#[derive(Debug)]
-pub struct TeamSelection {
-    pub agent: AgentType,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-}
-
-/// 只有模型或强度这一候选自身已确定不合格，才允许自动尝试下一组。
-#[derive(Debug, thiserror::Error)]
-pub enum TeamSetupError {
-    #[error("{0}")]
-    CandidateUnavailable(String),
-    #[error("{0}")]
-    Blocked(String),
 }
 
 /// Result of [`ConnectionSpawner::spawn_for_resume`]: the connection now
@@ -152,8 +88,6 @@ pub trait ConnectionSpawner: Send + Sync {
     /// without leaking those types into the broker. If `working_dir` is
     /// `None`, the impl may fall back to the parent connection's `working_dir`.
     ///
-    /// `Some` 限制为团队通信；只读还必须在子进程执行前完成隔离。
-    ///
     /// Returns the new connection id (codeg-internal UUID, not the ACP
     /// session id assigned by the agent).
     async fn spawn(
@@ -163,30 +97,7 @@ pub trait ConnectionSpawner: Send + Sync {
         working_dir: Option<String>,
         preferred_mode_id: Option<String>,
         preferred_config_values: BTreeMap<String, String>,
-        team: Option<TeamSpawn>,
     ) -> Result<String, SpawnerError>;
-
-    async fn check_team_parent(
-        &self,
-        _connection: &str,
-        _conversation_id: i32,
-    ) -> Result<(), TeamSetupError> {
-        Err(TeamSetupError::Blocked("工具无法核实团队的父会话".into()))
-    }
-
-    async fn configure_team_child(
-        &self,
-        _connection: &str,
-        _options: &TeamLaunchOptions,
-        _preferred_mode: Option<&str>,
-        _preferred_values: &BTreeMap<String, String>,
-    ) -> Result<(), TeamSetupError> {
-        Err(TeamSetupError::Blocked("工具无法核实团队执行配置".into()))
-    }
-
-    async fn team_selection(&self, _conversation_id: i32) -> Option<TeamSelection> {
-        None
-    }
 
     /// Send the delegation task as the child's first prompt. The
     /// `DelegationLink` is persisted onto the new conversation row so the
@@ -275,9 +186,6 @@ pub mod mock {
     /// matches call order.
     #[derive(Default)]
     pub struct MockSpawner {
-        pub team_parent: Mutex<Option<(String, i32)>>,
-        pub team_child_pid: Mutex<Option<Arc<AtomicU32>>>,
-        pub team_setup: Mutex<Option<Result<(), TeamSetupError>>>,
         pub spawn_results: Mutex<VecDeque<Result<String, SpawnerError>>>,
         pub send_results: Mutex<VecDeque<Result<i32, SpawnerError>>>,
         pub cancels: Mutex<Vec<String>>,
@@ -317,7 +225,6 @@ pub mod mock {
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct SpawnCallArgs {
-        pub team: Option<TeamAccess>,
         pub parent_connection_id: String,
         pub agent_type: AgentType,
         pub working_dir: Option<String>,
@@ -425,10 +332,8 @@ pub mod mock {
             working_dir: Option<String>,
             preferred_mode_id: Option<String>,
             preferred_config_values: BTreeMap<String, String>,
-            team: Option<TeamSpawn>,
         ) -> Result<String, SpawnerError> {
             self.spawn_args.lock().await.push(SpawnCallArgs {
-                team: team.as_ref().map(|team| team.access),
                 parent_connection_id: parent_connection_id.to_string(),
                 agent_type,
                 working_dir,
@@ -442,44 +347,11 @@ pub mod mock {
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
-            let result = self
-                .spawn_results
+            self.spawn_results
                 .lock()
                 .await
                 .pop_front()
-                .unwrap_or_else(|| Err(SpawnerError::Spawn("no queued spawn result".into())));
-            if let Some(team) = team.filter(|_| result.is_ok()) {
-                let (commands, receiver) = mpsc::channel(1);
-                drop(receiver);
-                let pid = self.team_child_pid.lock().await.take().unwrap_or_default();
-                let _ = team.child.set(TeamChild::Tracked { pid, commands });
-            }
-            result
-        }
-
-        async fn check_team_parent(
-            &self,
-            connection: &str,
-            conversation_id: i32,
-        ) -> Result<(), TeamSetupError> {
-            match self.team_parent.lock().await.as_ref() {
-                Some((id, cid)) if id == connection && *cid == conversation_id => Ok(()),
-                _ => Err(TeamSetupError::Blocked("父会话无法核实".into())),
-            }
-        }
-
-        async fn configure_team_child(
-            &self,
-            _connection: &str,
-            _options: &TeamLaunchOptions,
-            _preferred_mode: Option<&str>,
-            _preferred_values: &BTreeMap<String, String>,
-        ) -> Result<(), TeamSetupError> {
-            self.team_setup
-                .lock()
-                .await
-                .take()
-                .unwrap_or_else(|| Err(TeamSetupError::Blocked("没有配置子会话的测试结果".into())))
+                .unwrap_or_else(|| Err(SpawnerError::Spawn("no queued spawn result".into())))
         }
 
         async fn send_prompt_linked_for_delegation(
@@ -613,20 +485,12 @@ pub mod mock {
                     Some("/tmp".into()),
                     None,
                     BTreeMap::new(),
-                    None,
                 )
                 .await
                 .unwrap();
             assert_eq!(r1, "child-1");
             let r2 = m
-                .spawn(
-                    "parent-1",
-                    AgentType::Codex,
-                    None,
-                    None,
-                    BTreeMap::new(),
-                    None,
-                )
+                .spawn("parent-1", AgentType::Codex, None, None, BTreeMap::new())
                 .await
                 .unwrap_err();
             assert!(matches!(r2, SpawnerError::Spawn(_)));
@@ -642,7 +506,6 @@ pub mod mock {
                     None,
                     None,
                     BTreeMap::new(),
-                    None,
                 )
                 .await
                 .unwrap_err();
@@ -664,7 +527,6 @@ pub mod mock {
                 Some("/work".into()),
                 Some("auto".into()),
                 cfg.clone(),
-                None,
             )
             .await
             .unwrap();

@@ -122,10 +122,6 @@ interface ConversationShellProps {
   onAddFeedback?: () => void
   /** Grey out the live-feedback "+" entry when a note can't be sent right now. */
   feedbackAddDisabled?: boolean
-  /** Backend-backed Agent Team state for this conversation. */
-  teamEnabled?: boolean
-  teamBusy?: boolean
-  onTeamEnabledChange?: (enabled: boolean) => void | Promise<unknown>
   isActive?: boolean
   /** Show the composer's flowing active-session border (tiled multi-session
    *  active tab only). Threaded straight through to the composer. */
@@ -229,9 +225,6 @@ export function ConversationShell({
   feedbackList,
   onAddFeedback,
   feedbackAddDisabled,
-  teamEnabled,
-  teamBusy,
-  onTeamEnabledChange,
   isActive,
   showActiveFlow,
   queue,
@@ -383,9 +376,6 @@ export function ConversationShell({
               steerChannel={steerChannel}
               onAddFeedback={onAddFeedback}
               feedbackAddDisabled={feedbackAddDisabled}
-              teamEnabled={teamEnabled}
-              teamBusy={teamBusy}
-              onTeamEnabledChange={onTeamEnabledChange}
               injectContent={injectContent}
               onInjectConsumed={onInjectConsumed}
               conversationId={conversationId}

@@ -13,18 +13,6 @@ import { COLLAB_AGENT_TOOL_NAME, COLLAB_OP_KEY } from "@/lib/collab-tool"
 import type { DelegationBinding } from "@/contexts/delegation-context"
 import type { DelegationCardSource } from "@/hooks/use-delegation-card-model"
 
-const teamViewer = vi.hoisted(() => ({
-  tryOpenTeamViewerFromDelegation: vi.fn(() => false),
-  openTeamViewerAttempt: vi.fn(() => true),
-}))
-vi.mock("@/components/agent-team/viewer-store", () => ({
-  tryOpenTeamViewerFromDelegation: teamViewer.tryOpenTeamViewerFromDelegation,
-  openTeamViewerAttempt: teamViewer.openTeamViewerAttempt,
-}))
-const { tryOpenTeamViewerFromDelegation } =
-  await import("@/components/agent-team/viewer-store")
-const mockedTeamOpen = vi.mocked(tryOpenTeamViewerFromDelegation)
-
 // The rows resolve their model from `useDelegatedSubSession` (live binding) and
 // the connections store (child pending-permission). Stub both — the same
 // contexts DelegatedSubThread's own test stubs.
@@ -109,8 +97,6 @@ function source(
 describe("SubAgentOverlay", () => {
   beforeEach(() => {
     bindings = {}
-    mockedTeamOpen.mockReset()
-    mockedTeamOpen.mockReturnValue(false)
     mockedHook.mockReset()
     mockedHook.mockImplementation((id: string) => ({
       binding: bindings[id],
@@ -203,33 +189,6 @@ describe("SubAgentOverlay", () => {
     const dialog = screen.getByTestId("sub-agent-session-dialog")
     expect(dialog).toBeInTheDocument()
     expect(dialog).toHaveAttribute("data-conversation-id", "77")
-  })
-
-  it("委派行把执行编号、委派编号和子会话编号分开交给团队查看器", () => {
-    bindings["pt-1"] = bindingOf({
-      parentToolUseId: "pt-1",
-      taskId: "d1",
-      childConversationId: 77,
-    })
-    renderWithIntl(
-      <SessionViewerHostContext.Provider
-        value={{ open: () => {}, parentConversationId: 7 }}
-      >
-        <SubAgentOverlay
-          delegations={[
-            source("pt-1", { agent_type: "codex", task: "查证停更" }),
-          ]}
-          overlayKey="k-team-hints"
-          defaultExpanded
-        />
-      </SessionViewerHostContext.Provider>
-    )
-    fireEvent.click(screen.getByText("查证停更").closest("button")!)
-    expect(mockedTeamOpen).toHaveBeenCalledWith(7, {
-      attemptId: "pt-1",
-      delegationId: "d1",
-      childConversationId: 77,
-    })
   })
 
   it("renders a graceful fallback row for a delegation with unparseable input", () => {

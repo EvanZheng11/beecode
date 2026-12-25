@@ -79,7 +79,7 @@ use crate::acp::delegation::live_reply::{ChildLiveReplyLookup, NoopChildLiveRepl
 use crate::acp::delegation::meta_writer::{
     build_delegation_meta, is_synthetic_parent_tool_use_id, DelegationMetaWriter, NoopMetaWriter,
 };
-use crate::acp::delegation::spawner::{ConnectionSpawner, DelegationLink, TeamChild, TeamSpawn};
+use crate::acp::delegation::spawner::{ConnectionSpawner, DelegationLink};
 use crate::acp::delegation::types::{
     AgentDelegationDefaults, AssistantRef, BlockedKind, BlockedOn, DelegationAssistant,
     DelegationError, DelegationOutcome, DelegationProgress, DelegationRequest,
@@ -515,8 +515,6 @@ struct PendingInner {
     /// so a resume cannot `session/load` a child the old disconnect can still
     /// kill, and cannot spawn a second child onto that session.
     teardown_pending: HashSet<String>,
-    // disconnect 从连接表移除条目后，旧成员的进程仍可能尚未回收。
-    team_children: HashMap<String, Arc<OnceLock<TeamChild>>>,
 }
 
 /// One in-flight `handle_request` setup tracked for parent-cancel coverage.
@@ -1014,40 +1012,6 @@ fn report_err(
     report_from_outcome(None, Some(agent_type), &outcome, None)
 }
 
-fn team_send_error(
-    call_id: String,
-    prompt_boundary: &OnceLock<u64>,
-    mut report: DelegationTaskReport,
-) -> DelegationTaskReport {
-    // manager 在同一临界区设置边界并入队；入队后的错误不能证明任务未执行。
-    report.task_id = Some(call_id);
-    if prompt_boundary.get().is_some() {
-        report.status = TaskStatus::Unknown;
-    }
-    report
-}
-
-fn team_setup_report(
-    agent_type: AgentType,
-    error: super::spawner::TeamSetupError,
-) -> DelegationTaskReport {
-    use super::spawner::TeamSetupError;
-    let code = match &error {
-        TeamSetupError::CandidateUnavailable(_) => "team_candidate_unavailable",
-        TeamSetupError::Blocked(_) => "team_setup_blocked",
-    };
-    report_from_outcome(
-        None,
-        Some(agent_type),
-        &DelegationOutcome::Err {
-            code: code.into(),
-            message: error.to_string(),
-            child_conversation_id: None,
-        },
-        None,
-    )
-}
-
 /// The `Running` ack returned by `start_delegation` for a backgrounded task.
 fn running_ack(
     call_id: String,
@@ -1435,11 +1399,7 @@ fn db_report(task_id: &str, rec: &ChildStatusRecord, stranded: bool) -> Delegati
     };
     DelegationTaskReport {
         task_id: Some(task_id.to_string()),
-        status: if stranded {
-            TaskStatus::Unknown
-        } else {
-            rec.status
-        },
+        status: rec.status,
         child_conversation_id: Some(rec.child_conversation_id),
         agent_type: Some(rec.agent_type),
         text: None,
@@ -1815,9 +1775,8 @@ pub struct DelegationBroker {
     /// [`BLOCK_RESURFACE_INTERVAL`] in production. A field only so tests can
     /// shrink it; nothing outside tests ever sets it.
     block_resurface: Duration,
-    pub(super) remote_tracker: Option<Arc<RemoteRunTracker>>,
-    pub(super) remote_manager: Option<Arc<crate::acp::manager::ConnectionManager>>,
-    pub(super) teams: Arc<super::team::Coordinator>,
+    remote_tracker: Option<Arc<RemoteRunTracker>>,
+    remote_manager: Option<Arc<crate::acp::manager::ConnectionManager>>,
     // 远程结果与取消按 task_id 串行；HTTP 不持有 pending 锁。
     // 按任务分片：一条离线连接的慢取消 HTTP 不能拖住其他任务的结算。
     remote_terminals: Arc<Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>>,
@@ -1900,7 +1859,6 @@ impl DelegationBroker {
             block_resurface: BLOCK_RESURFACE_INTERVAL,
             remote_tracker: None,
             remote_manager: None,
-            teams: Arc::default(),
             remote_terminals: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -3634,24 +3592,7 @@ impl DelegationBroker {
         // Every report this call returns — the ack, a setup failure, a
         // setup-window terminal — names the assistant the task runs as.
         let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
-        self.start_delegation_inner(req, None)
-            .await
-            .with_assistant(identity.as_ref())
-    }
-
-    pub(super) async fn start_team_delegation(
-        &self,
-        req: DelegationRequest,
-        options: super::spawner::TeamLaunchOptions,
-    ) -> DelegationTaskReport {
-        if req.remote.is_some() {
-            return team_setup_report(
-                req.agent_type,
-                super::spawner::TeamSetupError::Blocked("团队执行不支持远程转发".into()),
-            );
-        }
-        let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
-        self.start_delegation_inner(req, Some(options))
+        self.start_delegation_inner(req)
             .await
             .with_assistant(identity.as_ref())
     }
@@ -3661,55 +3602,7 @@ impl DelegationBroker {
         self.result_notify.notify_waiters();
     }
 
-    pub(super) async fn team_call_known(&self, call: &str) -> bool {
-        let inner = self.pending.inner.lock().await;
-        inner.running.contains_key(call)
-            || inner.completed.contains_key(call)
-            || inner.teardown_pending.contains(call)
-    }
-
-    pub(super) async fn team_call_live(
-        &self,
-        attempt: &str,
-        call: Option<&str>,
-        child: Option<i32>,
-    ) -> bool {
-        let inner = self.pending.inner.lock().await;
-        if inner
-            .team_children
-            .get(attempt)
-            .is_some_and(|child| child.get().is_none_or(TeamChild::may_be_live))
-        {
-            return true;
-        }
-        if let Some(id) = call {
-            if inner.running.contains_key(id)
-                || inner.setups.contains_key(id)
-                || inner.resuming.contains(id)
-                || inner.teardown_pending.contains(id)
-            {
-                return true;
-            }
-        }
-        drop(inner);
-        match child {
-            Some(id) => self.spawner.has_live_connection_for_conversation(id).await,
-            None => false,
-        }
-    }
-
-    pub(super) async fn team_selection(
-        &self,
-        conversation_id: i32,
-    ) -> Option<super::spawner::TeamSelection> {
-        self.spawner.team_selection(conversation_id).await
-    }
-
-    async fn start_delegation_inner(
-        &self,
-        mut req: DelegationRequest,
-        team: Option<super::spawner::TeamLaunchOptions>,
-    ) -> DelegationTaskReport {
+    async fn start_delegation_inner(&self, mut req: DelegationRequest) -> DelegationTaskReport {
         let identity = req.assistant.as_ref().map(DelegationAssistant::identity);
         // Register this setup as the VERY FIRST thing — before the pre-cancel
         // check's `.await` and the (possibly multi-second) claim poll — so a
@@ -3752,7 +3645,7 @@ impl DelegationBroker {
                     let _ = self
                         .take_matching_tool_call(&req.parent_connection_id, &key)
                         .await;
-                } else if team.is_none() {
+                } else {
                     self.consume_explicit_tool_call(
                         &req.parent_connection_id,
                         &req.parent_tool_use_id,
@@ -3859,7 +3752,7 @@ impl DelegationBroker {
                     )
                     .await;
             }
-        } else if team.is_none() {
+        } else {
             // The client gave us the real ACP tool_call_id directly
             // (`_meta.tool_use_id`), so we skip the claim path — but the
             // lifecycle dispatcher may already have registered that same id as
@@ -3942,35 +3835,6 @@ impl DelegationBroker {
         if req.remote.is_some() {
             return self.start_remote_delegation(req, inflight_id).await;
         }
-        if team.is_some() {
-            if let Err(error) = self
-                .spawner
-                .check_team_parent(&req.parent_connection_id, req.parent_conversation_id)
-                .await
-            {
-                self.drop_inflight(inflight_id).await;
-                return team_setup_report(req.agent_type, error);
-            }
-        }
-        let verify_preferences = team
-            .as_ref()
-            .map(|_| (preferred_mode_id.clone(), preferred_config_values.clone()));
-        let team_spawn = if let Some(options) = &team {
-            let child = Arc::new(OnceLock::new());
-            let mut inner = self.pending.inner.lock().await;
-            inner
-                .team_children
-                .retain(|_, child| child.get().is_none_or(TeamChild::may_be_live));
-            inner
-                .team_children
-                .insert(req.parent_tool_use_id.clone(), child.clone());
-            Some(TeamSpawn {
-                access: options.access,
-                child,
-            })
-        } else {
-            None
-        };
         let child_connection_id = match self
             .spawner
             .spawn(
@@ -3979,20 +3843,11 @@ impl DelegationBroker {
                 req.working_dir.clone(),
                 preferred_mode_id,
                 preferred_config_values,
-                team_spawn.clone(),
             )
             .await
         {
             Ok(id) => id,
             Err(e) => {
-                if team_spawn.is_some_and(|spawn| spawn.child.get().is_none()) {
-                    self.pending
-                        .inner
-                        .lock()
-                        .await
-                        .team_children
-                        .remove(&req.parent_tool_use_id);
-                }
                 self.drop_inflight(inflight_id).await;
                 return report_err(
                     req.agent_type,
@@ -4016,39 +3871,6 @@ impl DelegationBroker {
                 },
                 None,
             );
-        }
-
-        let team_launch = team.is_some();
-        if let (Some(team), Some((mode, values))) = (team, verify_preferences) {
-            let configured = self
-                .spawner
-                .configure_team_child(&child_connection_id, &team, mode.as_deref(), &values)
-                .await;
-            let setup = self
-                .spawner
-                .check_team_parent(&req.parent_connection_id, req.parent_conversation_id)
-                .await
-                .and(configured);
-            if self.take_inflight_cancel(inflight_id).await {
-                let _ = self.spawner.disconnect(&child_connection_id).await;
-                return report_err(
-                    req.agent_type,
-                    DelegationError::Canceled {
-                        reason: "parent canceled".into(),
-                    },
-                    None,
-                );
-            }
-            if let Err(error) = setup {
-                self.drop_inflight(inflight_id).await;
-                let error = match self.spawner.disconnect(&child_connection_id).await {
-                    Ok(()) => error,
-                    Err(_) => super::spawner::TeamSetupError::Blocked(
-                        "配置校验失败后无法确认子连接已清理".into(),
-                    ),
-                };
-                return team_setup_report(req.agent_type, error);
-            }
         }
 
         // --- Send linked prompt ------------------------------------------------
@@ -4098,28 +3920,12 @@ impl DelegationBroker {
         // `child_connection_id` lets each resolver gate on the id it holds —
         // `complete_call` the `call_id`, `cancel_by_child_connection` the
         // `child_connection_id`.
-        let admission = if team_launch && self.remote_tracker.is_some() {
-            match super::team::admit_prompt(
-                self,
-                req.parent_conversation_id,
-                &req.parent_connection_id,
-                &req.parent_tool_use_id,
-                &call_id,
-            ).await {
-                Ok(guard) => Some(guard),
-                Err(reason) => {
-                    self.drop_inflight(inflight_id).await;
-                    let _ = self.spawner.disconnect(&child_connection_id).await;
-                    return team_setup_report(req.agent_type, super::spawner::TeamSetupError::Blocked(reason));
-                }
-            }
-        } else {
-            None
-        };
-        let prompt_boundary = {
-            let mut inner = self.pending.inner.lock().await;
-            inner.reserve(&call_id, &child_connection_id, inflight_id)
-        };
+        let prompt_boundary = self
+            .pending
+            .inner
+            .lock()
+            .await
+            .reserve(&call_id, &child_connection_id, inflight_id);
 
         let child_conversation_id = match self
             .spawner
@@ -4132,10 +3938,7 @@ impl DelegationBroker {
             )
             .await
         {
-            Ok(cid) => {
-                drop(admission);
-                cid
-            }
+            Ok(cid) => cid,
             Err(e) => {
                 // Setup failed before parking — release the reservation (and
                 // discard any terminal that buffered against this delegation in
@@ -4147,15 +3950,11 @@ impl DelegationBroker {
                     inner.deregister_inflight(inflight_id);
                 }
                 let _ = self.spawner.disconnect(&child_connection_id).await;
-                let report = report_err(
+                return report_err(
                     req.agent_type,
                     DelegationError::SpawnFailed(e.to_string()),
                     None,
                 );
-                if team_launch {
-                    return team_send_error(call_id, &prompt_boundary, report);
-                }
-                return report;
             }
         };
 
@@ -7049,6 +6848,74 @@ async fn child_identity(
     })
 }
 
+// 团队成员沿用普通委派的会话行。续作会绕过原团队的工具权限，
+// 因此按父会话的当前和归档执行记录识别旧成员，只保留历史查询。
+async fn is_legacy_team_child(
+    conn: &sea_orm::DatabaseConnection,
+    parent_id: i32,
+    child: &crate::models::DbConversationSummary,
+    call_id: &str,
+) -> Result<bool, crate::db::error::DbError> {
+    use crate::db::entities::app_metadata;
+    use crate::db::error::DbError;
+    use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct LegacySession {
+        run: Option<LegacyRun>,
+    }
+
+    #[derive(Deserialize)]
+    struct LegacyRun {
+        attempts: Vec<LegacyAttempt>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct LegacyAttempt {
+        id: String,
+        delegation_id: Option<String>,
+        child_conversation_id: Option<i32>,
+    }
+
+    let session_key = format!("agent_team.session.v1.{parent_id}");
+    let archive_prefix = format!("agent_team.archive.{parent_id}.");
+    let records = app_metadata::Entity::find()
+        .filter(app_metadata::Column::DeletedAt.is_null())
+        .filter(
+            Condition::any()
+                .add(app_metadata::Column::Key.eq(session_key.as_str()))
+                .add(app_metadata::Column::Key.starts_with(archive_prefix.as_str())),
+        )
+        .all(conn)
+        .await?;
+
+    for record in records {
+        let invalid_record = |err| DbError::Validation(format!("{}: {err}", record.key));
+        let run = if record.key == session_key {
+            serde_json::from_str::<LegacySession>(&record.value)
+                .map_err(invalid_record)?
+                .run
+        } else if record.key.starts_with(&archive_prefix) {
+            Some(serde_json::from_str::<LegacyRun>(&record.value).map_err(invalid_record)?)
+        } else {
+            continue;
+        };
+        if run.is_some_and(|run| {
+            run.attempts.iter().any(|attempt| {
+                // 执行编号在子会话创建前已存在，另外两个字段可能尚未回填。
+                child.parent_tool_use_id.as_deref() == Some(attempt.id.as_str())
+                    || attempt.delegation_id.as_deref() == Some(call_id)
+                    || attempt.child_conversation_id == Some(child.id)
+            })
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[async_trait]
 impl ChildStatusLookup for DbChildStatusLookup {
     async fn find_by_call_id(&self, call_id: &str) -> Option<ChildStatusRecord> {
@@ -7076,6 +6943,18 @@ impl ChildStatusLookup for DbChildStatusLookup {
         .await
         .ok()
         .flatten()?;
+        if let Some(parent_id) = summary.parent_id {
+            match is_legacy_team_child(&self.db.conn, parent_id, &summary, call_id).await {
+                Ok(false) => {}
+                Ok(true) => return None,
+                Err(err) => {
+                    tracing::warn!(target: "codeg_lib::acp::delegation::broker",
+                        "[delegation] 无法核对会话 {} 的旧团队记录，拒绝续作：{err}", summary.id
+                    );
+                    return None;
+                }
+            }
+        }
         // The row's folder supplies the resumed connection's working_dir. A
         // deleted folder yields `working_dir: None`, which the broker turns
         // into an explicit "folder no longer exists" refusal.
@@ -8127,104 +8006,14 @@ mod tests {
 
     // -- Task 4.5: error paths ---------------------------------------------
 
-    #[test]
-    fn team_send_error_depends_on_the_enqueue_boundary() {
-        let boundary = OnceLock::new();
-        let failure = || {
-            report_err(
-                AgentType::Codex,
-                DelegationError::SpawnFailed("断开".into()),
-                None,
-            )
-        };
-        let refused = team_send_error("call".into(), &boundary, failure());
-        assert_eq!(refused.status, TaskStatus::Failed);
-        assert_eq!(refused.task_id.as_deref(), Some("call"));
-        boundary.set(0).unwrap();
-        let unknown = team_send_error("call".into(), &boundary, failure());
-        assert_eq!(unknown.status, TaskStatus::Unknown);
-        assert_eq!(unknown.task_id.as_deref(), Some("call"));
-    }
-
-    #[tokio::test]
-    async fn team_candidate_rejection_disconnects_without_sending_the_task() {
-        use crate::acp::delegation::spawner::{TeamAccess, TeamLaunchOptions, TeamSetupError};
-        let mock = Arc::new(MockSpawner::new());
-        *mock.team_parent.lock().await = Some(("parent-conn".into(), 1));
-        *mock.team_setup.lock().await = Some(Err(TeamSetupError::CandidateUnavailable(
-            "强度不可用".into(),
-        )));
-        mock.queue_spawn(Ok("team-child".into())).await;
-        let broker = DelegationBroker::new(mock.clone(), shallow_lookup());
-        enable_delegation(&broker).await;
-
-        let report = broker
-            .start_team_delegation(
-                request(1, "attempt-1"),
-                TeamLaunchOptions {
-                    access: TeamAccess::Read,
-                    model: None,
-                    effort: Some("high".into()),
-                    config_values: BTreeMap::new(),
-                    strict_effort: true,
-                },
-            )
-            .await;
-        assert_eq!(
-            report.error_code.as_deref(),
-            Some("team_candidate_unavailable")
-        );
-        assert!(report.task_id.is_none());
-        assert!(report.child_conversation_id.is_none());
-        assert_eq!(mock.spawn_args.lock().await[0].team, Some(TeamAccess::Read));
-        assert!(mock.send_args.lock().await.is_empty());
-        assert_eq!(mock.disconnects.lock().await.as_slice(), &["team-child"]);
-    }
-
-    #[tokio::test]
-    async fn team_delegation_links_the_verified_parent_and_attempt() {
-        use crate::acp::delegation::spawner::{TeamAccess, TeamLaunchOptions};
-        let mock = Arc::new(MockSpawner::new());
-        *mock.team_parent.lock().await = Some(("parent-conn".into(), 1));
-        *mock.team_setup.lock().await = Some(Ok(()));
-        mock.queue_spawn(Ok("team-child".into())).await;
-        mock.queue_send(Ok(42)).await;
-        let broker = DelegationBroker::new(mock.clone(), shallow_lookup());
-        enable_delegation(&broker).await;
-
-        let report = broker
-            .start_team_delegation(
-                request(1, "attempt-2"),
-                TeamLaunchOptions {
-                    access: TeamAccess::Write,
-                    model: None,
-                    effort: None,
-                    config_values: BTreeMap::new(),
-                    strict_effort: false,
-                },
-            )
-            .await;
-        assert_eq!(report.status, TaskStatus::Running);
-        assert_eq!(report.child_conversation_id, Some(42));
-        assert_eq!(mock.spawn_args.lock().await[0].team, Some(TeamAccess::Write));
-        let sent = mock.send_args.lock().await;
-        assert_eq!(sent[0].link.parent_conversation_id, 1);
-        assert_eq!(sent[0].link.parent_tool_use_id, "attempt-2");
-        assert_eq!(
-            Some(sent[0].link.delegation_call_id.as_str()),
-            report.task_id.as_deref()
-        );
-    }
-
     #[tokio::test]
     async fn spawn_failure_maps_to_spawn_failed() {
         let mock = Arc::new(MockSpawner::new());
         mock.queue_spawn(Err(SpawnerError::Spawn("nope".into())))
             .await;
-        let broker = DelegationBroker::new(mock.clone(), shallow_lookup());
+        let broker = DelegationBroker::new(mock as Arc<dyn ConnectionSpawner>, shallow_lookup());
         enable_delegation(&broker).await;
         let outcome = broker.handle_request(request(1, "pt-1")).await;
-        assert_eq!(mock.spawn_args.lock().await[0].team, None);
         match outcome {
             DelegationOutcome::Err { code, .. } => assert_eq!(code, "spawn_failed"),
             other => panic!("expected Err, got {other:?}"),
@@ -9910,6 +9699,33 @@ mod tests {
     /// Resume must still be refused until this cancel's disconnect finishes,
     /// then the same task_id may resume once — not a second spawn onto the
     /// session the old disconnect can still kill.
+    #[tokio::test]
+    async fn resume_is_refused_until_single_task_cancel_finishes() {
+        let (mock, _lookup, broker) = resume_harness(Some(resume_ctx(TaskStatus::Canceled))).await;
+        mock.queue_spawn(Ok("old-child".into())).await;
+        mock.queue_send(Ok(42)).await;
+        let ack = broker.start_delegation(request(1, "pt-orig")).await;
+        let task_id = ack.task_id.expect("running task");
+        let (release, entered) = mock.install_teardown_hold().await;
+        let cancel = broker.cancel_task_by_id("parent-conn", Some(1), &task_id);
+        let during_cancel = async {
+            entered.await.expect("cancel entered the hold");
+            let refused = broker.resume_delegation(resume_request(&task_id)).await;
+            assert_eq!(refused.error_code.as_deref(), Some("not_resumable"));
+            assert!(refused.message.unwrap().contains("still being torn down"));
+            assert!(mock.resume_spawn_args.lock().await.is_empty());
+            release.send(()).expect("hold still open");
+        };
+        let (result, ()) = tokio::join!(cancel, during_cancel);
+        assert_eq!(result.status, TaskStatus::Canceled);
+        assert_eq!(mock.disconnects.lock().await.as_slice(), &["old-child"]);
+        mock.queue_resume_spawn(Ok(ResumedSpawn::fresh("new-child")))
+            .await;
+        mock.queue_resume_send(Ok(())).await;
+        let resumed = broker.resume_delegation(resume_request(&task_id)).await;
+        assert_eq!(resumed.status, TaskStatus::Running);
+    }
+
     #[tokio::test]
     async fn resume_is_refused_until_turn_cancel_teardown_finishes() {
         let (mock, _lookup, broker) = resume_harness(Some(resume_ctx(TaskStatus::Canceled))).await;
@@ -13498,15 +13314,13 @@ mod tests {
         let report = broker
             .get_task_status("parent-conn", Some(1), "task-1", StatusWait::Immediate)
             .await;
-        assert_eq!(report.status, TaskStatus::Unknown);
-        assert_eq!(report.child_conversation_id, Some(42));
+        assert_eq!(report.status, TaskStatus::Running);
         assert_eq!(report.message.as_deref(), Some(RESUME_HINT));
         // The same row while the user drives the child in a tab: not stranded.
         mock.mark_conversation_live(42).await;
         let report = broker
             .get_task_status("parent-conn", Some(1), "task-1", StatusWait::Immediate)
             .await;
-        assert_eq!(report.status, TaskStatus::Running);
         assert!(!report.message.unwrap().contains("resume_delegation"));
 
         // Finished work is not offered a resume.
@@ -14351,6 +14165,108 @@ mod tests {
                 ctx.assistant
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_db_resume_context_excludes_legacy_team_children_but_keeps_history() {
+        use crate::acp::delegation::spawner::DelegationLink;
+        use crate::db::entities::conversation::ConversationStatus;
+        use crate::db::service::{app_metadata_service, conversation_service};
+        use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
+        use serde_json::json;
+
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, "/tmp/legacy-team-resume").await;
+        let parent = seed_conversation(&db, folder, AgentType::ClaudeCode).await;
+        let lookup = DbChildStatusLookup { db: Arc::new(db) };
+        let conn = &lookup.db.conn;
+        let session_key = format!("agent_team.session.v1.{parent}");
+        let archive_key = format!("agent_team.archive.{parent}.older-run");
+        let mut children = Vec::new();
+        for (call_id, tool_id, status) in [
+            // 分别只匹配执行 ID、子会话 ID 和委派 ID。
+            ("current", "attempt-1", ConversationStatus::InProgress),
+            ("archived", "archived-tool", ConversationStatus::Cancelled),
+            (
+                "interrupted",
+                "interrupted-tool",
+                ConversationStatus::InProgress,
+            ),
+            ("ordinary", "ordinary-tool", ConversationStatus::Cancelled),
+        ] {
+            let child = conversation_service::create_with_delegation(
+                conn,
+                folder,
+                AgentType::Codex,
+                None,
+                None,
+                Some(DelegationLink {
+                    parent_conversation_id: parent,
+                    parent_tool_use_id: tool_id.into(),
+                    delegation_call_id: call_id.into(),
+                    assistant: None,
+                }),
+            )
+            .await
+            .unwrap();
+            conversation_service::update_status(conn, child.id, status)
+                .await
+                .unwrap();
+            children.push(child.id);
+        }
+        app_metadata_service::upsert_value(
+            conn,
+            &session_key,
+            &json!({"run": {"attempts": [
+                {"id": "attempt-1"},
+                {"id": "attempt-3", "delegationId": "interrupted"}
+            ]}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+        app_metadata_service::upsert_value(
+            conn,
+            &archive_key,
+            &json!({"attempts": [{"id": "attempt-2", "childConversationId": children[1]}]})
+                .to_string(),
+        )
+        .await
+        .unwrap();
+        app_metadata_service::upsert_value(
+            conn,
+            &format!("agent_team.archive.{parent}0.other-run"),
+            r#"{"attempts":[{"id":"ordinary-tool"}]}"#,
+        )
+        .await
+        .unwrap();
+
+        for (call_id, child_id) in ["current", "archived", "interrupted"]
+            .into_iter()
+            .zip(children.iter().copied())
+        {
+            assert!(lookup
+                .find_resume_context_by_call_id(call_id)
+                .await
+                .is_none());
+            let history = lookup.find_by_call_id(call_id).await.unwrap();
+            assert_eq!(history.child_conversation_id, child_id);
+        }
+        let ordinary = lookup
+            .find_resume_context_by_call_id("ordinary")
+            .await
+            .unwrap();
+        assert_eq!(ordinary.child_conversation_id, children[3]);
+        assert_eq!(ordinary.status, TaskStatus::Canceled);
+
+        app_metadata_service::upsert_value(conn, &archive_key, "{")
+            .await
+            .unwrap();
+        assert!(lookup
+            .find_resume_context_by_call_id("archived")
+            .await
+            .is_none());
+        assert!(lookup.find_by_call_id("archived").await.is_some());
     }
 
     #[tokio::test]

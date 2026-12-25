@@ -13,12 +13,9 @@ import {
   MessagesSquare,
   ShieldCheck,
   Unlink,
-  Users,
 } from "lucide-react"
 
 import { AgentIcon } from "@/components/agent-icon"
-import { openTeamViewer } from "@/components/agent-team/viewer-store"
-import { useAgentTeam } from "@/hooks/use-agent-team"
 import { ConversationStatusDot } from "@/components/conversations/conversation-status-dot"
 import { useDetachAskConversation } from "@/components/conversations/use-detach-ask-conversation"
 import { MessageNavList } from "@/components/message/conversation-message-nav"
@@ -121,9 +118,6 @@ export function SessionDetailsInsights({
       parentRuntimeKey={conversationId ?? undefined}
     >
       <PlanSection conversationId={conversationId} />
-      {dbConversationId != null && active && (
-        <TeamSection key={dbConversationId} conversationId={dbConversationId} />
-      )}
       <LinkedConversationsSection
         kind="ask"
         parentConversationId={dbConversationId}
@@ -311,67 +305,6 @@ function PlanSteps({
         )
       })}
     </ul>
-  )
-}
-
-function TeamSection({ conversationId }: { conversationId: number }) {
-  const { snapshot } = useAgentTeam(conversationId)
-  const [open, setOpen] = useState(true)
-  const t = useTranslations("TeamViewer")
-  const run = snapshot?.run
-  if (
-    !run ||
-    run.status === "pending" ||
-    (run.status === "canceled" && !run.attempts.length)
-  )
-    return null
-  const row =
-    "flex min-h-7 w-full items-center gap-2 rounded-md px-2 text-start text-xs hover:bg-accent"
-  return (
-    <InsightsSection
-      icon={<Users />}
-      title={t("members")}
-      summary={run.plan.members.length}
-      open={open}
-      onOpenChange={setOpen}
-    >
-      {open && (
-        <>
-          {run.plan.members.map((member) => {
-            const work = run.plan.tasks.find(
-              (item) =>
-                item.memberId === member.id && run.tasks[item.id] === "running"
-            )
-            return (
-              <button
-                type="button"
-                key={member.id}
-                className={row}
-                onClick={() => openTeamViewer(conversationId, member.id)}
-              >
-                <span className="truncate">{member.name}</span>
-                {work && (
-                  <span className="ms-auto truncate text-muted-foreground">
-                    {work.title}
-                  </span>
-                )}
-              </button>
-            )
-          })}
-          <button
-            type="button"
-            className={row}
-            onClick={() => openTeamViewer(conversationId)}
-          >
-            <MessagesSquare className="size-3.5" />
-            {t("team")}
-            <span className="ms-auto tabular-nums text-muted-foreground">
-              {run.messages.length}
-            </span>
-          </button>
-        </>
-      )}
-    </InsightsSection>
   )
 }
 

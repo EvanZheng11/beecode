@@ -1126,7 +1126,6 @@ mod group_26 {
     command_group! {
         #[cfg(target_os = "macos")]
         crate::macos::opened_paths::take_pending_finder_directories,
-        crate::commands::agent_team::agent_team,
         crate::commands::delegation::notify_delegation_completion,
         crate::commands::delegation::close_local_delegation,
         crate::commands::delegation::remote_delegation_resync,

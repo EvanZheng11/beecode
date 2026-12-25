@@ -27,7 +27,6 @@ import { PageHeader } from "@/components/ui/page-header"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { DelegationSettingsSection } from "@/components/settings/delegation-settings"
 import { AgentToolsSettingsSection } from "@/components/settings/agent-tools-settings"
-import { TeamSettingsSection } from "@/components/settings/team-settings-section"
 
 export function CollaborationSettings() {
   const t = useTranslations("CollaborationSettings")
@@ -41,8 +40,6 @@ export function CollaborationSettings() {
         />
 
         <DelegationSettingsSection />
-
-        <TeamSettingsSection />
 
         <AgentToolsSettingsSection />
       </div>

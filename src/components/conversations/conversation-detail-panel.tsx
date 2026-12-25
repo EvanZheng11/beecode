@@ -85,10 +85,6 @@ import { useFeedbackEnabled } from "@/hooks/use-feedback-enabled"
 import { useSessionFeedback } from "@/hooks/use-session-feedback"
 import { AgentSelector } from "@/components/chat/agent-selector"
 import { ChatInput } from "@/components/chat/chat-input"
-import { TeamCards } from "@/components/agent-team/plan-cards"
-import { TeamViewerHost } from "@/components/agent-team/viewer"
-import { withTeamCollaborationInstruction } from "@/components/agent-team/plan-team-mode"
-import { useAgentTeam } from "@/hooks/use-agent-team"
 import { WelcomeHero, WelcomeTip } from "@/components/chat/welcome-hero"
 import { QuickActions } from "@/components/chat/quick-actions"
 import type { ComposerInjectContent } from "@/components/chat/message-input"
@@ -538,31 +534,6 @@ const ConversationTabView = memo(function ConversationTabView({
     number | null
   >(null)
   const dbConversationId = conversationId ?? createdConversationId
-  const {
-    snapshot: teamSnapshot,
-    act: actTeam,
-    busy: teamBusy,
-    error: teamError,
-  } = useAgentTeam(dbConversationId)
-  const actTeamRef = useRef(actTeam)
-  useEffect(() => {
-    actTeamRef.current = actTeam
-  }, [actTeam])
-  useEffect(() => {
-    if (dbConversationId == null) return
-    void actTeamRef.current({ op: "get" }).catch(() => {})
-  }, [dbConversationId])
-  const handleTeamModeChange = useCallback(
-    (enabled: boolean) => {
-      if (dbConversationId == null) return
-      return actTeamRef.current({ op: "enable", enabled }).catch(() => {})
-    },
-    [dbConversationId]
-  )
-  // Backend truth only. While an enable/disable request is in flight the
-  // composer must not send an instruction based on a stale snapshot.
-  const teamInstructionReady =
-    dbConversationId != null && teamSnapshot?.enabled === true && !teamBusy
   const [draftAgentType, setDraftAgentType] = useState<AgentType>(agentType)
   const selectedAgent = conversationId != null ? agentType : draftAgentType
   // Seed from localStorage so the React state reflects the user's saved
@@ -1949,16 +1920,6 @@ const ConversationTabView = memo(function ConversationTabView({
     handleSendRef.current = handleSend
   }, [handleSend])
 
-  // Only composer sends get the internal instruction. Queue/steer/edit paths
-  // keep the original draft so ordinary messages are never rewritten.
-  const handleTeamSend = useCallback(
-    (draft: PromptDraft, modeId?: string | null) => {
-      if (!teamInstructionReady) return handleSend(draft, modeId)
-      return handleSend(withTeamCollaborationInstruction(draft), modeId)
-    },
-    [handleSend, teamInstructionReady]
-  )
-
   // "Fork from here": fork at a rendered assistant turn, sending nothing. The
   // ONLY fork entry point — the composer's fork-and-send was removed once this
   // existed, since the tail is just one of the turns this can be aimed at.
@@ -3212,7 +3173,6 @@ const ConversationTabView = memo(function ConversationTabView({
           isActive={isActive}
           sendSignal={sendSignal}
           liveRuns={liveRuns}
-          teamSnapshot={teamSnapshot}
           detailLoading={detailLoading}
           detailError={detailError}
           acpLoadError={acpLoadError}
@@ -3273,17 +3233,6 @@ const ConversationTabView = memo(function ConversationTabView({
       topBanner={
         <>
           <SessionConfigStaleBanner contextKey={tabId} />
-          {teamSnapshot?.run && dbConversationId != null && (
-            <div className="mx-auto max-h-[35dvh] w-full chat-content-w overflow-y-auto px-4 pt-2">
-              <TeamCards
-                conversationId={dbConversationId}
-                snapshot={teamSnapshot}
-                busy={teamBusy}
-                error={teamError}
-                onAction={actTeam}
-              />
-            </div>
-          )}
         </>
       }
       status={connStatus}
@@ -3305,7 +3254,7 @@ const ConversationTabView = memo(function ConversationTabView({
       pendingAskQuestion={conn.pendingAskQuestion}
       pendingPlanApproval={conn.pendingPlanApproval}
       onFocus={handleFocus}
-      onSend={handleTeamSend}
+      onSend={handleSend}
       allowOfflineCompose={accountSwitchPending}
       onCancel={handleCancel}
       admitting={admitting}
@@ -3348,9 +3297,6 @@ const ConversationTabView = memo(function ConversationTabView({
       }
       onAddFeedback={feedback.featureEnabled ? feedback.openDialog : undefined}
       feedbackAddDisabled={!feedback.canSubmit}
-      teamEnabled={teamSnapshot?.enabled ?? false}
-      teamBusy={teamBusy}
-      onTeamEnabledChange={handleTeamModeChange}
       isActive={isActive}
       showActiveFlow={showActiveFlow}
       queue={msgQueue}
@@ -3455,7 +3401,7 @@ const ConversationTabView = memo(function ConversationTabView({
                 defaultPath={workingDirForConnection}
                 agentName={getAgentLabel(selectedAgent)}
                 onFocus={handleFocus}
-                onSend={handleTeamSend}
+                onSend={handleSend}
                 onCancel={handleCancel}
                 admitting={admitting}
                 modes={connectionModes}
@@ -3476,9 +3422,6 @@ const ConversationTabView = memo(function ConversationTabView({
                   feedback.featureEnabled ? feedback.openDialog : undefined
                 }
                 feedbackAddDisabled={!feedback.canSubmit}
-                teamEnabled={teamSnapshot?.enabled ?? false}
-                teamBusy={teamBusy}
-                onTeamEnabledChange={handleTeamModeChange}
                 injectContent={composerInject}
                 onInjectConsumed={handleComposerInjectConsumed}
                 conversationId={dbConversationId}
@@ -3536,9 +3479,6 @@ const ConversationTabView = memo(function ConversationTabView({
         </div>
       ) : (
         messageListNode
-      )}
-      {dbConversationId != null && (
-        <TeamViewerHost conversationId={dbConversationId} />
       )}
       <FeedbackDialog
         open={feedback.dialogOpen}

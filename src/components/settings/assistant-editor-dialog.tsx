@@ -10,15 +10,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
-import { AlignLeft, Bot, ChevronDown, Loader2, ScrollText } from "lucide-react"
+import { AlignLeft, Bot, Loader2, ScrollText } from "lucide-react"
 
 import { SettingCard, SettingRow } from "@/components/shared/setting-card"
 import { Button } from "@/components/ui/button"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
 import {
   Dialog,
   DialogContent,
@@ -67,7 +62,6 @@ import {
   RequiredOptionsSection,
   useRequiredOptionsGate,
 } from "./required-agent-options"
-import { TeamCandidateEditor } from "./team-candidate-editor"
 
 /** Field limits, mirrored from the backend (`assistant_service`). */
 export const NAME_MAX = 40
@@ -122,7 +116,6 @@ function AssistantEditorBody({
 }) {
   const t = useTranslations("AcpAgentSettings.multiAgent.assistants")
   const tm = useTranslations("AcpAgentSettings.multiAgent")
-  const tc = useTranslations("TeamSettings.candidates")
   const { agents } = useAcpAgents()
   const create = useAssistantsStore((s) => s.create)
   const update = useAssistantsStore((s) => s.update)
@@ -525,27 +518,6 @@ function AssistantEditorBody({
               />
             ) : null}
           </SettingCard>
-
-          {assistant ? (
-            <Collapsible key={assistant.uid}>
-              <CollapsibleTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="group w-full justify-between"
-                >
-                  {tc("title")}
-                  <ChevronDown
-                    className="size-4 group-data-[state=open]:rotate-180"
-                    aria-hidden
-                  />
-                </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <TeamCandidateEditor assistant={assistant} disabled={saving} />
-              </CollapsibleContent>
-            </Collapsible>
-          ) : null}
 
           <SettingCard>
             <SettingRow
