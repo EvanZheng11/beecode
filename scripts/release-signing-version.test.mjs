@@ -81,6 +81,19 @@ test("桌面和服务器复用同一份静态前端，服务器仍安装签名�
   const sourceRef = "${{ needs.create-draft-release.outputs.source_ref }}"
   const frontend = jobs["build-frontend"]
   assert.equal(frontend.steps[0].with.ref, sourceRef)
+  assert.equal(jobs.speech.with.source_ref, sourceRef)
+  const speech = parse(
+    readFileSync(
+      new URL("../.github/workflows/speech.yml", import.meta.url),
+      "utf8"
+    )
+  )
+  for (const job of [speech.jobs.key, speech.jobs.build]) {
+    assert.equal(
+      job.steps[0].with.ref,
+      "${{ inputs.source_ref || github.sha }}"
+    )
+  }
   assert.match(
     frontend.steps.find((step) => step.name === "导出静态前端").run,
     /pnpm build\ntest -s out\/index\.html/
@@ -539,7 +552,7 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   const config = JSON.parse(read("src-tauri/tauri.conf.json"))
   const cargo = read("src-tauri/Cargo.toml")
   assert.equal(pkg.name, "beecode")
-  assert.equal(pkg.version, "0.55.2")
+  assert.equal(pkg.version, "0.60.1")
   assert.equal(config.version, pkg.version)
   assert.equal(config.productName, "BeeCode")
   assert.equal(config.mainBinaryName, "codeg")
@@ -552,11 +565,11 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   assert.deepEqual(config.plugins.updater.endpoints, [
     "https://github.com/EvanZheng11/beecode/releases/latest/download/latest.json",
   ])
-  assert.match(cargo, /\[workspace\.package\]\n(?:#.*\n)*version = "0\.55\.2"/)
+  assert.match(cargo, /\[workspace\.package\]\n(?:#.*\n)*version = "0\.60\.1"/)
   assert.match(cargo, /\[package\]\nname = "codeg"\nversion\.workspace = true/)
   assert.match(
     read("src-tauri/Cargo.lock"),
-    /name = "codeg"\nversion = "0\.55\.2"/
+    /name = "codeg"\nversion = "0\.60\.1"/
   )
   assert.match(cargo, /default-run = "codeg"/)
   const lock = read("src-tauri/Cargo.lock")

@@ -133,7 +133,7 @@ function StatusChip({ status }: { status: string | null }) {
   return (
     <span
       className={cn(
-        "inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[0.6875rem] font-medium",
+        "inline-flex h-5 shrink-0 items-center rounded-4xl px-2 text-[0.6875rem] font-medium",
         STATUS_STYLES[status] ?? "bg-muted text-muted-foreground"
       )}
     >
@@ -654,7 +654,7 @@ const DETAIL_SURFACE_CLASS = "h-full bg-card/50"
  *  borderless muted pill, `ws-msg-chip` keeping it legible over a workspace
  *  background image (inert without one). */
 const FILTER_PILL_CLASS =
-  "h-8 w-auto min-w-0 gap-1.5 rounded-full border-transparent bg-muted/70 px-3 text-[0.8125rem] font-medium shadow-none ws-msg-chip hover:bg-muted"
+  "h-8 w-auto min-w-0 gap-1.5 rounded-4xl border-transparent bg-muted/70 px-3 text-[0.8125rem] font-medium shadow-none ws-msg-chip hover:bg-muted"
 
 /**
  * The page toolbar: filter pills left, the New primary right — the title itself
@@ -732,7 +732,7 @@ function PageToolbar({
         <Button
           type="button"
           size="sm"
-          className="h-8 gap-1 rounded-full px-3.5 text-[0.8125rem]"
+          className="h-8 gap-1 rounded-4xl px-3.5 text-[0.8125rem]"
           onClick={onNew}
         >
           <Plus className="size-4" aria-hidden="true" />
@@ -1162,7 +1162,7 @@ export function AutomationDetail({
           <div className="flex gap-2">
             <Button
               size="sm"
-              className="h-8 gap-1.5 rounded-full px-3.5 text-[0.8125rem]"
+              className="h-8 gap-1.5 rounded-4xl px-3.5 text-[0.8125rem]"
               onClick={() => run(() => automationRunNow(automation.id))}
               disabled={busy}
             >
@@ -1172,7 +1172,7 @@ export function AutomationDetail({
             <Button
               size="sm"
               variant="outline"
-              className="h-8 gap-1.5 rounded-full px-3.5 text-[0.8125rem]"
+              className="h-8 gap-1.5 rounded-4xl px-3.5 text-[0.8125rem]"
               onClick={onEdit}
             >
               <Pencil className="size-3.5" aria-hidden="true" />

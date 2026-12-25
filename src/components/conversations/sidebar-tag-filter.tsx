@@ -63,7 +63,7 @@ function ModeToggle({
             title={option.hint}
             onClick={() => onChange(option.value)}
             className={cn(
-              "rounded-[0.3125rem] px-2 py-0.5 text-xs outline-none transition-colors",
+              "rounded-[calc(var(--radius)*0.5)] px-2 py-0.5 text-xs outline-none transition-colors",
               "focus-visible:ring-2 focus-visible:ring-ring",
               mode === option.value
                 ? "bg-background text-foreground shadow-sm"
@@ -222,7 +222,7 @@ function TagFilterPanel({
                     <span
                       aria-hidden
                       className={cn(
-                        "flex size-4 shrink-0 items-center justify-center rounded-[0.3125rem] border",
+                        "flex size-4 shrink-0 items-center justify-center rounded-[calc(var(--radius)*0.5)] border",
                         checked
                           ? "border-primary bg-primary text-primary-foreground"
                           : "border-input"

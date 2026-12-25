@@ -104,7 +104,7 @@ export function StatusChip({
   switch (deferred ? "deferred" : task.status) {
     case "deferred":
       tone =
-        "gap-1 rounded-full bg-muted px-2 py-1 text-[0.625rem] text-muted-foreground"
+        "gap-1 rounded-4xl bg-muted px-2 py-1 text-[0.625rem] text-muted-foreground"
       icon = <Clock className="size-2.5 shrink-0" aria-hidden="true" />
       break
     case "queued":
@@ -134,11 +134,11 @@ export function StatusChip({
       break
     case "failed":
       tone =
-        "rounded-full bg-destructive/10 px-2 py-1 text-[0.625rem] text-destructive"
+        "rounded-4xl bg-destructive/10 px-2 py-1 text-[0.625rem] text-destructive"
       break
     default:
       tone =
-        "rounded-full bg-muted px-2 py-1 text-[0.625rem] text-muted-foreground"
+        "rounded-4xl bg-muted px-2 py-1 text-[0.625rem] text-muted-foreground"
   }
 
   return (
@@ -301,7 +301,7 @@ export function PreflightChip({ task }: { task: WorkTask }) {
       className={cn(
         // max-w-full: a long command wraps the chip to its own row in the
         // flex-wrap meta line and then truncates instead of overflowing.
-        "inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[0.625rem] font-medium leading-none",
+        "inline-flex min-w-0 max-w-full items-center gap-1 rounded-4xl px-1.5 py-0.5 text-[0.625rem] font-medium leading-none",
         tone
       )}
       title={
@@ -418,7 +418,7 @@ export function PersonalAgentChip({ task }: { task: WorkTask }) {
     : t("badgePersonalAgent")
   return (
     <span
-      className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-violet-500/10 px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-violet-700 dark:text-violet-300"
+      className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-4xl bg-violet-500/10 px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-violet-700 dark:text-violet-300"
       title={label}
     >
       <Sparkles className="size-2.5 shrink-0" aria-hidden="true" />
@@ -558,7 +558,7 @@ export function TaskCard({
         {task.status === "canceled" &&
         task.worktree_folder_id != null &&
         task.worktree_missing !== true ? (
-          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[0.625rem]">
+          <span className="rounded-4xl bg-muted px-1.5 py-0.5 text-[0.625rem]">
             {t("badgeWorktreeKept")}
           </span>
         ) : null}
@@ -692,7 +692,7 @@ export function TaskCard({
               type="button"
               size="xs"
               variant="outline"
-              className="min-w-0 shrink @max-[13rem]:size-6 @max-[13rem]:shrink-0 @max-[13rem]:justify-center @max-[13rem]:rounded-full @max-[13rem]:px-0"
+              className="min-w-0 shrink @max-[13rem]:size-6 @max-[13rem]:shrink-0 @max-[13rem]:justify-center @max-[13rem]:rounded-4xl @max-[13rem]:px-0"
               title={companion.hint ?? companion.label}
               aria-label={companion.label}
               onClick={(e) => {
@@ -733,7 +733,7 @@ function CardIconAction({ item }: { item: TaskActionItem }) {
       type="button"
       size="icon-xs"
       variant="outline"
-      className="rounded-full opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100"
+      className="rounded-4xl opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100"
       title={item.hint ?? item.label}
       aria-label={item.label}
       onClick={(e) => {

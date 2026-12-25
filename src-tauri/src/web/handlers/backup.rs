@@ -28,6 +28,7 @@ use crate::commands::backup::restore::{
 use crate::commands::backup::source::{
     prepare_source_core, release_source_core, resolve_prepared_zip, PreparedSource,
 };
+use crate::web::auth::{refuse_device, AuthKind};
 use crate::workspace_transfer::{DownloadKind, DownloadTicketIssued, DownloadTicketSpec};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -59,8 +60,11 @@ pub struct BackupTicketResult {
 /// the new `GET /api/backup_download/{ticket}` route.
 pub async fn backup_create_ticket(
     Extension(state): Extension<Arc<AppState>>,
+    auth: Extension<AuthKind>,
     Json(params): Json<CreateBackupParams>,
 ) -> Result<Json<BackupTicketResult>, AppCommandError> {
+    // 完整备份含访问凭据。中继请求由 relay_guard 拒绝，直连设备在此拒绝。
+    refuse_device(&Some(auth))?;
     let encrypted = params.passphrase.as_deref().is_some_and(|p| !p.is_empty());
     let ext = if encrypted { "codegbak" } else { "codeg.zip" };
 

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
+import { isTabStoreLocalMode } from "@/stores/tab-store"
 import { useTabStore, useTabActions } from "@/contexts/tab-context"
 import { useOptionalWorkbenchRoute } from "@/contexts/workbench-route-context"
 import { takePendingDeepLink, takePendingHarnessLink } from "@/lib/deep-link"
@@ -47,6 +48,9 @@ export function DeepLinkBootstrap() {
     ranRef.current = true
 
     if (typeof window === "undefined") return
+    // The phone UI reads the same parameters into its own stack
+    // (`MobileDeepLink`): opening a tab here would be the desktop's way.
+    if (isTabStoreLocalMode()) return
 
     const params = new URLSearchParams(window.location.search)
     const rawFolderId = params.get("folderId")
@@ -64,7 +68,7 @@ export function DeepLinkBootstrap() {
         window.history.replaceState(
           {},
           "",
-          `/workspace${query ? `?${query}` : ""}`
+          `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`
         )
       } catch {
         /* ignore */
@@ -126,6 +130,7 @@ export function DeepLinkBootstrap() {
           return
         }
 
+        openConversations?.()
         openTab(folderId, conversationId, agent, true)
       } finally {
         clearUrl()

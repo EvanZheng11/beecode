@@ -159,7 +159,7 @@ export const SidebarFolderGroupHeader = memo(function SidebarFolderGroupHeader({
   // boxes — keep the list's shared right-edge rhythm.
   const trailingActionClassName = cn(
     "flex h-6 w-6 shrink-0 items-center justify-end",
-    "rounded-[0.375rem] cursor-pointer outline-none text-muted-foreground/90",
+    "rounded-sm cursor-pointer outline-none text-muted-foreground/90",
     "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
     "transition-[opacity,color] duration-150 hover:text-sidebar-foreground"
   )
@@ -241,7 +241,7 @@ export const SidebarFolderGroupHeader = memo(function SidebarFolderGroupHeader({
                 title={t("awaitingCountBadge", { count: awaitingCount })}
                 className={cn(
                   "inline-flex shrink-0 items-center justify-center",
-                  "h-[0.9375rem] min-w-[1rem] rounded-[0.3125rem] px-[0.25rem]",
+                  "h-[0.9375rem] min-w-[1rem] rounded-[calc(var(--radius)*0.5)] px-[0.25rem]",
                   "text-[0.625rem] font-semibold leading-none tabular-nums",
                   "bg-violet-500/12 text-violet-700",
                   "dark:bg-violet-400/15 dark:text-violet-300"
@@ -257,10 +257,9 @@ export const SidebarFolderGroupHeader = memo(function SidebarFolderGroupHeader({
                 title={t("runningCountBadge", { count: runningCount })}
                 className={cn(
                   "inline-flex shrink-0 items-center justify-center",
-                  "h-[0.9375rem] min-w-[1rem] rounded-[0.3125rem] px-[0.25rem]",
+                  "h-[0.9375rem] min-w-[1rem] rounded-[calc(var(--radius)*0.5)] px-[0.25rem]",
                   "text-3xs font-semibold leading-none tabular-nums",
-                  "bg-tone-warning/12 text-tone-warning",
-                  ""
+                  "bg-tone-warning/12 text-tone-warning"
                 )}
               >
                 <span aria-hidden>{runningCount}</span>
@@ -383,7 +382,7 @@ export const SidebarFolderGroupHeader = memo(function SidebarFolderGroupHeader({
               >
                 <span
                   aria-hidden
-                  className="h-[1.125rem] w-[1.125rem] shrink-0 rounded-[0.25rem] border border-border"
+                  className="h-[1.125rem] w-[1.125rem] shrink-0 rounded border border-border"
                   style={{
                     backgroundColor: THEME_COLOR_PREVIEW[appThemeColor],
                   }}
@@ -402,7 +401,7 @@ export const SidebarFolderGroupHeader = memo(function SidebarFolderGroupHeader({
                     aria-label={color}
                     onClick={() => onChangeColor?.(groupId, color)}
                     className={cn(
-                      "h-[1.125rem] w-[1.125rem] cursor-pointer rounded-[0.25rem]",
+                      "h-[1.125rem] w-[1.125rem] cursor-pointer rounded",
                       "outline-none ring-offset-1 ring-offset-popover",
                       "transition-[box-shadow,transform] duration-100 hover:scale-110",
                       color === themeColor && "ring-2 ring-foreground/60"

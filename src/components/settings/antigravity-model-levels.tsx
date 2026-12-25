@@ -138,16 +138,23 @@ function defaultLevelOf(
   return levels.includes("high") ? "high" : levels[0]
 }
 
-/** The levels Antigravity's own Google catalog gives these models
- *  (`agy acp` 1.5.19/1.5.20), filled in when such a model is added. */
+/** The levels Antigravity's own Google catalog gives these models (`agy acp`
+ *  1.6.4), filled in when such a model is added. Only models in
+ *  {@link SPLIT_VERIFIED}: its `gemini-3.1-pro` (low, high) is not one. */
 const KNOWN_LEVELS: Record<string, AntigravityLevel[]> = {
+  "gemini-4-neon": ["low", "medium", "high", "xhigh"],
   "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+  "gemini-4-carbon": ["low", "medium", "high"],
+  "gemini-4-argon": ["low", "medium", "high"],
   "gemini-3.8-flash": ["low", "medium", "high"],
+  "gemini-3.7-flash": ["low", "medium", "high"],
+  "gemini-3.6-flash": ["low", "medium", "high"],
 }
 
-/** The models `agy acp` 1.5.20–1.5.31 sends as base id + level. For any
- *  other id it sends the suffixed variant itself (`<id>-high`), which a
- *  gateway is unlikely to know. */
+/** The models `agy acp` 1.5.20–1.6.4 sends as base id + level. For
+ *  another id it sends the suffixed variant itself (`<id>-high`), which a
+ *  gateway is unlikely to know, or, for `gemini-3.1-pro`,
+ *  `gemini-3.1-pro-preview` at medium effort with `high` picked. */
 const SPLIT_VERIFIED = new Set([
   "gemini-3.6-flash",
   "gemini-3.7-flash",
@@ -330,7 +337,7 @@ export function AntigravityModelLevelsEditor({
                   })}
                 </div>
                 {levels.length > 0 && !antigravitySplitVerified(row.id) ? (
-                  <p className="text-2xs text-amber-600 dark:text-amber-400">
+                  <p className="text-2xs text-tone-warning">
                     {t("unverified", { id: row.id })}
                   </p>
                 ) : null}

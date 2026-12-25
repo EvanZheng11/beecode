@@ -29,7 +29,7 @@ const PAGE_FILES = [
   "skills-settings",
   "system-network-settings",
   "version-control-settings",
-  "web-service-settings",
+  "remote-access/remote-access-settings",
 ]
 
 function sources(dir: string): Array<[string, string]> {

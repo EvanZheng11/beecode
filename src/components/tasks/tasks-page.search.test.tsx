@@ -7,6 +7,7 @@
 import { act, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { NextIntlClientProvider } from "next-intl"
+import { useEffect, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import enMessages from "@/i18n/messages/en.json"
@@ -20,6 +21,8 @@ const view = {
   tasks: [] as WorkTask[],
   loading: false,
   refetch: vi.fn(async () => {}),
+  refreshTasks: vi.fn(),
+  addTask: vi.fn(),
   viewMode: "board" as "board" | "list",
 }
 vi.mock("@/contexts/tasks-view-context", () => ({
@@ -67,6 +70,32 @@ vi.mock("./task-schedule-dialog", () => ({ TaskScheduleDialog: () => null }))
 vi.mock("./task-settings-dialog", () => ({ TaskSettingsDialog: () => null }))
 vi.mock("./task-transcript-dialog", () => ({
   TaskTranscriptDialog: () => null,
+}))
+// jsdom lays nothing out: the list's rows are all mounted instead of the ones
+// near a viewport that has no height.
+vi.mock("virtua", () => ({
+  Virtualizer: ({
+    data,
+    children,
+  }: {
+    data: unknown[]
+    children: (item: unknown, index: number) => ReactNode
+  }) => <div>{data.map(children)}</div>,
+}))
+vi.mock("@/components/ui/scroll-area", () => ({
+  ScrollArea: ({
+    children,
+    onViewportRef,
+  }: {
+    children: ReactNode
+    onViewportRef?: (element: HTMLElement | null) => void
+  }) => {
+    useEffect(() => {
+      onViewportRef?.(document.createElement("div"))
+      return () => onViewportRef?.(null)
+    }, [onViewportRef])
+    return <div>{children}</div>
+  },
 }))
 vi.mock("@/components/shared/folder-select", () => ({
   FolderSelect: () => <div data-testid="folder-select" />,

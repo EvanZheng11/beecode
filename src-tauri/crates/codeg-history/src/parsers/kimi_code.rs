@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -72,13 +72,16 @@ fn resolve_kimi_code_home_from(
 ///   projection.
 /// - `turn.steer` — a message the user sent into a RUNNING turn from Kimi's own
 ///   TUI or web UI (same `input` + `origin` shape). ACP refuses a second prompt
-///   while one runs (`turn.agent_busy`), so codeg's own sessions never record one.
+///   while one runs (`turn.agent_busy`), and a message codeg steers in over ACP
+///   (`_session/steering`, Kimi 2.11.0) is recorded as a `prompt.steered`
+///   receipt, which is skipped, and then as the `turn.prompt` of its own turn.
 /// - `context.append_loop_event` — the assistant's work, where `event.type` is:
 ///   - `content.part` with `part.type` `"text"` (assistant message) or `"think"`
 ///     (reasoning, text under `part.think`),
 ///   - `tool.call` (`toolCallId` / `name` / `args`),
 ///   - `tool.result` (`toolCallId` / `result.output` / optional `result.isError`),
-///   - `step.begin` / `step.end` (ignored; `step.end.usage` duplicates the
+///   - `step.begin` / `step.end` (read only for a `finishReason` of
+///     `max_tokens`, a reply cut off; `step.end.usage` duplicates the
 ///     adjacent `usage.record`).
 /// - `usage.record` — **per-step** token usage (`inputOther` / `output` /
 ///   `inputCacheRead` / `inputCacheCreation`); a turn's total is the sum of its
@@ -340,6 +343,56 @@ fn main_wire_path(session_dir: &Path) -> PathBuf {
     session_dir.join("agents").join("main").join("wire.jsonl")
 }
 
+/// Whether a step's `step.end` says the output token limit cut its reply off.
+fn step_was_cut_off(event: &Value) -> bool {
+    event.get("finishReason").and_then(Value::as_str) == Some("max_tokens")
+}
+
+/// Whether a `turn.ended` record is of a turn that was neither stopped nor failed.
+fn turn_ran_to_its_end(record: &Value) -> bool {
+    record.get("reason").and_then(Value::as_str) == Some("completed")
+}
+
+/// Whether the turn that ran since `since` ended on a reply the output token
+/// limit cut off, read off the end of the session's log. `None` until the log
+/// holds the turn's end: Kimi 2.11.0 writes it a few milliseconds after it
+/// answers the prompt, and that answer is a plain `end_turn` either way.
+pub fn newest_turn_was_cut_off(
+    sessions_dir: &Path,
+    session_id: &str,
+    since: DateTime<Utc>,
+) -> Option<bool> {
+    // The step's end and the turn's are two short records apart at most.
+    const TAIL_BYTES: u64 = 64 * 1024;
+    let parser = KimiCodeParser {
+        base_dir: sessions_dir.to_path_buf(),
+    };
+    let mut file = fs::File::open(main_wire_path(&parser.find_session_dir(session_id)?)).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))
+        .ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    let mut records = tail
+        .split(|byte| *byte == b'\n')
+        .rev()
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok());
+    let is = |record: &Value, kind: &str| record.get("type").and_then(Value::as_str) == Some(kind);
+    let end = records.find(|record| {
+        is(record, "turn.ended") && event_millis(record).is_some_and(|at| at >= since)
+    })?;
+    if !turn_ran_to_its_end(&end) {
+        return Some(false);
+    }
+    let last_step = records
+        .find(|record| is(record, "context.append_loop_event") || is(record, "turn.prompt"))?;
+    Some(
+        last_step
+            .get("event")
+            .is_some_and(|event| is(event, "step.end") && step_was_cut_off(event)),
+    )
+}
+
 /// Parse a `wire.jsonl` event stream into a flat, chronologically-ordered list of
 /// `UnifiedMessage`s plus session metadata. Unknown / malformed lines are skipped
 /// (`continue`) so a forward-compatible or partially-written log never panics.
@@ -347,8 +400,9 @@ fn main_wire_path(session_dir: &Path) -> PathBuf {
 /// When `agents_dir` is `Some` (the conversation-detail path), an `Agent`
 /// delegation's tool result loads the sub-agent's own `wire.jsonl` from
 /// `<agents_dir>/<agent_id>/` and attaches its nested tool calls as `agent_stats`
-/// so the sub-agent renders as an expandable Agent pill. `None` (the list path)
-/// skips that per-session I/O entirely.
+/// so the sub-agent renders as an expandable Agent pill, and a prompt image kept
+/// in the session's media store is read back ([`MediaFiles`]). `None` (the list
+/// path) skips that per-session I/O entirely.
 fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
     let mut wp = WireParse::default();
     let Ok(file) = fs::File::open(path) else {
@@ -369,6 +423,11 @@ fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
     // `promptId` of the turn in progress, to recognize a `turn.steer` that only
     // repeats it (see `steer_repeats_turn_prompt`).
     let mut turn_prompt_id: Option<String> = None;
+    // The line for a reply cut off at the output token limit, held until the
+    // turn is known to end there: Kimi goes on after one that called tools. The
+    // step is the only record of it — the turn ends as `completed`, and over ACP
+    // as a plain `end_turn`.
+    let mut truncated: Option<UnifiedMessage> = None;
     // A fork's copy of its source: spend that is the source's (see
     // `inherited_lines` and `fork_created_at`).
     let inherited = inherited_lines(path);
@@ -377,6 +436,18 @@ fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
         .and_then(Path::parent)
         .and_then(Path::parent)
         .and_then(fork_created_at);
+    // The session's media store, where Kimi keeps an image a prompt names by
+    // `kimi-file://` (see `stored_image`). The listing keeps no blocks, so it
+    // only counts such an image.
+    let media_dir = path
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .map(|session| session.join("media"));
+    let media = match (agents_dir, media_dir.as_deref()) {
+        (Some(_), Some(dir)) => MediaFiles::Read(dir),
+        _ => MediaFiles::Count,
+    };
 
     for (idx, line) in BufReader::new(file).lines().enumerate() {
         let Ok(line) = line else { continue };
@@ -414,6 +485,7 @@ fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
                         &mut pending_usage,
                         &mut last_assistant_idx,
                     );
+                    wp.messages.extend(truncated.take());
                     turn_prompt_id = value
                         .get("promptId")
                         .and_then(Value::as_str)
@@ -421,7 +493,7 @@ fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
                 }
                 // A turn Kimi opened itself still flushed the usage above; its
                 // reply stays, only the user bubble is not made up.
-                let Some(PromptDisplay { blocks, prose }) = prompt_display(&value) else {
+                let Some(PromptDisplay { blocks, prose }) = prompt_display(&value, media) else {
                     continue;
                 };
                 if blocks.is_empty() {
@@ -449,6 +521,7 @@ fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
                     continue;
                 };
                 let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+                truncated = None;
                 match event_type {
                     "content.part" => {
                         let part = event.get("part").cloned().unwrap_or(Value::Null);
@@ -578,9 +651,18 @@ fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
                             ts,
                         ));
                     }
+                    "step.end" if step_was_cut_off(event) => {
+                        truncated = super::truncated_reply_message(
+                            format!("kc-truncated-{idx}"),
+                            usage_from_record(event.get("usage")).map(|usage| usage.output_tokens),
+                            ts_raw.or(wp.last_ts).unwrap_or_else(Utc::now),
+                        );
+                    }
                     _ => {} // step.begin / step.end carry no renderable content
                 }
             }
+            // Stopped or failed: that is why it ended, not the cut-off.
+            "turn.ended" if !turn_ran_to_its_end(&value) => truncated = None,
             "usage.record" => {
                 if let Some(usage) = usage_from_record(value.get("usage")) {
                     // Snapshot the latest step for the context-window occupancy
@@ -601,6 +683,7 @@ fn parse_wire(path: &Path, agents_dir: Option<&Path>) -> WireParse {
     }
 
     flush_usage(&mut wp.messages, &mut pending_usage, &mut last_assistant_idx);
+    wp.messages.extend(truncated);
     wp
 }
 
@@ -702,7 +785,7 @@ impl PromptDisplay {
 ///   `<notification>`, a cron fire, a goal continuation, a retry, a hook
 ///   result. None of those is a prompt, and ACP does not forward such turns
 ///   to codeg live, so no user bubble is made up for them.
-fn prompt_display(record: &Value) -> Option<PromptDisplay> {
+fn prompt_display(record: &Value, media: MediaFiles<'_>) -> Option<PromptDisplay> {
     let origin = record.get("origin");
     let field = |key: &str| {
         origin
@@ -710,7 +793,7 @@ fn prompt_display(record: &Value) -> Option<PromptDisplay> {
             .and_then(Value::as_str)
     };
     match field("kind") {
-        None | Some("user") => Some(typed_prompt(record, origin)),
+        None | Some("user") => Some(typed_prompt(record, origin, media)),
         Some("skill_activation") if field("trigger") == Some("user-slash") => Some(
             PromptDisplay::command(slash_command_text(field("skillName")?, field("skillArgs"))),
         ),
@@ -724,7 +807,7 @@ fn prompt_display(record: &Value) -> Option<PromptDisplay> {
         // The task a parent hands a sub-agent, which opens the sub-agent's own
         // wire.
         Some("system_trigger") if field("name") == Some("subagent") => {
-            Some(typed_prompt(record, None))
+            Some(typed_prompt(record, None, media))
         }
         _ => None,
     }
@@ -736,20 +819,22 @@ fn prompt_display(record: &Value) -> Option<PromptDisplay> {
 /// bubble is the one the user saw.
 ///
 /// Kimi's ACP server turns each block into content parts
-/// (`acpBlocksToContentParts`, then `compressPromptImageParts`):
+/// (`acpBlocksToContentParts`, then `materializePromptImageParts`, which was
+/// `compressPromptImageParts` through 2.10.0):
 /// * an embedded text resource (a page the built-in browser attached, a pasted
 ///   file) and a resource link become a text part of their own
 ///   ([`embedded_attachment`]);
-/// * an image becomes an `image_url` part holding its bytes ([`inline_image`]),
-///   the shrunk ones if Kimi shrank it, and then a note to the model saying so
-///   comes right before it as a part of its own, which is no one's prompt
-///   ([`is_image_compression_caption`]);
+/// * an image becomes an `image_url` part ([`inline_image`]): through 2.10.0
+///   one holding its bytes, the shrunk ones if Kimi shrank it, with a note to
+///   the model saying so right before it as a part of its own, which is no
+///   one's prompt ([`is_image_compression_caption`]); from 2.10.1 one naming
+///   the original kept in the session's media store;
 /// * the text the user typed stays text, and its runs are joined the way Kimi
 ///   joins them (no separator).
 ///
 /// Kimi keeps nothing of a binary resource (it drops it), and a resource link
 /// to a local file only as its path, which cannot be told from typed text.
-fn typed_prompt(record: &Value, origin: Option<&Value>) -> PromptDisplay {
+fn typed_prompt(record: &Value, origin: Option<&Value>, media: MediaFiles<'_>) -> PromptDisplay {
     let parts = record
         .get("input")
         .and_then(Value::as_array)
@@ -767,7 +852,7 @@ fn typed_prompt(record: &Value, origin: Option<&Value>) -> PromptDisplay {
     let mut prose = String::new();
     for (at, part) in parts.iter().enumerate() {
         if !is_text(part) {
-            sent.extend(inline_image(part));
+            sent.extend(inline_image(part, media));
             continue;
         }
         match part_source(part) {
@@ -873,16 +958,84 @@ fn xml_attribute(escaped: &str) -> Option<String> {
     Some(out)
 }
 
-/// An `image_url` part that holds its bytes (`data:<mime>;base64,<bytes>`), as
-/// the image block it was sent as. Kimi keeps no name for it.
-fn inline_image(part: &Value) -> Option<PromptInputBlock> {
+/// How Kimi names a file in a session's media store (`buildDaemonFileUrl`).
+const KIMI_FILE_SCHEME: &str = "kimi-file://";
+
+/// The most of a stored prompt image read back.
+const STORED_IMAGE_MAX_BYTES: u64 = 24 * 1024 * 1024;
+
+/// What becomes of an image a prompt names in the session's media store.
+#[derive(Clone, Copy)]
+enum MediaFiles<'a> {
+    /// The conversation: read back from this media store ([`stored_image`]).
+    Read(&'a Path),
+    /// The listing, which keeps no blocks: the image counts, unread.
+    Count,
+}
+
+/// An `image_url` part, as the image block it was sent as: one that holds its
+/// bytes (`data:<mime>;base64,<bytes>`), or one naming the copy in the
+/// session's media store (`kimi-file://<fileId>`, [`stored_image`]), which is
+/// how Kimi records an image sent over ACP from 2.10.1 (and `kimi web` one
+/// before). Kimi keeps no name for an image codeg sent.
+fn inline_image(part: &Value, media: MediaFiles<'_>) -> Option<PromptInputBlock> {
     if part.get("type").and_then(Value::as_str) != Some("image_url") {
         return None;
     }
     let url = part.pointer("/imageUrl/url")?.as_str()?;
+    if let Some(reference) = url.strip_prefix(KIMI_FILE_SCHEME) {
+        return match media {
+            MediaFiles::Read(dir) => stored_image(dir, reference),
+            MediaFiles::Count => Some(PromptInputBlock::Image {
+                data: String::new(),
+                mime_type: String::new(),
+                uri: None,
+            }),
+        };
+    }
     let (mime_type, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
     (!data.is_empty()).then(|| PromptInputBlock::Image {
         data: data.to_string(),
+        mime_type: mime_type.to_string(),
+        uri: None,
+    })
+}
+
+/// An image in a session's media store (`<session>/media`), opened under the
+/// checks Kimi's own store makes (`SessionMediaStoreService`): the file id
+/// (before any `?budget=`) is `f_` and then letters, digits, `_` and `-`
+/// (`isFileId`), and `meta/<id>.json` names the file (`key`: the id, or the
+/// id and an extension, no path separator) and its `mediaType`. An entry that
+/// is gone, fails a check, is not an image or is over
+/// [`STORED_IMAGE_MAX_BYTES`] is left out.
+fn stored_image(media: &Path, reference: &str) -> Option<PromptInputBlock> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let id = reference.split('?').next()?;
+    let tail = id.strip_prefix("f_")?;
+    if !tail.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !tail
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return None;
+    }
+    let meta = fs::read(media.join("meta").join(format!("{id}.json"))).ok()?;
+    let meta: Value = serde_json::from_slice(&meta).ok()?;
+    let key = meta.get("key")?.as_str()?;
+    let mime_type = meta.get("mediaType")?.as_str()?;
+    let names_it = key == id || key.strip_prefix(id).is_some_and(|ext| ext.starts_with('.'));
+    if !names_it || key.contains(['/', '\\']) || !mime_type.starts_with("image/") {
+        return None;
+    }
+    let path = media.join(key);
+    let size = fs::metadata(&path).ok()?.len();
+    if !(1..=STORED_IMAGE_MAX_BYTES).contains(&size) {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    (!bytes.is_empty()).then(|| PromptInputBlock::Image {
+        data: STANDARD.encode(&bytes),
         mime_type: mime_type.to_string(),
         uri: None,
     })
@@ -2322,7 +2475,7 @@ mod tests {
 
     /// The text of the bubble `record` gets, `None` when it gets none.
     fn shown_text(record: &Value) -> Option<String> {
-        let shown = prompt_display(record)?;
+        let shown = prompt_display(record, MediaFiles::Count)?;
         Some(
             shown
                 .blocks
@@ -2560,6 +2713,31 @@ mod tests {
     }
 
     #[test]
+    fn a_message_steered_over_acp_appears_once_after_the_reply_it_cut() {
+        // Records Kimi 2.11.0-canary.20261223020331 wrote for one
+        // `session/prompt` steered through `_session/steering` mid-reply.
+        let (_, users, detail) = parse_one(
+            "acp-steer",
+            &[
+                json!({"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"explain the parser"}],"origin":{"kind":"user"},"promptId":"9090b2ab","turnId":0,"trigger":"normal","time":1798008514103i64}),
+                json!({"type":"prompt.steered","agentId":"main","activePromptId":"9090b2ab","promptIds":["acp-steer-f763a2d6"],"messageId":"acp-steer-f763a2d6","content":[{"type":"text","text":"keep it short"}],"steeredAt":"2026-12-23T06:48:35.598Z","time":1798008515598i64}),
+                assistant_text("The parser reads", 1798008515602),
+                json!({"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","continuation":"turn","time":1798008515605i64}),
+                json!({"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"keep it short"}],"origin":{"kind":"user"},"promptId":"acp-steer-f763a2d6","turnId":1,"trigger":"notify","time":1798008515608i64}),
+                json!({"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"keep it short"}],"toolCalls":[],"id":"acp-steer-f763a2d6","origin":{"kind":"user"}},"time":1798008515608i64}),
+                assistant_text("It reads JSONL.", 1798008515641),
+            ],
+        );
+        assert_eq!(users, ["explain the parser", "keep it short"]);
+        let assistant: Vec<bool> = detail
+            .turns
+            .iter()
+            .map(|t| matches!(t.role, TurnRole::Assistant))
+            .collect();
+        assert_eq!(assistant, [false, true, false, true]);
+    }
+
+    #[test]
     fn a_sub_agents_opening_task_is_its_prompt() {
         let record = json!({"type":"turn.prompt","input":[{"type":"text","text":"Inspect the build"}],"origin":{"kind":"system_trigger","name":"subagent"}});
         assert_eq!(shown_text(&record).as_deref(), Some("Inspect the build"));
@@ -2699,7 +2877,7 @@ mod tests {
             "<resource_link uri=\"x\" />",
         ] {
             let record = json!({"type":"turn.prompt","input":[{"type":"text","text":text}],"origin":{"kind":"user"}});
-            let shown = prompt_display(&record).expect("a typed prompt");
+            let shown = prompt_display(&record, MediaFiles::Count).expect("a typed prompt");
             assert_eq!(
                 serde_json::to_value(&shown.blocks).expect("serialize"),
                 json!([{"type":"text","text":text}]),
@@ -2719,8 +2897,12 @@ mod tests {
             blob: None,
         };
         assert_eq!(
-            serde_json::to_value(prompt_display(&record).expect("typed").blocks)
-                .expect("serialize"),
+            serde_json::to_value(
+                prompt_display(&record, MediaFiles::Count)
+                    .expect("typed")
+                    .blocks
+            )
+            .expect("serialize"),
             serde_json::to_value([user_turn_block(&sent)]).expect("serialize")
         );
         // A link with no name is named by its uri, as every history reader
@@ -2739,7 +2921,7 @@ mod tests {
             {"type":"text","text":caption},
             {"type":"image_url","imageUrl":{"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAB9A"}}
         ],"origin":{"kind":"user"}});
-        let shown = prompt_display(&record).expect("a typed prompt");
+        let shown = prompt_display(&record, MediaFiles::Count).expect("a typed prompt");
         let expected = vec![
             ContentBlock::Text {
                 text: "and this one?".into(),
@@ -2782,6 +2964,67 @@ mod tests {
             let record = json!({"type":"turn.prompt","input":input,"origin":{"kind":"user"}});
             assert_eq!(shown_text(&record), Some(typed), "{input}");
         }
+    }
+
+    #[test]
+    fn an_image_in_the_session_media_store_is_read_back() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        // 2.10.1 keeps an image sent over ACP in the session's media store and
+        // names it by `kimi-file://` (the real records, the id shortened). A
+        // file that is gone, or an id that is not one, is left out.
+        let root = unique_root("media");
+        let sid = "sess-media";
+        let id = "f_36f92b30f0d4";
+        let wire = [json!({"type":"turn.prompt","input":[
+            {"type":"text","text":"what is this?"},
+            {"type":"image_url","imageUrl":{"url":format!("kimi-file://{id}")}},
+            {"type":"image_url","imageUrl":{"url":"kimi-file://f_gone"}},
+            {"type":"image_url","imageUrl":{"url":"kimi-file://f_../../x"}}
+        ],"origin":{"kind":"user"},"time":1797475947208i64})];
+        write_session(
+            &root,
+            "wd_app_0f0f",
+            sid,
+            &json!({"title":"New Session"}),
+            &wire,
+        );
+        let media = root.join("wd_app_0f0f").join(sid).join("media");
+        std::fs::create_dir_all(media.join("meta")).expect("create media dir");
+        std::fs::write(
+            media.join(format!("{id}.png")),
+            STANDARD.decode(PASTED_PNG).expect("png"),
+        )
+        .expect("write image");
+        std::fs::write(
+            media.join("meta").join(format!("{id}.json")),
+            json!({"version":1,"key":format!("{id}.png"),"name":"image.png","mediaType":"image/png"})
+                .to_string(),
+        )
+        .expect("write meta");
+        let detail = KimiCodeParser::with_base_dir(root.clone())
+            .get_conversation(sid)
+            .expect("detail");
+        std::fs::remove_dir_all(root.parent().unwrap_or(&root)).ok();
+        let user: Vec<&ContentBlock> = detail
+            .turns
+            .iter()
+            .filter(|t| matches!(t.role, TurnRole::User))
+            .flat_map(|t| &t.blocks)
+            .collect();
+        assert_eq!(
+            serde_json::to_value(&user).expect("serialize"),
+            serde_json::to_value([
+                ContentBlock::Text {
+                    text: "what is this?".into(),
+                },
+                ContentBlock::Image {
+                    data: PASTED_PNG.into(),
+                    mime_type: "image/png".into(),
+                    uri: None,
+                },
+            ])
+            .expect("serialize")
+        );
     }
 
     #[test]
@@ -2839,6 +3082,107 @@ mod tests {
         assert_eq!(
             detail.summary.title.as_deref(),
             Some("what is this button for?")
+        );
+    }
+
+    /// The live view asks the log about the turn that just ended: no answer until
+    /// its end is written, and an earlier turn's cut-off is not its own.
+    #[test]
+    fn the_newest_turn_is_cut_off_only_when_its_last_step_was() {
+        let root = unique_root("newest-turn");
+        let step = |time: i64, reason: &str| {
+            json!({"type":"context.append_loop_event","agentId":"main","time":time,
+                   "event":{"type":"step.end","uuid":"s1","turnId":"0","step":1,"finishReason":reason}})
+        };
+        let prompt = |time: i64| json!({"type":"turn.prompt","input":[{"type":"text","text":"go"}],"origin":{"kind":"user"},"time":time});
+        let ended = |time: i64| json!({"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","time":time});
+        let mut wire = vec![prompt(1_000), step(1_100, "max_tokens")];
+        let mut ask = |more: &[Value], since: i64| {
+            wire.extend_from_slice(more);
+            write_session(&root, "wd_app_0f0f", "sess", &json!({}), &wire);
+            newest_turn_was_cut_off(
+                &root,
+                "sess",
+                DateTime::from_timestamp_millis(since).unwrap(),
+            )
+        };
+        assert_eq!(ask(&[], 900), None);
+        assert_eq!(ask(&[ended(1_101)], 900), Some(true));
+        assert_eq!(ask(&[prompt(2_000)], 1_900), None);
+        assert_eq!(
+            ask(&[step(2_100, "end_turn"), ended(2_101)], 1_900),
+            Some(false)
+        );
+        assert_eq!(
+            ask(
+                &[
+                    prompt(3_000),
+                    step(3_100, "max_tokens"),
+                    step(3_200, "tool_use"),
+                    ended(3_201)
+                ],
+                2_900
+            ),
+            Some(false)
+        );
+        let mut stopped = ended(3_501);
+        stopped["reason"] = json!("cancelled");
+        assert_eq!(
+            ask(&[prompt(3_400), step(3_500, "max_tokens"), stopped], 3_300),
+            Some(false)
+        );
+        // A turn that ran no step.
+        assert_eq!(ask(&[prompt(4_000), ended(4_001)], 3_900), Some(false));
+        std::fs::remove_dir_all(root.parent().unwrap_or(&root)).ok();
+    }
+
+    /// Kimi 2.11.0 ends a turn whose reply the output token limit cut off as a
+    /// `completed` one; only the step says so. A cut-off step it went on from is
+    /// no end.
+    #[test]
+    fn a_reply_cut_off_at_the_output_limit_closes_with_a_failure_line() {
+        let step = |event: Value, time: i64| json!({"type":"context.append_loop_event","agentId":"main","event":event,"time":time});
+        let prompt = |text: &str, time: i64| json!({"type":"turn.prompt","input":[{"type":"text","text":text}],"origin":{"kind":"user"},"time":time});
+        let begin =
+            |n: u64| json!({"type":"step.begin","uuid":format!("s{n}"),"turnId":"0","step":n});
+        let text = |n: u64, text: &str| json!({"type":"content.part","uuid":format!("p{n}"),"turnId":"0","step":n,"part":{"type":"text","text":text}});
+        let end = |n: u64, reason: &str| {
+            json!({"type":"step.end","uuid":format!("s{n}"),"turnId":"0","step":n,"finishReason":reason,
+                   "usage":{"inputOther":5600,"output":4096,"inputCacheCreation":0}})
+        };
+        let ended = json!({"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","continuation":"none","time":1798043904126i64});
+        let (_, users, detail) = parse_one(
+            "truncated",
+            &[
+                prompt("do a big task", 1798043904000),
+                step(begin(1), 1798043904010),
+                step(text(1, "The answer so far is"), 1798043904050),
+                step(end(1, "max_tokens"), 1798043904060),
+                ended.clone(),
+                prompt("continue", 1798043904130),
+                step(begin(2), 1798043904131),
+                step(text(2, "cut "), 1798043904132),
+                step(end(2, "max_tokens"), 1798043904133),
+                step(begin(3), 1798043904134),
+                step(text(3, "REPLY OK"), 1798043904135),
+                step(end(3, "end_turn"), 1798043904136),
+                ended,
+                prompt("stopped", 1798043904140),
+                step(begin(4), 1798043904141),
+                step(text(4, "cut "), 1798043904142),
+                step(end(4, "max_tokens"), 1798043904143),
+                json!({"type":"turn.ended","agentId":"main","turnId":2,"reason":"cancelled","time":1798043904144i64}),
+            ],
+        );
+        assert_eq!(users, ["do a big task", "continue", "stopped"]);
+        assert_eq!(
+            crate::parsers::turn_error_lines(&detail.turns),
+            vec![(
+                2,
+                "Response was truncated: the model reached its output token limit \
+                 (4096 output tokens)."
+                    .to_string()
+            )]
         );
     }
 }

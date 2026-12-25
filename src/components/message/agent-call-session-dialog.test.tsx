@@ -56,6 +56,32 @@ const input = JSON.stringify({
 })
 
 describe("AgentCallSessionDialog", () => {
+  it("同时等待多个 Codex 子任务时按同一调用更新各自的状态和结果", () => {
+    const wait = (message: string | null): AdaptedToolCallPart => ({
+      type: "tool-call",
+      toolCallId: "wait-both",
+      toolName: "collab_agent",
+      state: "input-available",
+      input: JSON.stringify({
+        senderThreadId: "parent",
+        receiverThreadIds: ["one", "two"],
+        agentsStates: {
+          one: { status: message ? "completed" : "running", message },
+          two: { status: "running", message: null },
+        },
+        status: "inProgress",
+      }),
+    })
+    const { update } = renderDialog(wait(null))
+    expect(screen.getByTitle("one").parentElement).toHaveTextContent("running")
+    update(wait("构建检查通过"))
+    expect(screen.getByTitle("one").parentElement).toHaveTextContent(
+      "completed"
+    )
+    expect(screen.getByTitle("two").parentElement).toHaveTextContent("running")
+    expect(document.body.textContent).toContain("构建检查通过")
+  })
+
   it("运行中显示任务、子智能体的过程和运行标记，并随卡片更新", () => {
     const { update } = renderDialog({
       type: "tool-call",

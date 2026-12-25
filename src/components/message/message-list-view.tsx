@@ -19,7 +19,9 @@ import {
 import { useOverlayHostHidden } from "@/components/ui/overlay-host-hidden"
 import { useOptionalAuxPanelContext } from "@/contexts/aux-panel-context"
 import { useOptionalWorkbenchRoute } from "@/contexts/workbench-route-context"
+import { useMessageTextareaKeys } from "@/hooks/use-message-textarea-keys"
 import { useVisibleRuntimeSession } from "@/hooks/use-visible-runtime-session"
+import { useWebLinkDown } from "@/hooks/use-web-link"
 import { useDocumentVisible } from "@/lib/document-visibility"
 import { isWindowedDetail } from "@/lib/turn-window"
 import { CompletedTurnContent } from "./completed-turn-content"
@@ -1400,10 +1402,10 @@ const UserMessageEditButton = memo(function UserMessageEditButton({
 })
 
 /**
- * The inline editor a sent message turns into. Enter sends (Shift+Enter is a
- * new line, and an IME composition is never cut short), Escape cancels. The
- * send stays pending until the rewind answered, and the editor stays open when
- * it did not go through, so nothing the user typed is lost.
+ * The inline editor a sent message turns into. The composer's send and newline
+ * shortcuts apply, Escape cancels, and an IME composition is never cut short.
+ * The send stays pending until the rewind answered, and the editor stays open
+ * when it did not go through, so nothing the user typed is lost.
  */
 function UserMessageEditor({
   initialText,
@@ -1426,7 +1428,9 @@ function UserMessageEditor({
     el.focus()
     el.setSelectionRange(el.value.length, el.value.length)
   }, [])
-  const canSend = !disabled && !pending && text.trim().length > 0
+  // As in the composer: written now, sent once the link is back.
+  const linkDown = useWebLinkDown()
+  const canSend = !disabled && !linkDown && !pending && text.trim().length > 0
   const submit = async () => {
     if (!canSend) return
     setPending(true)
@@ -1436,6 +1440,10 @@ function UserMessageEditor({
       setPending(false)
     }
   }
+  const keys = useMessageTextareaKeys({
+    onSubmit: () => void submit(),
+    onEscape: onCancel,
+  })
   return (
     <div className="ml-auto flex w-full max-w-[min(100%,42rem)] flex-col gap-2">
       <Textarea
@@ -1444,22 +1452,7 @@ function UserMessageEditor({
         aria-label={t("editMessage")}
         className="max-h-80 overflow-y-auto"
         onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault()
-            onCancel()
-            return
-          }
-          if (
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !e.nativeEvent.isComposing &&
-            e.keyCode !== 229
-          ) {
-            e.preventDefault()
-            void submit()
-          }
-        }}
+        {...keys}
       />
       <div className="flex items-center justify-end gap-2">
         <span className="mr-auto text-xs text-muted-foreground">
@@ -2340,7 +2333,7 @@ export function MessageListView({
               {phaseLabel ? (
                 <div className="flex items-center gap-2 px-1 pb-3 pt-1">
                   <span aria-hidden="true" className="h-px flex-1 bg-border" />
-                  <span className="shrink-0 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground">
+                  <span className="shrink-0 rounded-4xl border border-border bg-muted/50 px-2 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground">
                     {phaseLabel}
                   </span>
                   <span aria-hidden="true" className="h-px flex-1 bg-border" />
@@ -2972,8 +2965,10 @@ export function MessageListView({
           containerRef={selectionBoxRef}
           query={search.open ? search.query : ""}
         />
+        {/* A query container: the rows' `chat-row-w` sizes the column
+            against this, the transcript's full width. */}
         <MessageThread
-          className="flex-1 min-h-0"
+          className="@container flex-1 min-h-0"
           resize={
             !chatAnimations || snapOnReveal
               ? "instant"
@@ -3006,7 +3001,7 @@ export function MessageListView({
           />
           {pendingOutOfTurnContent && (
             <Button
-              className="absolute bottom-4 left-[50%] translate-x-[-50%] gap-1.5 rounded-full bg-background/90 shadow-sm hover:bg-muted/90"
+              className="absolute bottom-4 left-[50%] translate-x-[-50%] gap-1.5 rounded-4xl bg-background/90 shadow-sm hover:bg-muted/90"
               disabled={detailLoading}
               onClick={handleLoadOutOfTurnContent}
               size="sm"

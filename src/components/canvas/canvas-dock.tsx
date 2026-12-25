@@ -84,7 +84,7 @@ import type { ConversationDraftData } from "./nodes/conversation-detail-node"
  */
 
 const DOCK_BUTTON_SHAPE =
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors"
+  "inline-flex size-8 shrink-0 items-center justify-center rounded-4xl transition-colors"
 
 const DOCK_BUTTON = `${DOCK_BUTTON_SHAPE} text-muted-foreground hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40`
 
@@ -283,7 +283,7 @@ export function CanvasViewportPanel() {
               the neighbouring buttons sideways as the board moves. */}
           <button
             type="button"
-            className="inline-flex h-8 w-12 shrink-0 items-center justify-center rounded-full font-mono text-[0.6875rem] text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+            className="inline-flex h-8 w-12 shrink-0 items-center justify-center rounded-4xl font-mono text-[0.6875rem] text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
             onClick={() => void zoomTo(1, { duration: ZOOM_STEP_DURATION_MS })}
             aria-label={t("resetZoom")}
             title={t("resetZoom")}

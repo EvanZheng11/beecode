@@ -207,6 +207,8 @@ function Tabs({
   )
   return (
     <UiTabs
+      // Never wider than what holds it (`Stack` in `./json-render-block.tsx`).
+      className="max-w-full"
       value={value}
       onValueChange={(v) => {
         setValue(v)
@@ -341,7 +343,7 @@ function Progress({ props }: BaseComponentProps<ShadcnProps<"Progress">>) {
 function Skeleton({ props }: BaseComponentProps<ShadcnProps<"Skeleton">>) {
   return (
     <UiSkeleton
-      className={props.rounded ? "rounded-full" : undefined}
+      className={props.rounded ? "rounded-4xl" : undefined}
       style={{
         width: props.width ?? "100%",
         height: props.height ?? "1.25rem",

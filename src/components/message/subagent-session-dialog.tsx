@@ -55,6 +55,7 @@ import {
 } from "@/lib/adapters/ai-elements-adapter"
 import { getConversation } from "@/lib/api"
 import { normalizeCommandOutput } from "@/lib/activity/command"
+import { toErrorMessage } from "@/lib/app-error"
 import {
   collectDelegationStatusTasks,
   createDelegationStatusIndexer,
@@ -294,7 +295,7 @@ export function SubagentSessionDialog({
         // mid-parse) keeps the last transcript rather than replacing it with an
         // error — the next tick will very likely succeed.
         if (initial) {
-          setError(err instanceof Error ? err.message : String(err))
+          setError(toErrorMessage(err))
         } else if (
           !liveRef.current &&
           Date.now() - lastChangeAtRef.current >= FOLLOW_IDLE_TIMEOUT_MS

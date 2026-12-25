@@ -32,7 +32,9 @@ import {
 } from "@/components/ui/drawer"
 import { SidePanelResizeHandle } from "@/components/ui/side-panel-resize"
 import { useHistoryBackDismiss } from "@/hooks/use-history-back-dismiss"
+import { toolStepKind } from "@/lib/activity/describe-tool-call"
 import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
+import { parseCollabToolInput, shortAgentId } from "@/lib/collab-tool"
 
 interface Props {
   open: boolean
@@ -48,6 +50,13 @@ export function AgentCallSessionDialog({ open, onOpenChange, part }: Props) {
   useHistoryBackDismiss(open, () => onOpenChange(false))
 
   const m = useAgentCallModel(part)
+  const agents = useMemo(
+    () =>
+      toolStepKind(part) === "collab-agent"
+        ? parseCollabToolInput(part.input)?.agents
+        : undefined,
+    [part]
+  )
   const live = m.isRunning || m.isLiveBackgroundLaunch || m.outcomeBackground
   const parts = useMemo(
     () =>
@@ -136,6 +145,17 @@ export function AgentCallSessionDialog({ open, onOpenChange, part }: Props) {
                   </div>
                 </div>
               ) : null}
+              {agents?.map(({ threadId, status, message }) => (
+                <section key={threadId} className="min-w-0 space-y-1">
+                  <div className="break-words text-xs text-muted-foreground">
+                    <span title={threadId}>#{shortAgentId(threadId)}</span>
+                    {status ? ` · ${status}` : null}
+                  </div>
+                  {message ? (
+                    <MessageResponse>{message}</MessageResponse>
+                  ) : null}
+                </section>
+              ))}
               {parts.length > 0 ? (
                 <div className="flex flex-col gap-2">
                   <ContentPartsRenderer
@@ -144,7 +164,7 @@ export function AgentCallSessionDialog({ open, onOpenChange, part }: Props) {
                     isStreaming={m.isRunning}
                   />
                 </div>
-              ) : !output && !errorText ? (
+              ) : !agents?.length && !output && !errorText ? (
                 <p className="text-xs text-muted-foreground">
                   {t("agentSessionEmpty")}
                 </p>

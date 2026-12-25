@@ -6,14 +6,15 @@
  * on the right of the same size, in the theme's colour — solid once there is
  * something to send, a tint of it until then; no shadow, and focus only
  * colours the border.
- * Once the text needs a second line — or a quote or a picture is attached —
- * it opens up: the text takes the box's whole width at the top and the two
- * buttons sit on a row of their own under it, so no line ever runs into
- * them; it stays open until the text is gone (closing at the wrap point
- * would make it flap). It grows with what is typed — the height eases
- * between sizes — up to 40% of the window, then scrolls, the text fading out
- * at the edge it is cut at. Sizes are in rem, so the ends stay round at any
- * app zoom.
+ * It opens up only for what one line has no room for — the text needing a
+ * second line, a quote, a picture: the text takes the box's whole width at
+ * the top and the two buttons sit on a row of their own under it, so no line
+ * ever runs into them; a wrapped text keeps it open until it fits on the one
+ * line again, or is gone (`useTextWrapped`). The focus and a short text leave
+ * it one line — the same rule the conversation's box follows. It grows with what is typed —
+ * the height eases between sizes — up to 40% of the window, then scrolls, the
+ * text fading out at the edge it is cut at. Sizes are in rem, so the ends stay
+ * round at any app zoom.
  *
  * Everything sent here lands on the timeline at once, unread, and goes out
  * with the next delivery: right away when the agent is idle, after the turn
@@ -30,6 +31,11 @@
  * on a switch to another assistant), put back when the box opens again, and
  * dropped once it is sent. Pictures and pasted files are not kept — their
  * bytes live in this box only.
+ *
+ * It can be dictated to (the microphone, left of send): the box is open
+ * meanwhile, the recording's bar in the place of its buttons but send. Sent
+ * while dictating, the message goes once its text is in, and the box is
+ * locked until then; a text that comes with the box gone goes to the draft.
  */
 
 import {
@@ -46,7 +52,21 @@ import { ArrowUp } from "lucide-react"
 import { toast } from "sonner"
 
 import { SyncedSpinner } from "@/components/ui/synced-spinner"
+import { addToDraft } from "@/components/chat/composer/add-to-draft"
 import { ComposerAddMenu } from "@/components/chat/composer/composer-add-menu"
+import {
+  COMPOSER_BLOCK_INSET,
+  COMPOSER_CELL_GAP,
+  COMPOSER_FRAME_PAD,
+  COMPOSER_PILL_ROUND,
+  COMPOSER_HOVER_PILL,
+  COMPOSER_TEXT_INSET,
+  COMPOSER_TEXT_LINE,
+  COMPOSER_TEXT_OPEN,
+  ComposerFrame,
+  composerOpenShape,
+  useTextWrapped,
+} from "@/components/chat/composer/composer-frame"
 import { ComposerImageThumbnails } from "@/components/chat/composer/composer-image-thumbnails"
 import {
   RichComposer,
@@ -61,11 +81,18 @@ import type { InputAttachment } from "@/components/chat/message-input-attachment
 import { useComposerChromeFocus } from "@/components/chat/composer/use-composer-chrome-focus"
 import { useComposerMentionLabels } from "@/components/chat/composer/use-composer-mention-labels"
 import { useReferenceSearch } from "@/components/chat/composer/use-reference-search"
+import { VoiceBar, VoiceButton } from "@/components/chat/composer/voice"
 import { ServerFileBrowserDialog } from "@/components/shared/server-file-browser-dialog"
-import { useReducedMotion } from "@/hooks/use-chat-motion"
+import { useOverlayHostHidden } from "@/components/ui/overlay-host-hidden"
+import { useWebLinkDown } from "@/hooks/use-web-link"
 import { useShortcutSettings } from "@/hooks/use-shortcut-settings"
-import { useBotId } from "@/contexts/personal-agent-context"
+import { useMobileUi } from "@/contexts/mobile-ui-context"
+import {
+  useBotId,
+  usePersonalAgentSwitch,
+} from "@/contexts/personal-agent-context"
 import { useAppWorkspaceStore } from "@/stores/app-workspace-store"
+import { usePersonalAgentRoster } from "@/stores/personal-agent-roster-store"
 import { usePersonalAgentUi } from "@/stores/personal-agent-ui-store"
 import { personalAgentSend } from "@/lib/api"
 import { extractAppCommandError } from "@/lib/app-error"
@@ -82,6 +109,9 @@ import type {
   PromptInputBlock,
 } from "@/lib/types"
 import { cn } from "@/lib/utils"
+import { isUnderWay } from "@/lib/voice/session"
+import { useVoiceShortcut } from "@/lib/voice/shortcut"
+import { useComposerVoice } from "@/lib/voice/use-composer-voice"
 
 import { AnswerBar, type AnsweringQuestion } from "./answer-bar"
 import { useMatterError } from "./matter-text"
@@ -94,32 +124,12 @@ const ASSUMED_PROMPT_CAPABILITIES: PromptCapabilitiesInfo = {
   audio: false,
   embedded_context: true,
 }
-const HEIGHT_MS = 180
 /** How long after the last edit the draft is saved. */
 const DRAFT_SAVE_MS = 300
 
-/** The "+": a wash of the text colour — apart from the box's own surface
- *  and from the theme colour the send button carries, translucent so it
- *  reads the same over a workspace background image — a shade deeper on
- *  hover and while its menu is open. */
-const PLUS_FILL =
-  "bg-foreground/[0.07] hover:bg-foreground/[0.12] aria-expanded:bg-foreground/[0.12] dark:bg-foreground/10 dark:hover:bg-foreground/15 dark:aria-expanded:bg-foreground/15"
-
 /** Where the parts sit: one row, or the text over the buttons. */
-const AREAS_LINE = '"plus editor send"'
-const AREAS_OPEN =
-  '"quote quote quote" "media media media" "editor editor editor" "plus . send"'
-
-/** Whether the editor's text takes more than one line. */
-function textWraps(dom: HTMLElement): boolean {
-  const first = dom.firstElementChild
-  if (!first) return false
-  if (dom.childElementCount > 1) return true
-  const line = parseFloat(getComputedStyle(dom).lineHeight)
-  return (
-    Number.isFinite(line) && first.getBoundingClientRect().height > line * 1.4
-  )
-}
+const COLUMNS = "auto minmax(0,1fr) auto auto"
+const SHAPE_LINE = { areas: '"plus editor mic send"', columns: COLUMNS }
 
 interface ComposerProps {
   agent: PersonalAgentInfo
@@ -165,6 +175,14 @@ const draftAttachments = new Map<string, InputAttachment[]>()
  *  image-only send leaves no text draft to tell by. */
 const lastSendWent = new Map<string, boolean>()
 
+/** What a send takes from the moment it was asked for. */
+interface SendAs {
+  answer: AnsweringQuestion | null
+  quote: number | null
+  /** Back to the line once it went. */
+  refocus: boolean
+}
+
 /** Whether `kept` is what `sent` held (by each attachment's own id): the
  *  pictures that went, not ones attached since. */
 function sameAttachments(
@@ -192,7 +210,6 @@ export function PersonalAgentComposer({
   const errorText = useMatterError()
   const tInput = useTranslations("Folder.chat.messageInput")
   const { shortcuts } = useShortcutSettings()
-  const reduced = useReducedMotion()
   const editorRef = useRef<RichComposerHandle>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const chromeFocus = useComposerChromeFocus(editorRef)
@@ -202,6 +219,11 @@ export function PersonalAgentComposer({
   // A send from an earlier box for this assistant is still out.
   const [awaiting, setAwaiting] = useState(() => outgoing.has(draftKey))
   const busy = sending || awaiting
+  // Nothing can be sent while the link to the server is down; the draft can
+  // still be written.
+  const linkDown = useWebLinkDown()
+  const readOnly = status.engine !== "here"
+  const blocked = readOnly || busy || linkDown
 
   const { groupLabels, uiLabels, primaryAssistantName } =
     useComposerMentionLabels()
@@ -225,11 +247,40 @@ export function PersonalAgentComposer({
     primaryAssistantName,
     folders: mentionFolders,
   })
+
+  const tVoice = useTranslations("Voice")
+  const phone = useMobileUi()
+  // Kept behind another screen (the phone's tabs), or another assistant
+  // picked and still being read.
+  const hostHidden = useOverlayHostHidden()
+  const { switching } = usePersonalAgentSwitch()
+  const voice = useComposerVoice({
+    editorRef,
+    // One box, and one draft, per assistant.
+    ownerKey: draftKey,
+    saveToDraft: (dictated) => {
+      const { entries } = usePersonalAgentRoster.getState()
+      // Deleted meanwhile: nobody would see the draft again.
+      if (entries && !entries.some((e) => e.id === agent.id)) return false
+      addToDraft(draftKey, dictated)
+      return true
+    },
+    hints: [agentName],
+    active: !hostHidden && !switching,
+    disabled: readOnly || busy,
+  })
+  useVoiceShortcut(voice, containerRef)
+  const voiceUp = voice.phase !== "idle"
+  const dictating = isUnderWay(voice.phase)
+  // While it sends, and from the press on while the send waits for a
+  // dictated text: what goes is what the owner saw.
+  const locked = busy || voice.sendPending
+
   const attach = useComposerAttachments({
     editorRef,
     containerRef,
-    // Nothing added while it sends: the box is locked until it returns.
-    disabled: status.engine !== "here" || busy,
+    // Nothing added while it is locked.
+    disabled: readOnly || locked,
     promptCapabilities: ASSUMED_PROMPT_CAPABILITIES,
     defaultPath: agent.workdir,
     logLabel: "PersonalAgentComposer",
@@ -274,7 +325,6 @@ export function PersonalAgentComposer({
     return blocks
   }, [attach.embeddedPayloadsRef])
 
-  const readOnly = status.engine !== "here"
   const botId = useBotId()
   const turn = status.turn
   const empty =
@@ -282,13 +332,30 @@ export function PersonalAgentComposer({
     attach.attachments.length === 0 &&
     // eslint-disable-next-line react-hooks/refs -- the pasted files' bytes sit in a ref the editor writes; every edit re-renders, so this reads it fresh
     embeddedBlocks().length === 0
-  const canSend = !readOnly && !busy && !empty
+  // Dictating, the text is still to come.
+  const canSend = !blocked && !voice.sendPending && (dictating || !empty)
   const hasImages = attach.imageAttachments.length > 0
-  // The text has needed a second line since the box was last empty.
-  const [wrapped, setWrapped] = useState(false)
   // The editor mounts after the first render (`onReady`).
   const [editorReady, setEditorReady] = useState(false)
-  const open = wrapped || quoting != null || answering != null || hasImages
+  // The focus and the text leave it one line, as the conversation's box: only
+  // what one line has no room for opens it.
+  const openAnyway =
+    quoting != null || answering != null || hasImages || voiceUp
+  // The text needs a second line on the one line (until it fits on one again
+  // or is gone).
+  const wrapped = useTextWrapped(editorRef, editorReady, openAnyway)
+  const open = wrapped || openAnyway
+  // Only the rows it has: an empty one would still take its gap.
+  const quoteRow = answering != null || quoting != null
+  const shapeOpen = useMemo(
+    () =>
+      composerOpenShape(
+        COLUMNS,
+        [quoteRow && "quote", hasImages && "media", "editor"],
+        voiceUp ? "voice voice voice send" : "plus . mic send"
+      ),
+    [quoteRow, hasImages, voiceUp]
+  )
 
   // The box is one assistant's (the page keys it by them): a send that
   // lands once it is gone — the owner switched assistants meanwhile — leaves
@@ -369,7 +436,6 @@ export function PersonalAgentComposer({
         pendingDraft.current = null
         writeDraft()
         setText("")
-        setWrapped(false)
       }
       if (lastSendWent.get(draftKey)) setAttachments([])
       setAwaiting(false)
@@ -389,11 +455,11 @@ export function PersonalAgentComposer({
   // the page reads whether this assistant's box is sending.
   const bot = agent.id
   useEffect(() => {
-    if (!busy) return
+    if (!locked) return
     const ui = usePersonalAgentUi.getState()
     ui.setComposerSending(bot, true)
     return () => ui.setComposerSending(bot, false)
-  }, [bot, busy])
+  }, [bot, locked])
   // The quote as the page has it now: one picked while a send is out is not
   // to be undone by that send's failure.
   const quotingNow = useRef(quoting)
@@ -403,38 +469,46 @@ export function PersonalAgentComposer({
   // Back to the line once it is unlocked, when it had the focus.
   const refocus = useRef(false)
   useEffect(() => {
-    if (sending || !refocus.current) return
+    if (locked || !refocus.current) return
     refocus.current = false
     editorRef.current?.focus()
-  }, [sending])
+  }, [locked])
 
-  const send = async () => {
-    if (!canSend || !editorRef.current) return
+  const submit = async (as: SendAs) => {
+    const editor = editorRef.current
+    if (blocked || !editor) return
+    // Read off the editor: a text dictated just now may not be drawn yet.
+    const body = editor.getText()
+    const files = embeddedBlocks()
+    if (
+      body.trim().length === 0 &&
+      attach.attachments.length === 0 &&
+      files.length === 0
+    )
+      return
     if (attach.hasUploadingImage || attach.intakePending) {
       toast.message(t("waitForUpload"))
       return
     }
-    const body = editorRef.current.getText()
     // The stored draft is what goes: should the box be gone when it lands,
     // that is what the send drops; a box opened again meanwhile restores it,
     // locked until then.
     writeDraft()
     const sentDraft = JSON.stringify(loadMessageInputDraftV2(draftKey))
-    const blocks = [...embeddedBlocks(), ...attach.imagePromptBlocks()]
+    const blocks = [...files, ...attach.imagePromptBlocks()]
     // What it went with: the box is locked meanwhile, so what is kept for
     // it when it goes is this.
     const sentAttachments = attach.attachments
-    // What this send settles, taken now — not read again from the page
-    // when it returns.
-    const sentAnswer = answering
-    const sentQuote = answering ? null : quoting
+    // What this send settles, taken when it was asked for — not read again
+    // from the page when it returns.
+    const sentAnswer = as.answer
+    const sentQuote = as.quote
     const requestId = ++lastRequest
     const ui = usePersonalAgentUi.getState()
     if (sentAnswer) {
       ui.setAnswerSending(bot, { itemId: sentAnswer.itemId, requestId })
     }
-    refocus.current =
-      containerRef.current?.contains(document.activeElement) ?? false
+    refocus.current = as.refocus
     setSending(true)
     outgoing.set(draftKey, new Set())
     lastSendWent.delete(draftKey)
@@ -470,7 +544,6 @@ export function PersonalAgentComposer({
       writeDraft()
       attach.clearAttachments()
       setText("")
-      setWrapped(false)
       if (sentQuote != null) onQuoteSent?.(sentQuote)
       onSent?.()
     } catch (e) {
@@ -506,6 +579,33 @@ export function PersonalAgentComposer({
     }
   }
 
+  // A send that waited for a dictated text is the box's as it is by then.
+  const latest = useRef({ blocked, submit })
+  useLayoutEffect(() => {
+    latest.current = { blocked, submit }
+  })
+  const send = () => {
+    if (blocked) return
+    const focused = document.activeElement
+    // Dictated to on a phone, the keyboard is likely down, and stays so.
+    const line =
+      dictating && phone
+        ? editorRef.current?.getEditor()?.view.dom
+        : containerRef.current
+    const as: SendAs = {
+      answer: answering,
+      quote: answering ? null : quoting,
+      refocus: line?.contains(focused) ?? false,
+    }
+    const waits = voice.interceptSend(() => {
+      if (latest.current.blocked) toast.warning(tVoice("toasts.notSent"))
+      else void latest.current.submit(as)
+    })
+    // The editor lets go of the focus while it is locked.
+    if (waits) refocus.current = as.refocus
+    else void submit(as)
+  }
+
   // Quoting focuses the line, ready to type the reply; answering too.
   useEffect(() => {
     if (quoting != null) editorRef.current?.focus()
@@ -533,22 +633,6 @@ export function PersonalAgentComposer({
     // Only a new draft puts it in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftN, hydrated])
-
-  // Open the box once the text wraps (the editor's own size changes with
-  // every wrap, and with the box's width); `onChange` closes it once the
-  // text is gone.
-  useEffect(() => {
-    if (!editorReady) return
-    const dom = editorRef.current?.getEditor()?.view.dom
-    if (!dom || typeof ResizeObserver === "undefined") return
-    // An empty document is one line (its placeholder takes no height), so
-    // only real lines open it — blank ones included.
-    const ro = new ResizeObserver(() => {
-      if (textWraps(dom)) setWrapped(true)
-    })
-    ro.observe(dom)
-    return () => ro.disconnect()
-  }, [editorReady])
 
   // Text scrolled past the editor's top or bottom edge fades out there.
   // Wired once the editor is there: TipTap remounts its scroller when the
@@ -598,39 +682,19 @@ export function PersonalAgentComposer({
     }
   }, [editorReady])
 
-  // The box's height eases to its content's. Measured, not animated with
-  // `interpolate-size` / `field-sizing`: WebKit (the macOS and Linux
-  // desktops) lacks them. First paint and an unchanged size write nothing.
-  const inner = useRef<HTMLDivElement | null>(null)
-  const [height, setHeight] = useState<number | null>(null)
-  const [eased, setEased] = useState(false)
-  useLayoutEffect(() => {
-    const el = inner.current
-    if (!el || typeof ResizeObserver === "undefined") return
-    let first = true
-    const ro = new ResizeObserver(() => {
-      const next = el.offsetHeight
-      setHeight((prev) => (prev === next ? prev : next))
-      if (first) {
-        first = false
-        requestAnimationFrame(() => setEased(true))
-      }
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
   const placeholder = readOnly
     ? t("readOnly")
-    : turn
-      ? t("placeholderBusy", { name: agentName })
-      : t("placeholder", { name: agentName })
+    : linkDown
+      ? tInput("writeWhileOffline")
+      : turn
+        ? t("placeholderBusy", { name: agentName })
+        : t("placeholder", { name: agentName })
 
   const buttonBase =
-    "inline-flex size-7.5 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+    "inline-flex size-8 shrink-0 items-center justify-center rounded-4xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
 
   return (
-    <div className="shrink-0 pt-1 pb-4">
+    <div data-bottom-dock="" className="shrink-0 pt-1 pb-4">
       <div className="mx-auto w-full chat-content-w px-4">
         <div
           ref={containerRef}
@@ -638,145 +702,160 @@ export function PersonalAgentComposer({
           {...attach.containerDragProps}
           data-open={open || undefined}
           className={cn(
-            // Round ends: half the one-line height (1.875rem buttons,
-            // 0.5rem padding, a 1px border), in rem so app zoom keeps them
-            // round. Border and surface as the conversation's own box: a
-            // border that stays visible over a workspace background image,
-            // and no fill there (the image shows through, as on the rest of
-            // the canvas). No shadow, and no ring on focus: the border takes
-            // the ring colour.
-            "pa-composer codeg-composer-chrome relative rounded-[calc(1.4375rem+1px)] border border-foreground/15 bg-background ws-transparent-bg transition-colors focus-within:border-ring",
+            // The conversation's box's measure (`ComposerFrame`): round
+            // ends, in rem so app zoom keeps them round. A border that stays
+            // visible over a workspace background image, and no fill there
+            // (the image shows through, as on the rest of the canvas). No
+            // shadow, and no ring on focus: the border takes the ring colour.
+            "pa-composer codeg-composer-pill codeg-composer-chrome relative border border-foreground/15 bg-background ws-transparent-bg transition-colors focus-within:border-ring",
+            COMPOSER_PILL_ROUND,
             readOnly && "opacity-60"
           )}
         >
-          {/* Bottom-anchored: while the height eases, what is cut is the top
-              of the text, never the buttons on the bottom row. */}
-          <div
-            className="flex flex-col justify-end overflow-hidden"
-            style={{
-              height: height ?? undefined,
-              transition:
-                eased && !reduced
-                  ? `height ${HEIGHT_MS}ms ease-out`
-                  : undefined,
-            }}
+          {/* 0.5rem in from the border and between the parts, the text
+              included (see `COMPOSER_FRAME_PAD`). */}
+          <ComposerFrame
+            open={open}
+            line={SHAPE_LINE}
+            expanded={shapeOpen}
+            className={COMPOSER_FRAME_PAD}
           >
-            {/* One grid for both shapes, so the editor never remounts (and
-                keeps its text, caret and focus) when the box opens. */}
-            <div
-              ref={inner}
-              // `shrink-0`: at its own height while the box eases around it,
-              // or it would measure the easing box and never grow. The
-              // buttons sit 0.5rem in from the border all round, and on one
-              // line the text starts as far from the "+" (the editor's own
-              // start padding: no gap between the columns).
-              className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center p-2"
-              style={{ gridTemplateAreas: open ? AREAS_OPEN : AREAS_LINE }}
-            >
+            {voiceUp ? null : (
               <div className="flex" style={{ gridArea: "plus" }}>
                 <ComposerAddMenu
                   attachOnly
-                  disabled={readOnly || busy}
+                  disabled={readOnly || locked}
                   attachments={attach}
-                  // `border-0`: the button's transparent border would clip
-                  // the fill a pixel short of the send button's on each side.
+                  // The glyph at the send button's arrow's size: the two are
+                  // drawn on the same 16px, 14px-wide grid.
                   triggerClassName={cn(
-                    "size-7.5 rounded-full border-0 text-foreground hover:text-foreground [&_svg]:size-4",
-                    PLUS_FILL
+                    "size-8 [&_svg]:size-4",
+                    COMPOSER_HOVER_PILL
                   )}
                 />
               </div>
-              {answering ? (
-                <div className="pb-1.5" style={{ gridArea: "quote" }}>
-                  <AnswerBar
-                    question={answering}
-                    onDismiss={() => {
-                      onClearAnswer?.()
-                      editorRef.current?.focus()
-                    }}
-                  />
-                </div>
-              ) : quoting != null ? (
-                <div className="pb-1.5" style={{ gridArea: "quote" }}>
-                  <QuoteBar
-                    targetId={quoting}
-                    onDismiss={() => {
-                      onClearQuote()
-                      // Back to the line, to go on typing.
-                      editorRef.current?.focus()
-                    }}
-                  />
-                </div>
-              ) : null}
-              {hasImages ? (
-                <div
-                  className="flex gap-2 overflow-x-auto px-1 pb-1.5"
-                  style={{ gridArea: "media" }}
-                >
-                  <ComposerImageThumbnails
-                    attachments={attach.imageAttachments}
-                    onRemove={attach.removeAttachment}
-                    disabled={busy}
-                  />
-                </div>
-              ) : null}
-              <div className="min-w-0" style={{ gridArea: "editor" }}>
-                <RichComposer
-                  ref={editorRef}
-                  defaultText=""
-                  placeholder={placeholder}
-                  ariaLabel={t("ariaLabel")}
-                  disabled={readOnly || busy}
-                  referenceSearch={referenceSearch}
-                  mentionUiLabels={uiLabels}
-                  tabLabels={groupLabels}
-                  mentionAnchorRef={containerRef}
-                  submitShortcut={shortcuts.send_message}
-                  newlineShortcut={shortcuts.newline_in_message}
-                  onChange={(next) => {
-                    setText(next)
-                    if (next.length === 0) setWrapped(false)
-                    noteDraft()
+            )}
+            {answering ? (
+              <div style={{ gridArea: "quote" }}>
+                <AnswerBar
+                  className={COMPOSER_BLOCK_INSET}
+                  question={answering}
+                  onDismiss={() => {
+                    onClearAnswer?.()
+                    editorRef.current?.focus()
                   }}
-                  onReady={() => setEditorReady(true)}
-                  onSubmit={() => void send()}
-                  onPasteFiles={attach.handlePasteFiles}
-                  onDropFiles={attach.handleEditorDrop}
-                  // The text's size and line: `.pa-composer` in globals.css.
-                  // No end padding: the strip kept for the scroll bar (10px,
-                  // globals.css) is the room before the send button. Half a
-                  // pixel more under the text than over it, the 0.5rem the
-                  // same: the glyphs sit a little low in their line (the
-                  // Chinese ones by up to 0.75px, a lowercase line more), so
-                  // on one line the text is centred on the buttons to the eye.
-                  className="max-h-[40vh] [&_.codeg-composer-scroll]:ps-2 [&_.codeg-composer-scroll]:pe-0 [&_.codeg-composer-scroll]:pt-[0.21875rem] [&_.codeg-composer-scroll]:pb-[0.28125rem]"
                 />
               </div>
-              <div className="flex" style={{ gridArea: "send" }}>
-                <button
-                  type="button"
-                  className={cn(
-                    buttonBase,
-                    canSend
-                      ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                      : "bg-primary/12 text-primary dark:bg-primary/20"
-                  )}
-                  disabled={!canSend}
-                  onClick={() => void send()}
-                  title={turn ? t("queue") : t("send")}
-                  aria-label={turn ? t("queue") : t("send")}
-                >
-                  {busy ? (
-                    <SyncedSpinner small className="size-4" />
-                  ) : (
-                    <ArrowUp className="size-4" />
-                  )}
-                </button>
+            ) : quoting != null ? (
+              <div style={{ gridArea: "quote" }}>
+                <QuoteBar
+                  className={COMPOSER_BLOCK_INSET}
+                  targetId={quoting}
+                  onDismiss={() => {
+                    onClearQuote()
+                    // Back to the line, to go on typing.
+                    editorRef.current?.focus()
+                  }}
+                />
               </div>
+            ) : null}
+            {hasImages ? (
+              <div
+                className={cn(
+                  "flex gap-2 overflow-x-auto",
+                  COMPOSER_BLOCK_INSET
+                )}
+                style={{ gridArea: "media" }}
+              >
+                <ComposerImageThumbnails
+                  attachments={attach.imageAttachments}
+                  onRemove={attach.removeAttachment}
+                  disabled={locked}
+                />
+              </div>
+            ) : null}
+            <div
+              className={cn("min-w-0", !open && COMPOSER_CELL_GAP)}
+              style={{ gridArea: "editor" }}
+            >
+              <RichComposer
+                ref={editorRef}
+                defaultText=""
+                placeholder={placeholder}
+                ariaLabel={t("ariaLabel")}
+                disabled={readOnly || locked}
+                referenceSearch={referenceSearch}
+                mentionUiLabels={uiLabels}
+                tabLabels={groupLabels}
+                mentionAnchorRef={containerRef}
+                submitShortcut={shortcuts.send_message}
+                newlineShortcut={shortcuts.newline_in_message}
+                onChange={(next) => {
+                  setText(next)
+                  noteDraft()
+                }}
+                onReady={() => setEditorReady(true)}
+                onSubmit={send}
+                // A phone has no pointer coming near the microphone first.
+                onFocus={phone ? voice.prewarm : undefined}
+                onPasteFiles={attach.handlePasteFiles}
+                onDropFiles={attach.handleEditorDrop}
+                // The text's line: `.codeg-composer-pill` in globals.css; its
+                // padding by the shape (see `ComposerFrame`'s measure).
+                className={cn(
+                  "max-h-[40vh]",
+                  open ? COMPOSER_TEXT_OPEN : COMPOSER_TEXT_LINE
+                )}
+              />
             </div>
-          </div>
+            {voiceUp ? (
+              <div className="min-w-0" style={{ gridArea: "voice" }}>
+                <VoiceBar voice={voice} textInset={COMPOSER_TEXT_INSET} />
+              </div>
+            ) : voice.visible ? (
+              <div
+                className={cn("flex", COMPOSER_CELL_GAP)}
+                style={{ gridArea: "mic" }}
+              >
+                <VoiceButton voice={voice} />
+              </div>
+            ) : null}
+            <div
+              className={cn(
+                "flex",
+                COMPOSER_CELL_GAP,
+                // Beside the bar's buttons, under its live text.
+                voiceUp && "self-end"
+              )}
+              style={{ gridArea: "send" }}
+            >
+              <button
+                type="button"
+                className={cn(
+                  buttonBase,
+                  canSend
+                    ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                    : "bg-primary/12 text-primary dark:bg-primary/20"
+                )}
+                disabled={!canSend}
+                // The caret stays in the text, as with the bar's buttons.
+                onMouseDown={
+                  dictating ? (event) => event.preventDefault() : undefined
+                }
+                onClick={send}
+                title={turn ? t("queue") : t("send")}
+                aria-label={turn ? t("queue") : t("send")}
+              >
+                {busy ? (
+                  <SyncedSpinner small className="size-4" />
+                ) : (
+                  <ArrowUp className="size-4" />
+                )}
+              </button>
+            </div>
+          </ComposerFrame>
           {attach.isDragActive ? (
-            <div className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center rounded-[1.1875rem] border border-dashed border-primary/50 bg-background/80 text-xs text-muted-foreground">
+            <div className="pointer-events-none absolute inset-1 z-20 flex items-center justify-center rounded-[calc(var(--radius)*2)] border border-dashed border-primary/50 bg-background/80 text-xs text-muted-foreground">
               {tInput("dropFilesToAttach")}
             </div>
           ) : null}

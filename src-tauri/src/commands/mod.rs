@@ -54,6 +54,9 @@ pub mod delegation;
 pub mod detached_tab_handoff;
 #[cfg(feature = "tauri-runtime")]
 pub mod detached_tab_hit;
+/// Direct access devices: each browser's own token, listed and removed
+/// (both runtimes; refused to a caller that came in through a relay).
+pub mod direct_devices;
 /// The settings page's "Experimental" group, "Experimental: Extensions"
 /// among it (both runtimes).
 pub mod experimental;
@@ -68,6 +71,7 @@ pub mod file_io;
 pub mod folder_commands;
 pub mod folder_links;
 pub use codeg_core::commands::folders;
+pub use codeg_acp::commands::inbox;
 pub use codeg_work::commands::forge;
 /// The `ui-render` skill and the agents it is enabled for (Skill Packs > UI).
 pub use codeg_harness::commands::generative_ui;
@@ -112,6 +116,9 @@ pub mod project_boot;
 pub mod project_trust_directories;
 pub mod question;
 pub mod quick_messages;
+/// Relay access: relays, pairing, paired devices (both runtimes; every
+/// command is refused to a caller that itself came in through a relay).
+pub mod relay;
 pub mod remote_mention;
 #[cfg(feature = "tauri-runtime")]
 pub mod remote_proxy;
@@ -133,6 +140,9 @@ pub use codeg_core::commands::token_usage;
 pub mod turn_window;
 pub mod usage_limits;
 pub mod version_control;
+pub mod voice;
+#[cfg(feature = "tauri-runtime")]
+pub mod voice_mic;
 #[cfg(feature = "tauri-runtime")]
 pub mod windows;
 pub use codeg_work::commands::work_task;

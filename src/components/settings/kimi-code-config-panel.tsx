@@ -219,8 +219,8 @@ export interface KimiManagedConfig {
   maxContextSize?: number
   vertexProject?: string
   vertexLocation?: string
-  /** `[models.<alias>].capabilities`. Absent means kimi allows everything and
-   * advertises no Thinking picker; present means only what it lists is allowed. */
+  /** `[models.<alias>].capabilities`. codeg always declares the input
+   * modalities, and `thinking`/`always_thinking` when reasoning is on. */
   capabilities?: string[]
   supportEfforts?: string[]
   defaultEffort?: string
@@ -293,7 +293,8 @@ export interface KimiDraft {
   vertexProject: string
   vertexLocation: string
   /** Declares a thinking capability, which is the gate on kimi advertising the
-   * composer's Thinking picker at all. Off ⇒ no `capabilities` key is written. */
+   * composer's Thinking picker at all. Off ⇒ only the input modalities are
+   * declared. */
   reasoningEnabled: boolean
   /** `always_thinking` rather than `thinking`: the picker loses its Off row. */
   alwaysThinking: boolean
@@ -700,8 +701,8 @@ export function KimiCodeConfigPanel({
       apiKey: meta.usesApiKey ? draft.apiKey : null,
       model: draft.model,
       maxContextSize: Number.parseInt(draft.maxContext, 10),
-      // Off sends `false` and no levels, so the backend omits `capabilities`
-      // entirely and kimi keeps its permissive default.
+      // Off sends `false` and no levels, so the backend declares only the
+      // input modalities.
       reasoningEnabled: draft.reasoningEnabled,
       alwaysThinking: draft.reasoningEnabled && draft.alwaysThinking,
       supportEfforts: draft.reasoningEnabled ? draft.supportEfforts : [],
@@ -782,8 +783,8 @@ export function KimiCodeConfigPanel({
             <span
               className={cn(
                 "inline-flex h-2 w-2 shrink-0 rounded-full",
-                status === "saved" && "bg-emerald-500",
-                status === "dirty" && "bg-amber-500",
+                status === "saved" && "bg-tone-success",
+                status === "dirty" && "bg-tone-warning",
                 status === "unconfigured" && "bg-muted-foreground/40"
               )}
             />
@@ -798,7 +799,7 @@ export function KimiCodeConfigPanel({
             </span>
           </div>
           {dirty && (
-            <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-3xs text-amber-700 dark:text-amber-400">
+            <span className="shrink-0 rounded bg-tone-warning/10 px-1.5 py-0.5 text-3xs text-tone-warning">
               {t("kimiCode.statusDirty")}
             </span>
           )}
@@ -833,7 +834,7 @@ export function KimiCodeConfigPanel({
         )}
 
         {overridingEnvKeys.length > 0 && (
-          <p className="flex items-start gap-1.5 text-2xs text-amber-700 dark:text-amber-400">
+          <p className="flex items-start gap-1.5 text-2xs text-tone-warning">
             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
             <span>
               {t("kimiCode.envOverrideWarning", {
@@ -844,7 +845,7 @@ export function KimiCodeConfigPanel({
         )}
 
         {providerModels.list && (
-          <p className="flex items-start gap-1.5 text-2xs text-emerald-700 dark:text-emerald-400">
+          <p className="flex items-start gap-1.5 text-2xs text-tone-success">
             <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0" />
             <span>
               {fetchedModels.length > 0
@@ -1108,7 +1109,7 @@ export function KimiCodeConfigPanel({
             </div>
 
             {modelUnlisted && (
-              <p className="flex items-start gap-1.5 text-2xs text-amber-700 dark:text-amber-400">
+              <p className="flex items-start gap-1.5 text-2xs text-tone-warning">
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                 <span>{t("kimiCode.modelNotInList")}</span>
               </p>
@@ -1324,7 +1325,7 @@ export function KimiCodeConfigPanel({
                 className="min-h-[8.75rem] font-mono text-2xs"
                 disabled={saving}
               />
-              <p className="flex items-start gap-1.5 text-2xs text-amber-700 dark:text-amber-400">
+              <p className="flex items-start gap-1.5 text-2xs text-tone-warning">
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
                 <span>{t("kimiCode.rawEditorWarning")}</span>
               </p>

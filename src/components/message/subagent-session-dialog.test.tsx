@@ -339,4 +339,16 @@ describe("SubagentSessionDialog", () => {
     expect(screen.getByText("newer session")).toBeInTheDocument()
     expect(screen.queryByText("stale session")).toBeNull()
   })
+
+  it("显示后端返回的读取失败详情", async () => {
+    mockGetConversation.mockRejectedValue({
+      code: "not_found",
+      message: "Not found",
+      detail: "conversation 019a1cf0 not found",
+    })
+    renderDialog({ open: true })
+    await act(async () => {})
+    expect(screen.getByText("conversation 019a1cf0 not found")).toBeVisible()
+    expect(screen.queryByText("[object Object]")).toBeNull()
+  })
 })

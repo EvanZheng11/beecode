@@ -4,6 +4,8 @@ BeeCode também oferece suporte ao [MiniMax Code](../agents/minimax-code.md), ao
 
 [Baixar BeeCode](https://github.com/EvanZheng11/beecode/releases/latest) · [Instalar o servidor](https://github.com/EvanZheng11/beecode/blob/main/install.sh)
 
+**Cliente móvel do Codeg** — instale o [app de iOS](https://apps.apple.com/app/codeg-client/id6785199071) ou o [APK do Android](https://github.com/spacering-net/codeg/releases?q=mobile-v2&expanded=true) e aponte-o para o **Serviço Web** do seu aplicativo de desktop ou para o seu próprio `codeg-server`: URL, token, pronto. Os passos de pareamento estão em [Aplicativos móveis](https://docs.codeg.app/getting-started/installation#mobile-apps).
+
 BeeCode é um espaço de trabalho para programar com agentes como Claude Code, Codex CLI, OpenCode, Gemini CLI e Pi.
 
 Você pode importar, pesquisar e retomar conversas, revisar chamadas de ferramentas e alterações de código, e organizar tarefas em worktrees Git separados. O espaço inclui editor, terminal, navegador e uma tela livre, além de configurações de modelos, serviços MCP e habilidades.

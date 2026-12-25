@@ -44,9 +44,9 @@ function ConnectionBlockingPromptsImpl({
   } = useAcpActions()
 
   const onRespondPermission = useCallback(
-    (requestId: string, optionId: string) => {
-      void respondPermission(connectionId, requestId, optionId)
-    },
+    // Handed back: the card waits on it and shows a failure inline.
+    (requestId: string, optionId: string) =>
+      respondPermission(connectionId, requestId, optionId),
     [connectionId, respondPermission]
   )
   const onAnswerAskQuestion = useCallback(

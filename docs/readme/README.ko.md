@@ -4,6 +4,8 @@
 
 [BeeCode 다운로드](https://github.com/EvanZheng11/beecode/releases/latest) · [서버 설치](https://github.com/EvanZheng11/beecode/blob/main/install.sh)
 
+**Codeg 모바일 클라이언트** — [iOS 앱](https://apps.apple.com/app/codeg-client/id6785199071) 또는 [Android APK](https://github.com/spacering-net/codeg/releases?q=mobile-v2&expanded=true)를 설치한 뒤 데스크톱 앱의 **웹 서비스**나 직접 운영하는 `codeg-server`를 가리키게 하세요: 주소와 토큰만 넣으면 끝입니다. 연결 절차는 [모바일 앱](https://docs.codeg.app/getting-started/installation#mobile-apps) 참고.
+
 BeeCode는 Claude Code, Codex CLI, OpenCode, Gemini CLI, Pi 등을 한 작업 공간에서 사용하는 다중 에이전트 코딩 도구입니다.
 
 기존 대화를 가져와 검색하고 이어서 작업할 수 있습니다. 도구 호출과 코드 변경을 확인하고, 작업 보드와 독립된 Git worktree로 업무를 나눌 수 있습니다. 편집기, 터미널, 브라우저, 캔버스를 제공하며 모델, MCP 서비스, 스킬도 관리합니다.

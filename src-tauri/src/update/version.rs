@@ -23,6 +23,11 @@ pub const UPDATE_MANIFEST_URL: &str =
 pub const RELEASE_DOWNLOAD_BASE: &str =
     "https://github.com/EvanZheng11/beecode/releases/latest/download";
 
+/// The release assets of one version, whatever the latest is by now.
+pub fn release_base(version: &str) -> String {
+    format!("https://github.com/EvanZheng11/beecode/releases/download/v{version}")
+}
+
 /// Short-timeout client for the small manifest fetch. Proxy env vars are
 /// sampled at build time, so `init_proxy_from_db` must run before the first
 /// request — both startup paths already do that.
@@ -154,5 +159,9 @@ mod tests {
     fn constants_target_the_fork_repo() {
         assert!(UPDATE_MANIFEST_URL.starts_with("https://github.com/EvanZheng11/beecode/"));
         assert!(RELEASE_DOWNLOAD_BASE.starts_with("https://github.com/EvanZheng11/beecode/"));
+        assert_eq!(
+            release_base("0.60.1"),
+            "https://github.com/EvanZheng11/beecode/releases/download/v0.60.1"
+        );
     }
 }

@@ -22,6 +22,7 @@ import type {
 import { extendPrefixFingerprint, FNV_SEED_HEX } from "@/lib/turn-window"
 import {
   resetConversationRuntimeStore,
+  sessionHoldsOnlyLiveReply,
   useConversationRuntimeStore,
   TAIL_TURNS_DEFAULT,
   OLDER_TURNS_PAGE_SIZE,
@@ -198,6 +199,76 @@ afterEach(() => {
 })
 
 describe("windowed fetch/refetch", () => {
+  it.each([true, false])(
+    "checks the draft stream when the reload lands (finished: %s)",
+    async (finished) => {
+      const draft = -CID
+      const getDraft = () =>
+        useConversationRuntimeStore.getState().byConversationId.get(draft)
+      actions().setDbConversationId(draft, CID)
+      actions().removeConversation(draft)
+      actions().setLiveMessage(
+        draft,
+        {
+          id: "m",
+          role: "assistant",
+          content: [{ type: "text", text: "turn-5" }],
+          startedAt: Date.parse(ts(5)),
+        },
+        true
+      )
+      expect(getDraft()?.syncState).toBe("idle")
+      expect(getDraft()?.dbConversationId).toBeNull()
+      actions().setDbConversationId(draft, CID)
+      // The running prompt may not have reached storage yet.
+      const detail = windowedDetail(
+        0,
+        finished
+          ? {}
+          : {
+              turns: FULL.slice(0, 4),
+              turns_total: 4,
+            }
+      )
+      mockGet.mockResolvedValueOnce(detail)
+      const load = actions().refetchDetail(draft, {
+        preserveLive: () => sessionHoldsOnlyLiveReply(getDraft()),
+      })
+      expect(getDraft()?.detailLoading).toBe(true)
+      expect(mockGet).toHaveBeenCalledWith(CID, {
+        tailTurns: TAIL_TURNS_DEFAULT,
+      })
+      if (finished) actions().completeTurn(draft)
+      await load
+      expect(session()).toBeUndefined()
+      expect(getDraft()?.detail).toBe(detail)
+      expect(getDraft()?.localTurns).toHaveLength(0)
+      expect(getDraft()?.liveMessage?.id).toBe(finished ? undefined : "m")
+    }
+  )
+
+  it("keeps only a reply with nothing sent from the view", () => {
+    const draft = -CID
+    const getDraft = () =>
+      useConversationRuntimeStore.getState().byConversationId.get(draft)
+    expect(sessionHoldsOnlyLiveReply(getDraft())).toBe(false)
+    actions().setLiveMessage(
+      draft,
+      {
+        id: "m",
+        role: "assistant",
+        content: [{ type: "text", text: "turn-5" }],
+        startedAt: Date.parse(ts(5)),
+      },
+      true
+    )
+    expect(sessionHoldsOnlyLiveReply(getDraft())).toBe(true)
+    // A turn sent from this view: the settled load owns its replacement.
+    actions().completeTurn(draft)
+    expect(getDraft()?.localTurns.length).toBeGreaterThan(0)
+    expect(sessionHoldsOnlyLiveReply(getDraft())).toBe(false)
+  })
+
   it("cold fetch requests the default tail window", async () => {
     seed({})
     mockGet.mockResolvedValue(windowedDetail(4))
@@ -1352,6 +1423,53 @@ describe("syncTurnMetadata transcript-lag polling", () => {
     await vi.advanceTimersByTimeAsync(40_000)
     expect(mockGet).toHaveBeenCalledTimes(3)
     expect(session()?.localTurns[3]?.completed_at).toBe(ts(9))
+  })
+
+  it("keeps reading for a stopped prompt that has no reply, then stops (#1576)", async () => {
+    vi.useFakeTimers()
+    // The turn before it is complete, so the newest reply asks for nothing.
+    seedBatch({
+      localTurns: [
+        liveTurns[0],
+        { ...liveTurns[1], usage, completed_at: ts(7) },
+        liveTurns[2],
+      ],
+    })
+    const withPrompt = windowedDetail(BOUNDARY, {
+      turns: [
+        parsed[0],
+        parsed[1],
+        {
+          ...parsed[2],
+          blocks: liveTurns[2].blocks,
+          agent_message_id: "uuid-stopped",
+        },
+      ],
+      turns_total: BOUNDARY + 3,
+    })
+    mockGet
+      .mockResolvedValueOnce(parseWindow(2))
+      .mockResolvedValueOnce(parseWindow(2))
+      .mockResolvedValue(withPrompt)
+    actions().syncTurnMetadata(CID)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(mockGet).toHaveBeenCalledTimes(3)
+    expect(session()?.localTurns[2]?.agent_message_id).toBe("uuid-stopped")
+  })
+
+  it("reads once for a stopped prompt of an agent that names no prompts", async () => {
+    vi.useFakeTimers()
+    seedBatch({
+      localTurns: [
+        liveTurns[0],
+        { ...liveTurns[1], usage, completed_at: ts(7) },
+        liveTurns[2],
+      ],
+    })
+    mockGet.mockResolvedValue(parseWindow(3))
+    actions().syncTurnMetadata(CID)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(mockGet).toHaveBeenCalledTimes(1)
   })
 
   it("cancelling stops the poll mid-schedule", async () => {

@@ -32,6 +32,7 @@ import type {
   GitHeadInfo,
   SidebarLayoutEntry,
 } from "@/lib/types"
+import { withLaterReadState } from "@/lib/conversation-read"
 import type { FolderThemeColor } from "@/lib/theme-presets"
 
 /**
@@ -59,6 +60,9 @@ export interface AppWorkspaceStoreState {
 
   conversations: DbConversationSummary[]
   conversationsLoading: boolean
+  /** The first fetch of `conversations` has finished (either way): before
+   * it, an empty list means "not known yet", not "none". */
+  conversationsHydrated: boolean
   conversationsError: string | null
 
   /**
@@ -86,6 +90,16 @@ export interface AppWorkspaceStoreState {
    */
   activeFolderId: number | null
 
+  /**
+   * Shows what this device kept from the last time (`mobile-snapshot`) until
+   * the server's own arrives. Nothing is marked hydrated or loaded for it:
+   * whatever prunes by these lists goes on waiting for the real ones.
+   */
+  restoreLists: (kept: {
+    conversations: DbConversationSummary[]
+    folders: FolderDetail[]
+    allFolders: FolderDetail[]
+  }) => void
   fetchFolders: () => Promise<void>
   refreshConversations: () => Promise<void>
   /**
@@ -100,6 +114,9 @@ export interface AppWorkspaceStoreState {
       Pick<DbConversationSummary, "status" | "title" | "pinned_at" | "tag_ids">
     >
   ) => void
+  /** The read watermark moved (a `read` change): patch `read_through_at`
+   *  forward only, without touching `updated_at` — reading is not activity. */
+  applyConversationRead: (id: number, readThroughAt: number) => void
   applyConversationUpsert: (summary: DbConversationSummary) => void
   applyConversationRemove: (id: number) => void
   getBranch: (folderId: number) => string | null | undefined
@@ -334,12 +351,23 @@ export const useAppWorkspaceStore = create<AppWorkspaceStoreState>()(
 
     conversations: [],
     conversationsLoading: true,
+    conversationsHydrated: false,
     conversationsError: null,
 
     branches: new Map(),
     gitHeads: new Map(),
     stats: null,
     activeFolderId: null,
+
+    restoreLists: ({ conversations, folders, allFolders }) => {
+      const state = get()
+      if (!state.conversationsHydrated && state.conversations.length === 0) {
+        set(withConversations(conversations))
+      }
+      if (!state.foldersHydrated && state.allFolders.length === 0) {
+        set({ folders, allFolders })
+      }
+    },
 
     fetchFolders: async () => {
       set({ foldersLoading: true })
@@ -403,15 +431,38 @@ export const useAppWorkspaceStore = create<AppWorkspaceStoreState>()(
       set({ conversationsLoading: true })
       try {
         const list = await listAllConversations()
-        set({ ...withConversations(list), conversationsError: null })
+        // Fetched before it lands: a `read` change (or an upsert) applied in
+        // between may be newer than the list — read state never moves back.
+        const held = new Map(get().conversations.map((c) => [c.id, c]))
+        const merged = list.map((row) => {
+          const prev = held.get(row.id)
+          return prev ? withLaterReadState(prev, row) : row
+        })
+        set({ ...withConversations(merged), conversationsError: null })
       } catch (err) {
         set({ conversationsError: toErrorMessage(err) })
       } finally {
-        set({ conversationsLoading: false })
+        set({ conversationsLoading: false, conversationsHydrated: true })
       }
     },
 
     getFolder: (id) => get().allFolders.find((f) => f.id === id),
+
+    applyConversationRead: (id, readThroughAt) => {
+      const prev = get().conversations
+      const idx = prev.findIndex((c) => c.id === id)
+      if (idx < 0) return
+      const cur = prev[idx]
+      // Forward only: a read change that arrives after a newer one, or after
+      // a full refresh already carried it, changes nothing.
+      if (cur.read_through_at != null && cur.read_through_at >= readThroughAt) {
+        return
+      }
+      const next = prev.slice()
+      next[idx] = { ...cur, read_through_at: readThroughAt }
+      // In place, not a stat input: `stats` stays (see below).
+      set({ conversations: next })
+    },
 
     updateConversationLocal: (id, patch) => {
       const prev = get().conversations
@@ -470,7 +521,9 @@ export const useAppWorkspaceStore = create<AppWorkspaceStoreState>()(
         return
       }
       const next = prev.slice()
-      next[idx] = summary
+      // Fetched when it was emitted, so it may be older than a `read` change
+      // already applied: read state never moves back.
+      next[idx] = withLaterReadState(prev[idx], summary)
       set(withConversations(next))
     },
 

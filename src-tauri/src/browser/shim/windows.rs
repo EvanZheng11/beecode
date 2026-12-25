@@ -44,7 +44,6 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Settings2, ICoreWebView2_28, ICoreWebView2_4,
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
     COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
-    COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
     COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS,
     COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
     COREWEBVIEW2_PHYSICAL_KEY_STATUS,
@@ -68,7 +67,12 @@ use webview2_com::{
 };
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetWindowRgnBox, SetWindowRgn,
+    RGN_ERROR, RGN_OR,
+};
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
@@ -77,12 +81,13 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, SetWindowPos, SIZE_MINIMIZED, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
-    WM_ENTERSIZEMOVE, WM_MOVE, WM_MOVING, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE,
+    WM_MOVE, WM_MOVING, WM_NCDESTROY, WM_SIZE,
 };
 
 use super::super::agent::PointerButton;
 use super::super::channel::MessageSink;
 use super::super::console;
+use super::super::corners::{self, Rounding};
 use super::super::hooks::LoadFailure;
 use super::super::profile;
 use super::super::surface::{PointerFailure, PointerGesture};
@@ -197,6 +202,9 @@ thread_local! {
     // Wry 不会为子 WebView 监听顶层窗口的位置变化。
     static MOVED_CONTROLLERS: RefCell<HashMap<usize, (HWND, ICoreWebView2Controller)>> =
         RefCell::new(HashMap::new());
+    /// The window region `round_corners` last left on each surface's host
+    /// window, by the same key and forgotten with the state. Main thread only.
+    static REGIONS: RefCell<HashMap<usize, AppliedRegion>> = RefCell::new(HashMap::new());
 }
 
 /// The state of a webview, cloned out so no borrow of the map is held while a
@@ -1489,6 +1497,7 @@ pub fn forget_navigation_delegate(webview: &wry::WebView) {
     let moved = MOVED_CONTROLLERS.with(|controllers| controllers.borrow_mut().remove(&key));
     drop(moved);
     STATES.with(|states| states.borrow_mut().remove(&key));
+    REGIONS.with(|regions| regions.borrow_mut().remove(&key));
 }
 
 /// Hook `window.close()`. WebView2 raises `WindowCloseRequested` when the
@@ -1743,6 +1752,120 @@ fn classify_web_error(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> Option<BrowserEr
     Some(BrowserErrorKind::Failed)
 }
 
+/// What [`round_corners`] last left on a surface's host window: which window
+/// (its handle's value) and the region it has, `None` for none.
+#[derive(PartialEq)]
+struct AppliedRegion {
+    host: usize,
+    plan: Option<corners::RegionPlan>,
+}
+
+/// Round the surface's corners named by `rounding` (`None` = square them all)
+/// with a window region on the window wry hosts the engine in — the
+/// controller's parent, which is also what wry moves and sizes for a tab's
+/// bounds. The engine's own window is a child of it, and a child is clipped to
+/// its parent's region.
+///
+/// A region is in the window's device pixels and is sized to it, so this runs
+/// after every move (`surface_child::set_webview_bounds`): the size is read
+/// back from the window rather than recomputed, and the radius is scaled by the
+/// window's DPI — the bounds and the radius arrive in logical pixels. Most of
+/// those calls are moves (a divider dragged, a sidebar sliding: one a frame)
+/// that leave the size, the DPI and the corners as they were, so the region
+/// the window was last given is remembered and only a different one is
+/// built and set — setting one repaints the whole window.
+pub fn round_corners(webview: &wry::WebView, rounding: Option<Rounding>) {
+    let controller = WebViewExtWindows::controller(webview);
+    let mut host = HWND::default();
+    // SAFETY: main thread, live controller.
+    if unsafe { controller.ParentWindow(&mut host) }.is_err() || host.is_invalid() {
+        return;
+    }
+    let mut client = RECT::default();
+    // SAFETY: main thread; `host` is wry's window, alive with the webview.
+    if unsafe { GetClientRect(host, &mut client) }.is_err() {
+        return;
+    }
+    // SAFETY: as above. 0 = the call failed; read as 96 DPI (scale 1).
+    let dpi = unsafe { GetDpiForWindow(host) };
+    let scale = if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 };
+    let wanted = AppliedRegion {
+        host: host.0 as usize,
+        plan: corners::region_plan(
+            rounding,
+            client.right - client.left,
+            client.bottom - client.top,
+            scale,
+        ),
+    };
+    let key = webview_pointer(webview);
+    if REGIONS.with(|regions| regions.borrow().get(&key) == Some(&wanted)) {
+        return;
+    }
+    // No borrow held across the call: setting a region sends the window
+    // messages synchronously.
+    let applied = set_window_region(host, wanted.plan.as_ref());
+    REGIONS.with(|regions| {
+        let mut regions = regions.borrow_mut();
+        if applied {
+            regions.insert(key, wanted);
+        } else {
+            // Unknown now: the next call tries again.
+            regions.remove(&key);
+        }
+    });
+}
+
+/// Give `host` the region `plan` describes (`None` = none, the whole window);
+/// `true` when the window has it now. Main thread only, with `host` the live
+/// window of [`round_corners`].
+fn set_window_region(host: HWND, plan: Option<&corners::RegionPlan>) -> bool {
+    // SAFETY: main thread, live window (above). GDI regions created and
+    // combined here and handed to the window, which owns one once
+    // `SetWindowRgn` takes it (it must not be deleted after that); every
+    // region the window did not take is deleted here.
+    unsafe {
+        let Some(plan) = plan else {
+            // No region: the whole window. Only when it has one, so a square
+            // tab (most of them) is not repainted for nothing; nothing to
+            // free — the window deletes the region it had.
+            let mut had = RECT::default();
+            if GetWindowRgnBox(host, &mut had) != RGN_ERROR {
+                return SetWindowRgn(host, None, true) != 0;
+            }
+            return true;
+        };
+        // `CreateRoundRectRgn` leaves out its right and bottom edges, so the
+        // full window needs one past each.
+        let region = CreateRoundRectRgn(
+            0,
+            0,
+            plan.width + 1,
+            plan.height + 1,
+            plan.diameter,
+            plan.diameter,
+        );
+        if region.is_invalid() {
+            return false;
+        }
+        for &[left, top, right, bottom] in &plan.square_patches {
+            let patch = CreateRectRgn(left, top, right, bottom);
+            if patch.is_invalid() {
+                continue;
+            }
+            if CombineRgn(Some(region), Some(region), Some(patch), RGN_OR) == RGN_ERROR {
+                tracing::debug!("[browser] a square corner was not patched back");
+            }
+            let _ = DeleteObject(patch.into());
+        }
+        if SetWindowRgn(host, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+            return false;
+        }
+        true
+    }
+}
+
 /// Subclass id of the hook below. A subclass is named by (procedure, id) and
 /// the procedure is this file's alone, so the number only has to stay put.
 const RESIZE_HOOK_ID: usize = 0xC0DE;
@@ -1751,7 +1874,9 @@ const RESIZE_HOOK_ID: usize = 0xC0DE;
 ///
 /// A window's own webview is kept fitted to the window by a subclass wry puts
 /// on the window: `WM_SIZE` → `ICoreWebView2Controller::SetBounds`, plus the
-/// focus and position notices the engine has no other way to hear about. wry
+/// position notices the engine has no other way to hear about. (It also passes
+/// the keyboard focus on, which `crate::webview_focus` does for every window
+/// of ours, with a hook wry cannot remove either.) wry
 /// installs it for the webview that IS the window's content and for no other
 /// — but it removes it whenever ANY webview whose parent is that window is
 /// dropped, child webviews included: `impl Drop for InnerWebView` detaches
@@ -1874,12 +1999,6 @@ unsafe extern "system" fn resize_hook_proc(
                     );
                 }
             }
-        }
-        // The window took the keyboard itself: the page is what should have
-        // it. (A tab with focus keeps it — focus is on ITS window then, and
-        // this message is for a window that has none of its own.)
-        WM_SETFOCUS | WM_ENTERSIZEMOVE => {
-            let _ = (*controller).MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
         // Everything the engine places in screen coordinates — a select
         // dropdown, the IME candidates — is placed from where it last heard

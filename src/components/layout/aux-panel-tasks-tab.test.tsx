@@ -31,7 +31,8 @@ const scene = vi.hoisted(() => ({
 const view = {
   tasks: [] as WorkTask[],
   loading: false,
-  refetch: vi.fn(async () => {}),
+  refreshTasks: vi.fn(),
+  addTask: vi.fn(),
   viewMode: "board" as "board" | "list",
 }
 
@@ -516,6 +517,13 @@ describe("TasksAuxTab", () => {
     scene.conversations = []
     mount()
     expect(screen.getByText(enMessages.Tasks.empty)).toBeInTheDocument()
+  })
+
+  it("keeps its actions in its own band", () => {
+    mount()
+    expect(
+      screen.getByRole("button", { name: "New task" }).parentElement
+    ).toContainElement(screen.getByRole("textbox", { name: "Search tasks" }))
   })
 })
 

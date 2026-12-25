@@ -113,7 +113,7 @@ export function ModelProviderSettings() {
       </section>
 
       <section className="mx-auto mt-4 w-full max-w-[80rem] space-y-2 px-4 pb-4 md:px-6 md:pb-6">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <Select
             value={filter ?? "__all__"}
             onValueChange={(v) =>
@@ -121,7 +121,7 @@ export function ModelProviderSettings() {
             }
           >
             <SelectTrigger
-              className="h-8 w-52 text-xs"
+              className="h-8 w-full text-xs sm:w-52"
               aria-label={t("filterByProtocol")}
             >
               <SelectValue />
@@ -137,7 +137,7 @@ export function ModelProviderSettings() {
           </Select>
           <Button
             size="sm"
-            className="h-8 text-xs"
+            className="h-8 self-end text-xs sm:self-auto"
             onClick={() => {
               setEditTarget(null)
               setDialogOpen(true)
@@ -178,24 +178,35 @@ export function ModelProviderSettings() {
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1">
+                      {/* Narrow or touch, where there is no hover to show
+                          it, each endpoint's URL is spelled out on a line of
+                          its own beside its format. */}
+                      <div className="flex flex-wrap items-center gap-1 max-sm:flex-col max-sm:items-start pointer-coarse:flex-col pointer-coarse:items-start">
                         {p.endpoints.map((e) => (
-                          <Tooltip key={e.protocol}>
-                            <TooltipTrigger asChild>
-                              <Badge
-                                variant="secondary"
-                                className="px-1.5 py-0 text-3xs"
-                              >
-                                {t(`protocols.${e.protocol}`)}
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent className="font-mono">
+                          <span
+                            key={e.protocol}
+                            className="inline-flex min-w-0 max-w-full items-center gap-1.5"
+                          >
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge
+                                  variant="secondary"
+                                  className="px-1.5 py-0 text-3xs"
+                                >
+                                  {t(`protocols.${e.protocol}`)}
+                                </Badge>
+                              </TooltipTrigger>
+                              <TooltipContent className="font-mono">
+                                {e.baseUrl}
+                              </TooltipContent>
+                            </Tooltip>
+                            <span className="hidden min-w-0 truncate font-mono text-2xs text-muted-foreground max-sm:inline pointer-coarse:inline">
                               {e.baseUrl}
-                            </TooltipContent>
-                          </Tooltip>
+                            </span>
+                          </span>
                         ))}
                         {p.bound_agents.length > 0 && (
-                          <span className="ml-1 flex items-center gap-1 text-2xs text-muted-foreground">
+                          <span className="ml-1 flex items-center gap-1 text-2xs text-muted-foreground max-sm:ml-0 pointer-coarse:ml-0">
                             {t("usedBy")}
                             {p.bound_agents.map((b) => (
                               <Tooltip key={b.agentType}>
@@ -220,7 +231,7 @@ export function ModelProviderSettings() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        className="h-7 w-7"
+                        className="h-7 w-7 pointer-coarse:size-10"
                         onClick={() => {
                           setEditTarget(p)
                           setDialogOpen(true)
@@ -232,7 +243,7 @@ export function ModelProviderSettings() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        className="h-7 w-7 text-destructive"
+                        className="h-7 w-7 text-destructive pointer-coarse:size-10"
                         onClick={() => setDeleteTarget(p)}
                         aria-label={t("delete")}
                       >

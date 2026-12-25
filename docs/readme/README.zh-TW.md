@@ -4,6 +4,8 @@
 
 [下載 BeeCode](https://github.com/EvanZheng11/beecode/releases/latest) · [伺服器安裝腳本](https://github.com/EvanZheng11/beecode/blob/main/install.sh)
 
+**上游 Codeg 行動用戶端** — 安裝 [iOS 應用](https://apps.apple.com/app/codeg-client/id6785199071) 或 [Android APK](https://github.com/spacering-net/codeg/releases?q=mobile-v2&expanded=true)，再把它指向桌面應用的 **Web 服務**或你自己的 `codeg-server`：填位址、填權杖，完成。配對步驟見 [行動應用](https://docs.codeg.app/zh/getting-started/installation#mobile-apps)。
+
 BeeCode 是多智慧體程式開發工作台，將 Claude Code、Codex CLI、OpenCode、Gemini CLI、Pi 等工具整合在同一個工作區。
 
 你可以匯入並搜尋既有對話、繼續工作階段、查看工具呼叫與程式差異，也可以透過任務看板與獨立 Git worktree 安排協作。在工作區中可使用檔案編輯器、終端機、瀏覽器和畫布，並管理模型、MCP 服務與技能。

@@ -49,7 +49,7 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
   const tActivity = useTranslations("Folder.chat.activity")
   const tBg = useTranslations("Folder.chat.backgroundTasks")
   const statusText = useStatusText()
-  const { renderNested, pinnedOnly } = useActivityRender()
+  const { renderNested } = useActivityRender()
   const m = useAgentCallModel(step.part)
   const live = m.isRunning || m.isLiveBackgroundLaunch || m.outcomeBackground
   const failed = m.isError || m.backgroundFailed || m.outcomeError != null
@@ -158,8 +158,6 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
   const promptLine = prompt?.replace(/\s+/g, " ") ?? null
   const { ref: promptRef, truncated: promptCut } =
     useTruncation<HTMLSpanElement>(promptLine)
-
-  if (pinnedOnly && !live) return null
 
   return (
     <>

@@ -59,6 +59,7 @@
       "system": "系統",
       "chat_channels": "訊息頻道",
       "web_service": "Web 服務",
+      "remote_access": "遠端存取",
       "model_providers": "模型供應商",
       "experts": "專家",
       "science": "科學研究",
@@ -68,6 +69,7 @@
       "browser": "瀏覽器操作",
       "computer_use": "電腦操作",
       "quick_messages": "快捷訊息",
+      "voice": "語音輸入",
       "logs": "執行日誌",
       "monitoring": "監控"
     }
@@ -190,6 +192,15 @@
       "sectionDescription": "新會話頁面輸入框上方顯示的「程式開發 / 日常辦公」快捷卡片區域。",
       "showQuickActions": "在新會話頁面顯示"
     },
+    "islandGap": {
+      "sectionTitle": "島嶼間距",
+      "sectionDescription": "工作區裡對話、檔案、終端機等面板之間的間距。",
+      "options": {
+        "compact": "緊湊",
+        "medium": "適中",
+        "roomy": "寬鬆"
+      }
+    },
     "chatAnimations": {
       "sectionTitle": "聊天區域動畫",
       "sectionDescription": "對話區域內的摺疊/展開、工具呼叫、工作狀態等動畫，以及平滑捲動。關閉後介面會立即更新、不再有過渡動畫；載入轉圈圖示仍會旋轉。",
@@ -258,7 +269,7 @@
   "SystemSettings": {
     "loading": "載入中...",
     "sectionTitle": "系統管理",
-    "sectionDescription": "管理應用程式升級、開機自動啟動、網路代理與語言偏好。",
+    "sectionDescription": "管理 SpaceRing 帳號、應用程式升級、開機自動啟動、網路代理與語言偏好。",
     "autostartTitle": "開機自動啟動",
     "autostartDescription": "登入這台電腦後自動啟動，不必每次手動開啟。",
     "autostartSaveFailed": "開機自動啟動設定儲存失敗：{message}",
@@ -551,6 +562,10 @@
       "newline_in_message": {
         "title": "訊息換行",
         "description": "在輸入框中插入換行符"
+      },
+      "voice_input": {
+        "title": "語音輸入",
+        "description": "對著訊息輸入框說話：按住說話，或按一下開始、再按一下結束"
       },
       "toggle_custom_style": {
         "title": "停用/恢復自訂樣式",
@@ -1138,7 +1153,7 @@
       "saveRawConfig": "儲存檔案"
     },
     "antigravity": {
-      "configDescription": "Antigravity 的登入由 Antigravity CLI 自行管理。codeg 會直接啟動 `agy acp`，這裡只決定它使用哪種方式認證：Google 帳號沿用 CLI 已快取的登入（本機沒有瀏覽器時請使用下方的免瀏覽器登入），API Key 方式則讀取下方填寫的憑證。模型與工作階段模式不在這裡：Antigravity 會透過 ACP 回報它們，由輸入框的選擇器按工作階段管理。",
+      "configDescription": "Antigravity 的登入由 Antigravity CLI 自行管理。BeeCode 會直接啟動 `agy acp`，這裡只決定它使用哪種方式認證：Google 帳號沿用 CLI 已快取的登入（本機沒有瀏覽器時請使用下方的免瀏覽器登入），API Key 方式則讀取下方填寫的憑證。模型與工作階段模式不在這裡：Antigravity 會透過 ACP 回報它們，由輸入框的選擇器按工作階段管理。",
       "methodLabel": "認證方式",
       "sourceLabel": "模型來源",
       "sourceGoogle": "Google 登入或 Google API key",
@@ -1177,7 +1192,9 @@
       "gcpLocationLabel": "GCP 区域",
       "missingGeminiApiKey": "请填写 Gemini API Key，或改用其他认证方式 —— 否则会话无法启动。",
       "missingAgentPlatformConfig": "请填写 API Key，或同时填写项目与区域 —— 二者缺一不可，否则会话无法启动。",
-      "settingsFileHint": "Antigravity CLI 自己的設定檔（僅供參考，BeeCode 不會改寫此檔案）。",
+      "settingsFileHint": "Antigravity CLI 自己的設定檔，BeeCode 只寫入其中的 AI 點數設定。",
+      "aiCreditsLabel": "使用 AI 點數",
+      "aiCreditsHint": "方案額度用完後，使用帳號裡已有的 AI 點數繼續，會消耗點數。適用於 Google AI Pro、Ultra 個人方案。終端機裡的 `agy` 也使用這個設定。",
       "save": "保存",
       "account": {
         "title": "目前帳號",
@@ -1191,6 +1208,16 @@
         "quotaUnknown": "暫時無法取得額度",
         "reset": "重設時間：{time}"
       },
+      "permissionsTitle": "權限",
+      "permissionModeLabel": "權限模式",
+      "permissionModeDefault": "遵循工作階段模式（預設）",
+      "permissionModeTurbo": "Turbo（--dangerously-skip-permissions）",
+      "permissionModeDefaultHint": "以預設參數啟動 `agy acp`，由輸入框的工作階段模式（default / accept-edits / auto / plan）與權限規則控制工具審核。",
+      "permissionModeTurboHint": "以 `agy acp --dangerously-skip-permissions` 啟動工作階段：自動核准所有工具權限請求、不再彈出確認（明確的 deny 規則與系統封鎖清單仍然有效）。對新工作階段生效。",
+      "sandboxLabel": "終端機沙箱",
+      "sandboxHint": "以 `agy acp --sandbox` 啟動：智慧體執行的終端機指令受 CLI 沙箱限制。對新工作階段生效。",
+      "telemetryTitle": "停用遙測",
+      "telemetryHint": "以 `agy acp --disable-telemetry` 啟動，CLI 不再回報使用遙測。對新工作階段生效。",
       "headless": {
         "title": "在沒有瀏覽器的機器上登入",
         "description": "Antigravity CLI 會列印一個 Google 登入連結並等待授權碼。此流程不需本機安裝瀏覽器：將連結拿到任意裝置上開啟並授權，再把授權碼（或跳轉後的完整網址）貼回這裡即可。這裡登入的是個人 Google 帳號；若要使用 Gemini Enterprise 方案，請在本機終端機執行 agy login --no-browser，並在那裡選擇方案。",
@@ -1228,17 +1255,7 @@
       "tempReclaimConfirmTitle": "刪除選取的 {count} 項？",
       "tempReclaimConfirmBody": "將永久刪除 {size}。系統暫存目錄與其他應用共用，確認前請先核對每條路徑；仍在使用中的項目會被略過。",
       "tempReclaimConfirmAction": "刪除",
-      "tempReclaimCancel": "取消",
-      "permissionsTitle": "權限",
-      "permissionModeLabel": "權限模式",
-      "permissionModeDefault": "遵循工作階段模式（預設）",
-      "permissionModeTurbo": "Turbo（--dangerously-skip-permissions）",
-      "permissionModeDefaultHint": "以預設參數啟動 `agy acp`，由輸入框的工作階段模式（default / accept-edits / auto / plan）與權限規則控制工具審核。",
-      "permissionModeTurboHint": "以 `agy acp --dangerously-skip-permissions` 啟動工作階段：自動核准所有工具權限請求、不再彈出確認（明確的 deny 規則與系統封鎖清單仍然有效）。對新工作階段生效。",
-      "sandboxLabel": "終端機沙箱",
-      "sandboxHint": "以 `agy acp --sandbox` 啟動：智慧體執行的終端機指令受 CLI 沙箱限制。對新工作階段生效。",
-      "telemetryTitle": "停用遙測",
-      "telemetryHint": "以 `agy acp --disable-telemetry` 啟動，CLI 不再回報使用遙測。對新工作階段生效。"
+      "tempReclaimCancel": "取消"
     },
     "kiro": {
       "configManagement": "設定管理",
@@ -1301,8 +1318,11 @@
       "enableDefaultModeRequestUserInput": "預設模式下允許提問",
       "enableDefaultModeRequestUserInputAria": "允許 Codex 在預設模式下提問",
       "enableDefaultModeRequestUserInputHint": "開發中功能：允許 codex 在 Plan 模式之外向你提問。",
+      "suppressUnstableFeaturesWarning": "隱藏開發中功能警告",
+      "suppressUnstableFeaturesWarningAria": "隱藏 Codex 開發中功能警告",
+      "suppressUnstableFeaturesWarningHint": "隱藏 codex 連線時的「Under-development features enabled」提示。",
       "sandboxGroupTitle": "沙箱與審批",
-      "sandboxGroupHint": "執行緒預設值，寫入全域 ~/.codex/config.toml，codex CLI 與 IDE 共用。只作用於 codex 自行發起的回合（/goal、/review、/compact），一般對話使用輸入框的預設。重開工作階段生效。",
+      "sandboxGroupHint": "執行緒預設值，寫入全域 ~/.codex/config.toml，codex CLI 與 IDE 共用。一般對話使用輸入框的預設，codex-acp 2.17.0 起 /goal 也是；2.16.1 起其中「Workspace access」與「Auto review」會沿用這裡設的額外可寫目錄和網路存取。重開工作階段生效。",
       "sandboxShadowedWarning": "config.toml 設定了 default_permissions，codex 會改用該權限設定檔並忽略 sandbox_mode。刪除 default_permissions 後，下方選項才會生效。",
       "sandboxPermissionsTableWarning": "config.toml 有 [permissions] 設定檔卻沒有 default_permissions，codex 無法啟動。請在下方原始編輯器設定 default_permissions。",
       "approvalPolicyLabel": "審批策略",
@@ -1325,7 +1345,7 @@
       "sandboxMode_danger-full-access": "完全開放（無沙箱）",
       "sandboxModeReadOnlyAcpWarning": "codex-acp 1.7–1.13 沒有唯讀沙箱：在這些轉接器版本上，無論這裡怎麼選，BeeCode 工作階段都以可寫工作區執行，但每一次越權仍會交給你審批。codex-acp 2.0 已恢復唯讀沙箱，若裝的是舊版轉接器請升級。codex CLI 和 IDE 工作階段始終遵守唯讀。",
       "sandboxModeHint": "在 Windows 上，未開啟 codex 的實驗性 Windows 沙箱時，可寫工作區會被降級為唯讀。",
-      "sandboxModeSeedsPresetHint": "BeeCode 還會用它推導工作階段的初始審批預設，因此與審批策略不同，它對一般提問同樣生效。唯讀從「Read-only」開始。審批策略為 never 時，完全存取從「Full access」開始，可寫工作區從「Auto review」開始——由模型先篩一遍越權請求，只把它判定為不安全的轉給你。審批策略為其他值時，可寫工作區與完全存取在 codex-acp 2.0 及以上從「Workspace access」開始，每一次越權都交給你審批；在更舊的轉接器上從「Auto review」開始。未設定時沿用轉接器預設的「Auto review」。輸入框中選擇的預設始終覆蓋它。",
+      "sandboxModeSeedsPresetHint": "同時決定工作階段的初始審批預設，因此也影響一般對話：唯讀 →「Read-only」。審批策略為 never 時：完全存取 →「Full access」，可寫工作區 →「Auto review」（由模型篩選，只轉給你它判定不安全的越權）。其他策略下兩者 →「Workspace access」（每次越權都交你審批；codex-acp 2.0 之前為「Auto review」）。未設定 sandbox_mode →「Auto review」；codex-acp 2.16.1 起改為 codex 為工作區解析出的權限（專案的 .codex/config.toml 也可設定），都沒設則「Auto review」。輸入框的預設始終優先。",
       "writableRootsLabel": "額外可寫目錄",
       "writableRootsHint": "每行一個絕對路徑，作為工作目錄之外的額外可寫位置。",
       "sandboxRootsRelativeError": "必須是絕對路徑 — codex 會把相對路徑解析到 ~/.codex 底下：{path}",
@@ -1350,10 +1370,7 @@
       "loginSaveFailed": "登入成功但配置儲存失敗",
       "apiUrlLabel": "API 位址",
       "apiKeyLabel": "API 金鑰",
-      "managedKeysHint": "BeeCode 發布模型清單期間，這裡的 model_catalog_json 與根鍵 model 由 BeeCode 管理，請在上方的模型清單中修改。",
-      "suppressUnstableFeaturesWarning": "隱藏開發中功能警告",
-      "suppressUnstableFeaturesWarningAria": "隱藏 Codex 開發中功能警告",
-      "suppressUnstableFeaturesWarningHint": "隱藏 codex 連線時的「Under-development features enabled」提示。"
+      "managedKeysHint": "BeeCode 發布模型清單期間，這裡的 model_catalog_json 與根鍵 model 由 BeeCode 管理，請在上方的模型清單中修改。"
     },
     "gemini": {
       "authConfig": "Gemini 認證配置",
@@ -2110,7 +2127,7 @@
     "tokenPlaceholder": "Access Token",
     "connect": "連接",
     "connecting": "連接中...",
-    "helpText": "Token 可在桌面端 設定 → Web 服務 中取得",
+    "helpText": "Token 可在桌面端 設定 → 遠端存取 → 直接存取 中取得",
     "invalidToken": "Token 無效，請檢查後重試",
     "connectionFailed": "連接失敗 (HTTP {status})",
     "networkError": "無法連接到伺服器"
@@ -2386,6 +2403,7 @@
       "showArchived": "顯示封存對話",
       "autoArchiveHint": "超過 3 天未更新的對話自動封存，執行中和置頂的對話除外。封存不會刪除歷史記錄。",
       "archivedConversationsHint": "舊對話已封存，可在檢視選項中顯示",
+      "showAssistant": "顯示助手會話",
       "showWorktrees": "顯示工作樹分支",
       "showRecent": "顯示「最近」分組",
       "tabsFollowFolder": "分頁跟隨資料夾",
@@ -2404,6 +2422,14 @@
       "runningCountBadge": "{count} 個會話進行中",
       "statusCancelledBadge": "已取消",
       "worktreeRemovedBadge": "來源 worktree 已刪除",
+      "unread": "未讀",
+      "awaitingCountBadge": "{count, plural, other {# 個會話在等你}}",
+      "statusAwaiting": {
+        "permission": "待你授權",
+        "question": "待你回答",
+        "plan": "待你確認"
+      },
+      "originalWorkingDir": "最初執行目錄",
       "cliBadge": "從命令列啟動",
       "conversationCountUnit": "{count} 條",
       "emptyFolderHint": "暫無對話",
@@ -2501,21 +2527,13 @@
       "noRecentFolders": "沒有最近的資料夾對話",
       "noRecentCli": "沒有最近從命令列啟動的對話",
       "recentFilterMenuLabel": "最近顯示",
-      "originalWorkingDir": "最初執行目錄",
-      "timeGroupPrioritiesTooltip": "包含目前正在執行的任務",
-      "recentGroupingModeTime": "切換為時間分組",
-      "recentGroupingModeFlat": "切換為平鋪列表",
-      "showAssistant": "顯示助手會話",
-      "awaitingCountBadge": "{count, plural, other {# 個會話在等你}}",
-      "statusAwaiting": {
-        "permission": "待你授權",
-        "question": "待你回答",
-        "plan": "待你確認"
-      },
       "personalAgent": "個人助手",
       "personalAgentUnreadBots": "{count} 個助手有未讀訊息",
       "personalAgentBadge": "由個人助手派出",
-      "sectionAssistants": "助手"
+      "sectionAssistants": "助手",
+      "timeGroupPrioritiesTooltip": "包含目前正在執行的任務",
+      "recentGroupingModeTime": "切換為時間分組",
+      "recentGroupingModeFlat": "切換為平鋪列表"
     },
     "conversation": {
       "reloadFailed": "會話重新載入失敗：{message}",
@@ -2530,6 +2548,11 @@
       "forkSessionSuccess": "會話分叉成功",
       "forkSessionFailed": "會話分叉失敗：{error}",
       "forkSessionBusy": "分叉失敗：目前有回合正在進行",
+      "editMessageRefused": "無法編輯這則訊息：{reason, select, busy {智慧體仍在工作} backgroundWork {仍有背景工作在執行} beforeCompaction {這則訊息在對話壓縮之前} clearedContext {這則訊息之後對話被清除過} unavailable {智慧體無法回到這則訊息} other {智慧體拒絕了}}",
+      "editMessageBusy": "無法編輯這則訊息：有回合正在執行",
+      "editMessageFailed": "無法編輯這則訊息：{error}",
+      "editMessageQueued": "無法編輯這則訊息：請先傳送或移除排隊中的訊息",
+      "editMessageUnrecorded": "編輯後的訊息在智能體記錄之前就被停止了，內容已放回輸入框。",
       "exportConversation": "匯出對話",
       "exportImage": "圖片",
       "exportMarkdown": "Markdown",
@@ -2557,11 +2580,7 @@
         "toolError": "錯誤",
         "turnFailed": "本輪失敗"
       },
-      "moreActions": "更多操作",
-      "editMessageRefused": "無法編輯這則訊息：{reason, select, busy {智慧體仍在工作} backgroundWork {仍有背景工作在執行} beforeCompaction {這則訊息在對話壓縮之前} clearedContext {這則訊息之後對話被清除過} unavailable {智慧體無法回到這則訊息} other {智慧體拒絕了}}",
-      "editMessageBusy": "無法編輯這則訊息：有回合正在執行",
-      "editMessageFailed": "無法編輯這則訊息：{error}",
-      "editMessageQueued": "無法編輯這則訊息：請先傳送或移除排隊中的訊息"
+      "moreActions": "更多操作"
     },
     "sessionDetails": {
       "menuLabel": "對話詳情",
@@ -2647,6 +2666,33 @@
       "reopen": "重新開啟",
       "expandSubsessions": "展開子會話",
       "collapseSubsessions": "摺疊子會話"
+    },
+    "moveConversation": {
+      "menuLabel": "移動到",
+      "title": "移動對話",
+      "titleMany": "移動 {count} 個對話",
+      "intro": "「{title}」將移動到以下資料夾：",
+      "introMany": "選取的 {count} 個對話將移動到以下資料夾：",
+      "untitledConversation": "未命名對話",
+      "explain": "從下一則訊息起，代理會在該資料夾中工作，歷史記錄保持不變。若代理無法在新目錄中恢復對話，會提示你重新載入或新建對話。",
+      "chatFilesNote": "聊天中產生的檔案仍保留在原暫存目錄 {path}，不會搬進該資料夾。",
+      "chatFilesNoteMany": "這些聊天中產生的檔案仍保留在各自的暫存目錄，不會搬進該資料夾。",
+      "noTargets": "沒有其他已開啟的資料夾",
+      "targetUnavailable": "該資料夾已關閉或移除，請另選一個。",
+      "cancel": "取消",
+      "move": "移動",
+      "toastMoved": "已將 {count} 個對話移動到 {folder}",
+      "toastSkipped": "{count} 個對話未移動",
+      "toastFailed": "移動失敗：{message}",
+      "skipReason": {
+        "not_found": "對話已不存在",
+        "not_movable": "子對話會隨父對話一起移動",
+        "already_there": "已在該資料夾中",
+        "task_owned": "屬於看板任務",
+        "busy": "代理正在處理它，請等它完成後再試",
+        "conflict": "移動過程中對話發生了變化，請重試",
+        "target_unavailable": "目標資料夾已關閉或移除"
+      }
     },
     "search": {
       "dialogTitle": "搜尋",
@@ -2767,17 +2813,78 @@
         "stop": "停止 Web 服務",
         "cancel": "取消",
         "confirmStart": "啟動",
-        "confirmTitle": "向區域網路開放 Codeg？",
-        "confirmDescription": "Web 服務將監聽 {address}。同一網路中的任何裝置都能憑存取權杖連上 Codeg，包括其中的終端機和智慧體。",
+        "confirmTitle": "向區域網路開放 BeeCode？",
+        "confirmDescription": "Web 服務將監聽 {address}。同一網路中的任何裝置都能憑存取權杖連上 BeeCode，包括其中的終端機和智慧體。",
         "tooltipNetwork": "Web 服務 · 正在監聽 {address}（區域網路可存取）",
         "tooltipLocal": "Web 服務 · 正在監聽 {address}（僅本機）",
         "tooltipStopped": "Web 服務 · 已停止",
-        "hintNetwork": "正在監聽 {address}。同一網路中的裝置可憑存取權杖開啟 Codeg。",
+        "hintNetwork": "正在監聽 {address}。同一網路中的裝置可憑存取權杖開啟 BeeCode。",
         "hintLocal": "正在監聽 {address}。只有本機能存取。",
         "hintStoppedNetwork": "已停止。啟動後將監聽 {address}，區域網路可存取。",
         "hintStoppedLocal": "已停止。啟動後將監聽 {address}，僅本機可存取。",
         "copyAddress": "複製位址",
         "openSettings": "開啟 Web 服務設定"
+      },
+      "remoteAccess": {
+        "title": "遠端存取",
+        "tooltipDevices": "{count} 台裝置使用中",
+        "tooltipProblem": "有需要處理的問題",
+        "direct": "直接存取",
+        "directServer": "你正在透過它存取",
+        "off": "已關閉",
+        "localOnly": "（僅本機）",
+        "portInUse": "連接埠 {port} 被占用",
+        "startFailed": "啟動失敗",
+        "inUse": "正在使用",
+        "viaRelay": "經 {relay}",
+        "browsers": "{count} 個瀏覽器",
+        "settings": "遠端存取設定",
+        "confirmDescription": "直接存取將監聽 {address}。同一網路中的任何裝置都能憑存取權杖連上 BeeCode，包括其中的終端機和智能體。",
+        "stopFailed": "停止直接存取失敗",
+        "cancel": "取消",
+        "confirmStart": "啟動",
+        "confirmTitle": "向區域網路開放 BeeCode？",
+        "copyAddress": "複製位址",
+        "status": {
+          "anyNetwork": "任何網路都能存取",
+          "directOnly": "只能透過直接存取連線",
+          "unreachable": "其他裝置現在無法存取",
+          "off": "遠端存取未開啟"
+        },
+        "offHint": "開啟後可以在手機上看進度、回覆智能體、核准權限請求。",
+        "attention": "{name}需要處理",
+        "connecting": "正在連線…",
+        "spaceRing": "SpaceRing",
+        "srnWithRegion": "SpaceRing（{region}）",
+        "srnRelay": "SpaceRing 中繼",
+        "relays": "中繼",
+        "recommended": "推薦",
+        "problem": {
+          "srnSignedOut": "SpaceRing 未登入，經 SpaceRing 的裝置連不上。",
+          "srnScope": "SpaceRing 需要重新授權，經 SpaceRing 的裝置連不上。",
+          "relay": "{name}：{reason}",
+          "noRelay": "沒有能連上的中繼，經中繼的裝置連不上。",
+          "portInUse": "連接埠 {port} 被佔用，直接存取沒有啟動。",
+          "startFailed": "直接存取啟動失敗。"
+        },
+        "fix": {
+          "signInAgain": "重新登入",
+          "reauthorize": "重新授權",
+          "changePort": "換連接埠",
+          "openSettings": "前往設定"
+        },
+        "methods": "連線方式",
+        "thisDevice": "這台裝置",
+        "srnSignedOut": "未登入",
+        "srnSignInAgain": "需重新登入",
+        "srnNeedsScope": "需重新授權",
+        "srnHint": "任何網路 · 端對端加密",
+        "directHint": "在同一網路或自己的網域下用瀏覽器開啟",
+        "online": "線上",
+        "onlineIn": "線上 · {region}",
+        "signIn": "登入",
+        "addDevice": "新增裝置",
+        "enableWithSrn": "用 SpaceRing 中繼開啟"
       }
     },
     "auxPanel": {
@@ -2861,6 +2968,14 @@
       "processExited": "程序已結束",
       "processExitedWithCode": "程序已結束（代碼 {code}）",
       "unavailable": "終端工作階段無法使用。它可能已結束，或後端已重新啟動。",
+      "clipboard": {
+        "copy": "複製",
+        "paste": "貼上",
+        "copyTitle": "複製終端機輸出",
+        "pasteTitle": "貼到終端機",
+        "copyHint": "選取所需文字，或點選「複製」以複製此處顯示的所有文字。也可以長按開啟系統複製選單。",
+        "pasteHint": "長按輸入欄位，從剪貼簿貼上文字。"
+      },
       "keybar": {
         "label": "終端虛擬鍵",
         "show": "顯示虛擬鍵",
@@ -3338,6 +3453,7 @@
     "gitChangesTab": {
       "workspace": "工作區",
       "noChanges": "暫無本地變更",
+      "noChangesHint": "工作區很乾淨，修改過的檔案會顯示在這裡",
       "notAGitRepoTitle": "不是 Git 儲存庫",
       "notAGitRepoHint": "可從上方分支選單初始化 Git，或開啟已有的 Git 儲存庫。",
       "trackedChanges": "本地已追蹤變更 ({count})",
@@ -3651,14 +3767,18 @@
           "sessionLoadUnavailable": "{agent} 無法還原此會話，它可能已結束或 agent 已停止。可重新載入重試，或開始新會話。",
           "sessionLoadBusy": "這個工作階段正在別處開啟。如果是另一個 {agent} 用戶端（桌面應用程式、CLI 或 IDE 擴充功能）開著它，先在那邊關閉它或結束那個用戶端，再重新載入；如果剛從它分叉過，約一分鐘後重新載入即可。",
           "sessionLoadProviderMismatch": "這個工作階段是用另一個模型供應商開始的，與 {agent} 現在使用的不同，而 {agent} 只會在原本的供應商上繼續工作階段。請在 {agent} 設定裡切回那個供應商後重新載入，或者開始新的工作階段。（{detail}）",
+          "sessionLoadPermissionsMismatch": "{agent} 無法重新開啟這個工作階段：它儲存時的權限與 {agent} 現在提供的任何模式都對不上（例如管理原則後來移除了該模式）。請在 {agent} 設定裡選定一個沙箱模式後重新載入，或者開始新的工作階段。",
           "sessionArchived": "原會話已在 {agent} 側歸檔，可在終端機執行 {command} 找回歷史後重新載入，或直接開始新會話。",
           "turnFailedRefusal": "{agent} 拒絕繼續此輪回覆，通常代表後端或網關出錯，請檢查代理日誌。",
-          "turnFailedMaxTokens": "{agent} 已達到此輪回覆的最大 Token 限制。",
+          "turnFailedMaxTokens": "{agent} 的回覆達到了模型的輸出 Token 上限，因此被截斷。傳送訊息即可繼續；如果反覆發生，請調高該模型的最大輸出 Token 數。",
+          "turnFailedContextFull": "{agent} 已停止：目前的對話超出了模型的上下文視窗。請新建對話，或改用上下文視窗更大的模型。",
           "turnFailedMaxTurnRequests": "{agent} 已達到此輪回覆允許的最大請求次數。",
           "turnFailedUnknown": "{agent} 以未知的停止原因結束了此輪回覆。",
           "turnFailedAuthRequired": "{agent} 需要你重新登入後才能執行本輪回覆。請在設定中登入，然後重新傳送這則訊息。",
           "agentAuthRequired": "{agent} 無法建立工作階段：沒有可用的登入憑證。請在 設定 → 智能體 → {agent} 中重新登入，然後重新開啟此對話。",
           "agentRuntimeOutdated": "{agent} 版本過舊，無法搭配目前版本的 BeeCode 使用。請更新後重新開啟此對話。",
+          "cursorWorkspaceTrustRequired": "{agent} 不會開啟未受信任的資料夾，請先信任：{path}",
+          "cursorWorkspaceTrustRequiredDetail": "信任後，{agent} 會載入該資料夾自帶的 .cursor 設定（規則、MCP 伺服器、CLI 設定），請只信任內容可靠的資料夾。在「全部放行 Run Everything」模式下，{agent} 會略過此檢查。",
           "grokModelSwitchIncompatibleAgent": "{agent} 無法在既有對話中切換到該模型，請新建工作階段以使用它。",
           "setModeFailed": "{agent} 切換模式失敗。",
           "setConfigOptionFailed": "{agent} 未能套用該設定。",
@@ -3668,9 +3788,13 @@
           "turnFailedEmpty": "{agent} 此輪沒有產生任何回覆就結束了。",
           "turnFailedEmptyProtocol": "{agent} 此輪的輸出 BeeCode 無法解析，可能是代理版本與協定不相符。",
           "turnFailedEmptyMetadata": "{agent} 此輪只收到狀態更新（計畫 / 模式 / 用量），沒有收到任何回覆。",
-          "turnFailedEmptyHook": "{agent} 在回覆前被 hook 攔下了。",
-          "cursorWorkspaceTrustRequired": "{agent} 不會開啟未受信任的資料夾，請先信任：{path}",
-          "cursorWorkspaceTrustRequiredDetail": "信任後，{agent} 會載入該資料夾自帶的 .cursor 設定（規則、MCP 伺服器、CLI 設定），請只信任內容可靠的資料夾。在「全部放行 Run Everything」模式下，{agent} 會略過此檢查。"
+          "turnFailedEmptyHook": "{agent} 在回覆前被 hook 攔下了。"
+        },
+        "cursorTrust": {
+          "trusted": "{agent} 已信任 {path}",
+          "reconnecting": "正在重新連線 {agent}。如果你的訊息沒有送出，請重新傳送。",
+          "sendAgain": "請重新傳送訊息以繼續。",
+          "failed": "無法信任 {path}"
         },
         "unableReadAgentConfig": "無法讀取 Agent 設定：{message}",
         "connectFailedTitle": "{agent} 連線失敗",
@@ -3694,13 +3818,7 @@
         },
         "configOptionAdjusted": "{agent} 把{option}設成了 {actual}，而不是 {requested}",
         "noticeTitle": "{agent}：{title}",
-        "pluginLoadFailedTitle": "{agent} 有 {count} 個外掛載入失敗",
-        "cursorTrust": {
-          "trusted": "{agent} 已信任 {path}",
-          "reconnecting": "正在重新連線 {agent}。如果你的訊息沒有送出，請重新傳送。",
-          "sendAgain": "請重新傳送訊息以繼續。",
-          "failed": "無法信任 {path}"
-        }
+        "pluginLoadFailedTitle": "{agent} 有 {count} 個外掛載入失敗"
       },
       "connectionLifecycle": {
         "tasks": {
@@ -3730,10 +3848,11 @@
       "chatInput": {
         "connecting": "連線中...",
         "agentResponding": "{agent} 正在回應...",
-        "sendMessage": "鍵入 / 呼叫命令或技能 · @ 提及檔案、智能體等"
+        "sendMessage": "/ 呼叫命令，@ 提及智能體、檔案等",
+        "askAnything": "有問題，儘管問"
       },
       "messageInput": {
-        "askAnything": "鍵入 / 呼叫命令或技能 · @ 提及檔案、智能體等",
+        "askAnything": "/ 呼叫命令，@ 提及智能體、檔案等",
         "promptSuggestion": "{suggestion}（按 Tab 填入）",
         "usePromptSuggestion": "填入推薦回覆",
         "removeAttachmentAria": "移除 {name}",
@@ -3762,6 +3881,9 @@
         "toggleOn": "開",
         "toggleOff": "關",
         "agentSettings": "智能體設定",
+        "agentList": "智能體列表",
+        "agentLocked": "既有會話不能切換智能體",
+        "noAgentSettings": "暫無可調整的設定",
         "searchModel": "搜尋模型...",
         "searchModelAria": "搜尋模型",
         "modelListLabel": "模型",
@@ -3809,7 +3931,9 @@
         "mentionGroupRemote": "遠端",
         "remoteSnapshotPreparing": "正在取得遠端檔案（{count}）…",
         "remoteSnapshotDegraded": "部分遠端檔案未能取得：{reason}",
-        "mentionManageAssistants": "管理助手…"
+        "mentionManageAssistants": "管理助手…",
+        "promptSuggestionHint": "空白鍵填入",
+        "writeWhileOffline": "可以先寫，連上後再傳送"
       },
       "messageQueue": {
         "addToQueue": "加入佇列",
@@ -3832,7 +3956,7 @@
         "agentAdapterNotInstalled": "{agent} 的 ACP 轉接器尚未安裝（與你本機的 CLI 無關）· 點擊前往 Agents 設定安裝"
       },
       "welcomePanel": {
-        "greeting": "今天打算<highlight>做些什麼</highlight>呢？",
+        "greeting": "準備<highlight>做些什麼</highlight>呢？",
         "tips": {
           "tileTabs": "右鍵點擊會話標籤選擇「平鋪顯示」，可同螢幕對比多個會話",
           "pinTab": "雙擊會話標籤可將其固定，避免被新開啟的會話自動取代",
@@ -3848,6 +3972,7 @@
           "shortcutsTerminalSidebar": "<shortcut>{toggleTerminal}</shortcut> 開啟內建終端機，<shortcut>{toggleSidebar}</shortcut> 切換側邊欄",
           "customShortcuts": "所有快捷鍵都可在「設定 → 快捷鍵」中自訂",
           "webService": "開啟「設定 → Web 服務」後，團隊成員可從瀏覽器接入同一臺 BeeCode",
+          "remoteAccess": "開啟「設定 → 遠端存取」後，可以在手機或其他電腦上使用這台電腦上的 BeeCode",
           "fusionMode": "開啟檔案或差異後，會自動與會話並排顯示",
           "quickMessages": "點輸入框旁的 + 按鈕選擇「快捷訊息」，可一鍵插入預存片段（在「設定 → 快捷訊息」中管理）",
           "experts": "透過 + 按鈕裡的「專家技能」可一鍵載入預設角色（除錯 / 規劃等）",
@@ -3943,8 +4068,10 @@
         }
       },
       "agentSelector": {
-        "noEnabledAgents": "暫無已啟用的 Agent",
-        "openAgentsSettings": "開啟 Agents 設定",
+        "noEnabledAgents": "暫無已啟用的智能體",
+        "noEnabledAgentsHint": "啟用一個智能體後即可開始會話",
+        "noAgent": "未啟用智能體",
+        "openAgentsSettings": "開啟智能體設定",
         "notInstalled": "未安裝",
         "moreAgents": "更多 Agent（{count}）"
       },
@@ -3991,13 +4118,15 @@
         "changeScopeUser": "儲存至使用者設定",
         "changeScopeProject": "儲存至專案設定",
         "changeScopeProjectLocal": "儲存至本機專案設定",
-        "changeScopePersistent": "永久儲存"
+        "changeScopePersistent": "永久儲存",
+        "respondFailed": "沒有回應成功，請重試。"
       },
       "questionDialog": {
         "recoveredHint": "原提問呼叫已結束，提交後將作為新訊息傳送給代理。",
         "title": "代理正在提問",
         "placeholder": "輸入你的回答...",
-        "send": "傳送"
+        "send": "傳送",
+        "sendFailed": "回答沒有送出，已保留在這裡，請重試。"
       },
       "messageBranch": {
         "previousBranchAria": "上一個分支",
@@ -4033,6 +4162,7 @@
         "errorUnsupportedLinkProtocol": "不支援此連結協議。"
       },
       "fileActions": {
+        "openWithDefaultApp": "使用預設應用程式開啟",
         "openInFinder": "在 Finder 開啟",
         "openInExplorer": "在檔案總管開啟",
         "openInFileManager": "在檔案管理器開啟",
@@ -4043,8 +4173,7 @@
         "copyPathFailed": "複製路徑失敗",
         "openFailed": "開啟本地檔案失敗",
         "downloadSaved": "已下載 {name}",
-        "downloadFailed": "下載 {name} 失敗",
-        "openWithDefaultApp": "使用預設應用程式開啟"
+        "downloadFailed": "下載 {name} 失敗"
       },
       "messageList": {
         "searchOpen": "搜尋訊息",
@@ -4069,6 +4198,11 @@
         "systemMessage": "系統訊息",
         "turnFailed": "本輪失敗：{message}",
         "copyMessage": "複製",
+        "editMessage": "編輯訊息",
+        "editMessageBusy": "等回覆結束後再編輯",
+        "editMessageHint": "這則訊息之後的內容會被取代",
+        "editMessageCancel": "取消",
+        "editMessageSend": "傳送",
         "forkFromHere": "從此處分叉",
         "forkBusy": "目前有回合正在進行，暫不可分叉",
         "forkNotReady": "這則回覆還沒和智慧體儲存的會話記錄對上，從這裡分叉可能切錯位置。重新開啟會話後即可從這裡分叉。",
@@ -4083,6 +4217,7 @@
         "selectionAsk": "提問",
         "selectionAskPlaceholder": "針對選取內容提問…",
         "selectionAskSubmit": "在新建會話中提問",
+        "selectionAskClose": "關閉",
         "downloadImage": "下載圖片",
         "copyImage": "複製圖片",
         "copiedImage": "已複製圖片",
@@ -4102,13 +4237,7 @@
         "jumpToPreviousUserMessage": "跳轉到上一條使用者訊息",
         "showMore": "展開",
         "showLess": "收合",
-        "resizeWidth": "拖曳調整聊天區域寬度 · 雙擊恢復預設",
-        "editMessage": "編輯訊息",
-        "editMessageBusy": "等回覆結束後再編輯",
-        "editMessageHint": "這則訊息之後的內容會被取代",
-        "editMessageCancel": "取消",
-        "editMessageSend": "傳送",
-        "selectionAskClose": "關閉"
+        "resizeWidth": "拖曳調整聊天區域寬度 · 雙擊恢復預設"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} 小時",
@@ -4293,6 +4422,7 @@
           "reply": "回覆",
           "steps": "{count} 步",
           "commands": "{count} 條指令",
+          "tasks": "{count} 個任務",
           "edits": "{count} 次編輯",
           "agents": "{count} 個子智慧體",
           "mcp": "{count} 次 MCP 呼叫",
@@ -4315,6 +4445,8 @@
           "exploring": "正在查看",
           "ranCommands": "執行了 {count} 條指令",
           "runningCommands": "正在執行 {count} 條指令",
+          "waitingTasks": "正在等待 {count} 個任務執行結果",
+          "waitedTasks": "等待了 {count} 個任務執行結果",
           "edited": "編輯",
           "editing": "正在編輯",
           "created": "新增",
@@ -4451,10 +4583,10 @@
         "hideDiff": "收合 {filePath} 的變更",
         "openFile": "開啟 {filePath}",
         "collapse": "收合",
+        "expand": "展開",
         "currentMessage": "目前訊息",
         "scrollToCurrent": "捲動到目前訊息（#{ordinal}）",
-        "total": "共 {count} 則",
-        "expand": "展開"
+        "total": "共 {count} 則"
       },
       "replyArtifacts": {
         "title": "變更檔案",
@@ -4512,6 +4644,8 @@
         "createWorkTaskNoTitle": "建立待辦任務",
         "resumeDelegation": "恢復任務 {task}",
         "resumeDelegationNoId": "恢復委派任務",
+        "steerDelegation": "引導委派任務：{message}",
+        "steerDelegationNoMessage": "引導委派任務",
         "promptLabel": "指令",
         "attachmentsLabel": "附件",
         "ackRecorded": "已記錄到待辦任務",
@@ -4522,9 +4656,7 @@
           "needs_review": "待複核",
           "blocked": "受阻",
           "unknown": "未知"
-        },
-        "steerDelegation": "引導委派任務：{message}",
-        "steerDelegationNoMessage": "引導委派任務"
+        }
       },
       "askQuestionResult": {
         "title": "提問",
@@ -4587,11 +4719,11 @@
         "compacted": "上下文已壓縮",
         "compactedTokens": "上下文已壓縮 · {before} → {after} tokens",
         "failed": "上下文壓縮失敗",
+        "cancelled": "上下文壓縮已取消",
         "summary": "摘要",
         "triggerManual": "手動觸發",
         "triggerAutomatic": "自動觸發",
-        "triggerIdle": "閒置時觸發，在提示快取過期前",
-        "cancelled": "上下文壓縮已取消"
+        "triggerIdle": "閒置時觸發，在提示快取過期前"
       },
       "sessionFailure": {
         "category": {
@@ -4636,6 +4768,13 @@
         "scheduledWakeupAt": "定時喚醒（{time}）",
         "scheduledTask": "定時任務"
       },
+      "liveRuns": {
+        "count": "{count} 個執行中",
+        "awaiting": "有子智慧體在等你處理",
+        "groupDelegations": "委派",
+        "background": "背景",
+        "delegatedFallback": "委派的子智慧體"
+      },
       "remoteControl": {
         "title": "遠端控制已開啟",
         "open": "在瀏覽器中開啟",
@@ -4652,12 +4791,9 @@
         "title": "計劃提案",
         "planning": "規劃中…"
       },
-      "liveRuns": {
-        "count": "{count} 個執行中",
-        "awaiting": "有子智慧體在等你處理",
-        "groupDelegations": "委派",
-        "background": "背景",
-        "delegatedFallback": "委派的子智慧體"
+      "blockingCard": {
+        "expand": "展開",
+        "collapse": "收合"
       }
     },
     "diffPreview": {
@@ -4799,33 +4935,6 @@
       "noGroup": "不分組（頂層）",
       "confirmGroup": "確認移動",
       "groupSaved": "已移動到所選分組"
-    },
-    "moveConversation": {
-      "menuLabel": "移動到",
-      "title": "移動對話",
-      "titleMany": "移動 {count} 個對話",
-      "intro": "「{title}」將移動到以下資料夾：",
-      "introMany": "選取的 {count} 個對話將移動到以下資料夾：",
-      "untitledConversation": "未命名對話",
-      "explain": "從下一則訊息起，代理會在該資料夾中工作，歷史記錄保持不變。若代理無法在新目錄中恢復對話，會提示你重新載入或新建對話。",
-      "chatFilesNote": "聊天中產生的檔案仍保留在原暫存目錄 {path}，不會搬進該資料夾。",
-      "chatFilesNoteMany": "這些聊天中產生的檔案仍保留在各自的暫存目錄，不會搬進該資料夾。",
-      "noTargets": "沒有其他已開啟的資料夾",
-      "targetUnavailable": "該資料夾已關閉或移除，請另選一個。",
-      "cancel": "取消",
-      "move": "移動",
-      "toastMoved": "已將 {count} 個對話移動到 {folder}",
-      "toastSkipped": "{count} 個對話未移動",
-      "toastFailed": "移動失敗：{message}",
-      "skipReason": {
-        "not_found": "對話已不存在",
-        "not_movable": "子對話會隨父對話一起移動",
-        "already_there": "已在該資料夾中",
-        "task_owned": "屬於看板任務",
-        "busy": "代理正在處理它，請等它完成後再試",
-        "conflict": "移動過程中對話發生了變化，請重試",
-        "target_unavailable": "目標資料夾已關閉或移除"
-      }
     }
   },
   "ProjectBoot": {
@@ -4931,7 +5040,7 @@
     "stalePortUnknownTitle": "連接埠 {port} 狀態不明",
     "stalePortHint": "在連接埠釋放前 BeeCode 無法繫結。可以更換上方的連接埠，或結束佔用該連接埠的行程。",
     "errors": {
-      "alreadyRunning": "Web 服務已在執行",
+      "alreadyRunning": "直接存取已在執行",
       "invalidAddress": "主機或連接埠格式無效",
       "portInUse": "連接埠 {port} 已被佔用，請關閉佔用的程式或改用其他連接埠",
       "permissionDenied": "權限不足，請使用 1024 以上的連接埠，或以更高權限執行",
@@ -4943,6 +5052,444 @@
     "bindHostLocal": "僅本機（127.0.0.1）",
     "bindHostAllHint": "區域網路中的裝置可憑存取權杖連線此服務。",
     "bindHostLocalHint": "只有本機能連線此服務，例如放在反向代理或 Tailscale Serve 之後使用。"
+  },
+  "RemoteAccessSettings": {
+    "title": "遠端存取",
+    "listSeparator": "、",
+    "manageOnComputer": {
+      "title": "請在電腦上管理",
+      "embedded": "你正在經中繼存取這個 BeeCode。開關存取方式、配對或移除裝置，請不經中繼、直接開啟 BeeCode 操作：在執行它的電腦上，或透過直接存取。",
+      "elsewhere": "這個視窗連線的是另一台主機。它的遠端存取請在那台主機上管理。"
+    },
+    "dialogs": {
+      "cancel": "取消",
+      "rename": {
+        "deviceTitle": "重新命名裝置",
+        "relayTitle": "重新命名中繼",
+        "label": "名稱",
+        "save": "儲存",
+        "description": "名稱只在這台電腦上使用。"
+      },
+      "removeDevice": {
+        "title": "移除「{name}」？",
+        "description": "移除後它會立即中斷，之後需要重新掃碼配對才能再存取。",
+        "descriptionBoth": "它會立即中斷直連和中繼兩種連線，需要重新新增才能再次存取。",
+        "confirm": "移除"
+      },
+      "removeRelay": {
+        "title": "刪除中繼「{name}」？",
+        "description": "刪除後不再經它連線；還能使用其他中繼的裝置不受影響。",
+        "confirm": "刪除"
+      },
+      "rotateToken": {
+        "title": "重新產生存取權杖？",
+        "confirm": "重新產生",
+        "body": "舊權杖立即失效，之後新增裝置要用新權杖。已新增的裝置不受影響；要讓某台裝置失效，請在「裝置」裡移除它。"
+      },
+      "removeDirectDevice": {
+        "title": "移除「{name}」？",
+        "description": "它會立即中斷，需要重新輸入存取權杖才能再存取。",
+        "confirm": "移除"
+      },
+      "removeAllDirect": {
+        "title": "移除所有直接存取裝置？",
+        "description": "這些瀏覽器會立即中斷，需要重新輸入存取權杖才能再次使用。掃碼配對的裝置不受影響。",
+        "confirm": "全部移除"
+      }
+    },
+    "errors": {
+      "generic": "操作失敗：{message}"
+    },
+    "relay": {
+      "linkState": {
+        "off": "已停用",
+        "connecting": "連線中…",
+        "online": "在線",
+        "draining": "中繼即將停機，正在切換…"
+      },
+      "linkError": {
+        "srn_signed_out": "需要登入 SpaceRing 帳號",
+        "srn_needs_scope": "需要重新授權 SpaceRing 才能使用中繼",
+        "srn_host_removed": "這台電腦已在 SpaceRing 主控台被移除；關閉後重新開啟即可再次登記",
+        "srn_host_limit": "SpaceRing 帳號的電腦數量已達上限",
+        "srn_host_taken": "這台電腦已登記在另一個 SpaceRing 帳號下",
+        "key_rejected": "存取金鑰被拒絕，請重新貼上中繼連結",
+        "not_a_relay": "不是 codeg-relay，或版本不相容",
+        "unreachable": "連不上中繼，正在重試…",
+        "other": "連線出錯，正在重試…",
+        "identity_unavailable": "無法讀取這台電腦的中繼身分（鑰匙圈是否已鎖定？），正在重試…"
+      },
+      "own": {
+        "problems": {
+          "invalid_link": "這不是有效的中繼連結。請貼上中繼首次啟動時印出的完整連結（含 #key=…）。",
+          "not_https": "自建中繼必須使用 https:// 位址。",
+          "unreachable": "連不上這個位址。請確認中繼正在執行，且這台電腦能存取到它。",
+          "certificate": "這個位址的憑證不受信任。自建中繼需要使用受信任的 HTTPS 憑證。",
+          "not_a_relay": "這個位址不是 codeg-relay。",
+          "unsupported_version": "這個中繼的協定版本與目前的 BeeCode 不相容，請升級中繼或 BeeCode。",
+          "no_access_key_mode": "這個中繼沒有開啟存取金鑰模式，不能作為自建中繼新增。",
+          "key_rejected": "中繼拒絕了這個存取金鑰，請重新複製它印出的連結。",
+          "duplicate": "這個中繼已經新增過了。",
+          "too_many": "最多只能新增 {max} 個自建中繼。"
+        },
+        "placeholder": "https://relay.example.org/#key=crk_…",
+        "pasteLabel": "貼上中繼連結",
+        "check": "檢查並新增",
+        "checking": "正在檢查：是否為 codeg-relay、協定版本、存取金鑰…",
+        "deployLink": "還沒有中繼？用 Docker 一條指令部署 →",
+        "cancel": "取消",
+        "rename": "重新命名",
+        "remove": "刪除",
+        "switchLabel": "啟用 {name}",
+        "added": "已新增 {name}",
+        "badge": "自架",
+        "menu": "{name} 的更多操作",
+        "add": "新增",
+        "addTitle": "新增自架中繼",
+        "linkHint": "貼上中繼首次啟動時印出的連結。"
+      },
+      "hosted": {
+        "shortName": "SpaceRing 中繼",
+        "recommended": "推薦",
+        "switchLabel": "SpaceRing 中繼",
+        "needsScope": "已登入 {name}，但還沒授權使用中繼",
+        "needsScopeAnonymous": "已登入，但還沒授權使用中繼",
+        "reauthorize": "重新授權",
+        "off": "已關閉",
+        "tierFree": "免費版",
+        "tierPaid": "付費版",
+        "name": "SpaceRing 中繼",
+        "unavailable": "讀不到中繼狀態。",
+        "signInToUse": "登入 SpaceRing 後即可使用",
+        "signingIn": "請在瀏覽器中完成登入",
+        "signInAndTurnOn": "登入並開啟",
+        "signInExpired": "登入已失效",
+        "signInAgain": "重新登入",
+        "limits": "最多 {hosts} 台電腦，每台最多 {devices} 個裝置",
+        "account": "帳號",
+        "manageAccount": "在系統設定中管理",
+        "details": "SpaceRing 中繼設定",
+        "accountAutoApprove": "登入同一 SpaceRing 帳號的裝置不需確認",
+        "accountAutoApproveHint": "這些裝置連線時不再於此詢問。一旦你的 SpaceRing 帳號遭他人盜用，對方即可完全控制這台電腦。"
+      },
+      "region": {
+        "label": "地區",
+        "selectLabel": "SpaceRing 地區",
+        "placeholder": "選擇地區",
+        "rtt": "{ms} ms",
+        "unreachable": "無法連線",
+        "retiring": "即將停止服務",
+        "refresh": "重新整理",
+        "status": {
+          "switching": "正在切換到 {name}…",
+          "switchFailed": "切換失敗，仍在使用 {name}",
+          "switchFailedTo": "未能切換到 {name}",
+          "retired": "{name} 即將停止服務，請選擇其他地區",
+          "missing": "所選地區已停止服務，請選擇其他地區",
+          "refreshFailed": "無法取得最新的地區列表，正在使用已儲存的列表"
+        },
+        "dialogTitle": "選擇地區",
+        "dialogDescription": "選離你和你的裝置較近的地區。之後可以隨時更換，已配對的裝置會自動跟隨。",
+        "dialogLatencyNote": "延遲為這台電腦到該地區。",
+        "measuring": "正在測量延遲…",
+        "recommended": "推薦",
+        "empty": "暫時沒有可用的地區，請稍後再試。",
+        "confirm": "開啟",
+        "hint": "選離你和你的裝置較近的地區；更換後已配對的裝置自動跟隨",
+        "refreshHint": "重新測量這台電腦到各地區的延遲"
+      },
+      "commandError": {
+        "srn_signed_out": "請先登入 SpaceRing。",
+        "srn_needs_scope": "需要重新授權 SpaceRing 才能使用中繼。",
+        "srn_host_removed": "這台電腦已在 SpaceRing 主控台被移除。",
+        "srn_host_limit": "SpaceRing 帳號的電腦數量已達上限。",
+        "srn_host_taken": "這台電腦已登記在另一個 SpaceRing 帳號下。",
+        "key_rejected": "存取金鑰被拒絕，請重新貼上中繼連結。",
+        "not_a_relay": "不是 codeg-relay，或版本不相容。",
+        "unreachable": "連不上中繼，請檢查網路後重試。",
+        "other": "中繼暫時無法完成這項操作，請重試。",
+        "srn_region_unknown": "這個 SpaceRing 地區已不再提供，請選擇其他地區。",
+        "srn_region_retired": "這個 SpaceRing 地區即將下線，不能再選，請選擇其他地區。",
+        "relay_unavailable": "中繼功能還在啟動，請稍後再試。",
+        "shared_token_required": "這個瀏覽器是以已加入的裝置身分登入的，不能變更誰可以連線。這需要存取權杖本身，或在執行 BeeCode 的電腦上操作。",
+        "not_found": "它已經不在了，可能剛在別處被移除。",
+        "identity_unavailable": "無法讀取這台電腦的中繼身分（鑰匙圈是否已鎖定？）。解鎖後重試。"
+      },
+      "enableError": {
+        "srn_signed_out": "未能開啟 SpaceRing 中繼：請先登入 SpaceRing。",
+        "srn_needs_scope": "未能開啟 SpaceRing 中繼：需要重新授權 SpaceRing 才能使用中繼。",
+        "srn_host_removed": "未能開啟 SpaceRing 中繼：這台電腦已在 SpaceRing 主控台被移除。",
+        "srn_host_limit": "未能開啟 SpaceRing 中繼：帳號的電腦數量已達上限。",
+        "srn_host_taken": "未能開啟 SpaceRing 中繼：這台電腦已登記在另一個 SpaceRing 帳號下。",
+        "key_rejected": "未能開啟 SpaceRing 中繼：中繼拒絕了這台電腦的金鑰。",
+        "not_a_relay": "未能開啟 SpaceRing 中繼：中繼版本不相容。",
+        "unreachable": "未能開啟 SpaceRing 中繼：連不上 SpaceRing，請檢查網路後重試。",
+        "other": "未能開啟 SpaceRing 中繼，請稍後重試。",
+        "identity_unavailable": "未能開啟 SpaceRing 中繼：無法讀取這台電腦的中繼身分（鑰匙圈是否已鎖定？）。"
+      }
+    },
+    "advanced": {
+      "title": "進階",
+      "identity": "遠端存取身分",
+      "reset": "重設身分",
+      "resetTitle": "重設遠端存取身分？",
+      "resetDescription": "所有掃碼配對的裝置會立即中斷，需要重新掃碼配對。直接存取不受影響。",
+      "resetConfirm": "重設",
+      "resetDone": "已重設遠端存取身分",
+      "identityHint": "已配對的裝置憑它認出這台電腦。懷疑外洩時重設，掃碼配對的裝置都要重新配對。"
+    },
+    "direct": {
+      "title": "直接存取",
+      "switchLabel": "直接存取",
+      "viaThis": "你正在透過它存取",
+      "tokenLabel": "存取權杖",
+      "copyToken": "複製存取權杖",
+      "listen": "監聽",
+      "listenServerHint": "由啟動參數 CODEG_PORT / CODEG_HOST 決定。",
+      "saveConfigFailed": "儲存直接存取設定失敗",
+      "stopFailed": "關閉直接存取失敗",
+      "confirmTitle": "向區域網路開放 BeeCode？",
+      "confirmDescription": "直接存取將監聽 {address}。同一網路中的任何裝置都能憑存取權杖連上 BeeCode，包括其中的終端機和智能體。",
+      "confirmStart": "開啟",
+      "cancel": "取消",
+      "copy": "複製",
+      "open": "開啟",
+      "hide": "隱藏",
+      "show": "顯示",
+      "regenerate": "重新產生",
+      "tokenPlaceholder": "留空則自動產生",
+      "port": "連接埠",
+      "stalePortOccupiedTitle": "連接埠 {port} 已被其他行程佔用",
+      "stalePortUnknownTitle": "連接埠 {port} 狀態不明",
+      "bindHost": "監聽位址",
+      "bindHostAll": "所有網路介面（0.0.0.0）",
+      "bindHostLocal": "僅本機（127.0.0.1）",
+      "bindHostAllHint": "區域網路中的裝置可憑存取權杖連線此服務。",
+      "bindHostLocalHint": "只有本機能連線此服務，例如放在反向代理或 Tailscale Serve 之後使用。",
+      "tokenOnComputer": "存取權杖請在這台電腦上檢視",
+      "onLine": "已開啟",
+      "offLine": "已關閉 · 在同一網路或你自己的網域下用瀏覽器開啟，憑存取權杖進入",
+      "details": "直接存取設定",
+      "addressSwitch": "選擇顯示的位址",
+      "addressSwitchHint": "只改變這裡顯示和開啟的位址；每個位址都可存取。",
+      "regenerateHint": "重新產生（舊權杖立即失效）",
+      "portDefault": "預設 {port}",
+      "tokenHint": "新瀏覽器第一次用它進入，之後換成自己的裝置權杖",
+      "lockedWhileRunning": "關閉直接存取後可修改",
+      "stalePortHint": "連接埠釋放前無法開啟：換一個連接埠，或結束佔用它的程序"
+    },
+    "devices": {
+      "title": "裝置",
+      "autoRemove": "90 天未使用的裝置會被自動移除（只計這台電腦開著的時間）。",
+      "paired": {
+        "onlyVia": "僅可經 {relays} 連線：超出 {excluded} 的裝置額度",
+        "noRelayRoom": "超出 {excluded} 的裝置額度，暫時無法連線"
+      },
+      "online": "在線",
+      "onlineVia": "在線 · 經 {relay}",
+      "lastOnline": "{time}在線",
+      "neverConnected": "還沒連線過",
+      "rename": "重新命名",
+      "remove": "移除",
+      "lastUsed": "最近使用 {time}",
+      "neverUsed": "還沒使用過",
+      "addedAt": "{date}新增",
+      "current": "這台裝置",
+      "selfRemoved": "這個瀏覽器也已移除，需要重新輸入存取權杖才能繼續使用。",
+      "full": "清單已滿（{max} 個瀏覽器）。新瀏覽器仍可用存取權杖進入，但在你從這裡移除一些之前，它不會單獨列出，也無法單獨移除。",
+      "refusedFull": "無法新增此瀏覽器：最多只能新增 {max} 個瀏覽器。請先在下方移除一些，再重新載入此頁面。",
+      "refusedRoomNow": "現在有空位了。重新載入此頁面即可新增此瀏覽器。",
+      "directUnavailable": "讀不到直接存取的裝置。",
+      "directBadge": "直接存取",
+      "description": "能存取這台電腦的手機和瀏覽器。",
+      "count": "{total} 台 · {online} 台在線",
+      "add": "新增裝置",
+      "empty": "還沒有新增裝置",
+      "emptyHint": "手機掃碼、在這台電腦上確認後，就會出現在這裡。",
+      "emptyOffHint": "先在上面開啟一種連線方式。",
+      "onlineDirect": "在線 · 直接存取",
+      "viaRelayBadge": "掃碼配對",
+      "pushBadge": "通知",
+      "menu": "{name} 的更多操作",
+      "removeAllDirect": "移除全部直接存取的瀏覽器",
+      "loading": "正在讀取裝置…",
+      "relayUnavailable": "讀不到掃碼配對的裝置。"
+    },
+    "description": "在手機或其他電腦上使用這台電腦上的 BeeCode。",
+    "expand": "展開",
+    "collapse": "收合",
+    "methods": {
+      "title": "連線方式",
+      "description": "可以同時開啟多種，裝置會自動選能連上的那一個。",
+      "addOwnHint": "部署在你自己的伺服器上，資料只經過你的機器（{count}/{max}）"
+    },
+    "status": {
+      "label": "遠端存取狀態",
+      "add": "新增裝置",
+      "offTitle": "還沒有開啟遠端存取",
+      "offDescription": "開啟後，可以在手機或其他電腦上繼續使用這台電腦上的 BeeCode。推薦 SpaceRing 中繼：任何網路都能用，端對端加密，不用開放連接埠。",
+      "turnOnSrn": "用 SpaceRing 中繼開啟",
+      "useDirect": "使用直接存取",
+      "turnOnSrnShort": "開啟 SpaceRing 中繼",
+      "inUse": "{count} 台裝置正在使用",
+      "noneInUse": "現在沒有裝置在用",
+      "noneAdded": "還沒有新增裝置",
+      "anyNetworkTitle": "任何網路都能存取這台電腦",
+      "via": "經 {methods}",
+      "viaSrnRegion": "SpaceRing 中繼（{region}）",
+      "directOnlyTitle": "只能透過直接存取連線",
+      "directOnly": "離開這個網路（且沒有設定自己的網域）就連不上",
+      "unreachableTitle": "其他裝置現在無法存取這台電腦",
+      "connecting": "已開啟的中繼還沒有連通",
+      "issue": {
+        "signInTitle": "SpaceRing 中繼需要重新登入",
+        "signIn": "SpaceRing 登入已失效，經它的裝置現在連不上",
+        "scopeTitle": "SpaceRing 中繼需要重新授權",
+        "scope": "登入還沒有授權使用中繼，經它的裝置現在連不上",
+        "regionTitle": "SpaceRing 中繼需要更換地區",
+        "stoppedTitle": "SpaceRing 中繼已停止"
+      },
+      "signInAgain": "重新登入",
+      "reauthorize": "重新授權",
+      "chooseRegion": "選擇地區",
+      "openConsole": "開啟 SpaceRing 主控台",
+      "clockSkew": "這台電腦的時鐘與 SpaceRing 相差約 {minutes} 分鐘，配對和登入可能失敗。請在系統設定中開啟自動設定時間。"
+    }
+  },
+  "RemoteAccess": {
+    "spaceRing": "SpaceRing",
+    "connect": {
+      "title": "新增裝置",
+      "description": "用手機上的 BeeCode App 掃碼，或在其他電腦的瀏覽器開啟，就能在那台裝置上使用這台電腦上的 BeeCode。",
+      "appTitle": "下載 BeeCode App",
+      "appDownload": "下載 {platform} 版",
+      "tabRelay": "任何網路 · 掃碼配對",
+      "tabDirect": "直接存取",
+      "loading": "正在讀取…",
+      "relayUnavailable": "無法讀取中繼狀態。",
+      "openSettings": "開啟設定",
+      "generating": "正在產生 QR 碼…",
+      "pairingFailed": "無法產生配對 QR 碼：{message}",
+      "retry": "重試",
+      "expired": "QR 碼已失效",
+      "regenerate": "重新產生",
+      "copyLink": "複製連結",
+      "copied": "已複製",
+      "address": "位址",
+      "copyAddress": "複製位址",
+      "copyToken": "複製存取權杖",
+      "directLoopback": "直接存取現在只監聽本機（{address}），其他裝置連不上。請在設定裡把監聽位址改為所有網路介面。",
+      "tokenOnComputer": "存取權杖請在這台電腦上檢視",
+      "relayOffTitle": "經中繼存取沒有開啟",
+      "relayOffDetail": "在設定裡開啟 SpaceRing 或自架中繼後，就能在任何網路掃碼新增裝置。",
+      "relayNoneOnlineTitle": "現在沒有在線的中繼",
+      "relayNoneOnlineDetail": "已開啟的中繼還沒連上，連上後這裡會顯示 QR 碼。",
+      "relaySteps": {
+        "scan": {
+          "title": "用 BeeCode App 掃碼",
+          "detail": "沒裝 App 時，也可以用手機相機掃，在瀏覽器裡開啟"
+        },
+        "verify": {
+          "title": "核對數字",
+          "detail": "兩邊顯示同一組 6 位數字時，在這裡點「允許」"
+        },
+        "done": {
+          "title": "完成",
+          "detail": "之後在手機上直接開啟，不用再掃"
+        }
+      },
+      "waiting": "等待掃碼…",
+      "renewsIn": "{time} 後自動換新",
+      "disconnected": "中繼連線中斷，QR 碼已失效",
+      "relayChooser": "QR 碼經由的中繼",
+      "via": "經 {relay}",
+      "directOffTitle": "直接存取沒有開啟",
+      "directOffDetail": "開啟後，同一網路中的裝置可以用 BeeCode App 或瀏覽器開啟這台電腦上的 BeeCode。",
+      "turnOn": "開啟",
+      "confirmStartTitle": "向區域網路開放 BeeCode？",
+      "confirmStartDescription": "直接存取將監聽 {address}。同一網路中的任何裝置都能憑存取權杖連上 BeeCode，包括其中的終端機和代理。",
+      "cancel": "取消",
+      "directSteps": {
+        "network": {
+          "title": "連上同一網路",
+          "detail": "和這台電腦在同一 Wi-Fi，或能存取你設定的網域"
+        },
+        "open": {
+          "title": "掃碼開啟",
+          "detail": "在手機瀏覽器開啟 <code>{address}</code>"
+        },
+        "token": {
+          "title": "輸入存取權杖",
+          "detail": "只在第一次開啟時需要"
+        }
+      },
+      "addedTitle": "已新增 {device}",
+      "addedDescription": "之後在手機上直接開啟即可：用 BeeCode App，或在新增它的瀏覽器裡開啟（建議「加入主畫面」）。隨時可以在「設定 → 遠端存取 → 裝置」中移除。",
+      "addAnother": "再新增一台",
+      "finish": "完成",
+      "qrPairingLabel": "配對裝置用的 QR 碼",
+      "qrAddressLabel": "直接存取位址的 QR 碼",
+      "needsAccessToken": "需要輸入存取權杖確認",
+      "directScanSteps": {
+        "scan": {
+          "title": "用 BeeCode App 掃碼",
+          "detail": "在手機上的 App 裡新增電腦，掃描這個 QR 碼"
+        },
+        "allow": {
+          "title": "在這裡允許",
+          "detail": "裝置名稱會顯示在這裡，按一下「允許」"
+        },
+        "done": {
+          "title": "完成",
+          "detail": "之後它會自動連線，不需要存取權杖"
+        }
+      },
+      "addManually": "手動新增",
+      "scanInstead": "用 App 掃碼",
+      "qrDirectPairingLabel": "用 BeeCode App 新增裝置的 QR 碼"
+    },
+    "approval": {
+      "title": "要新增這台裝置嗎？",
+      "description": "允許後，這台裝置可以像你在電腦前一樣使用 BeeCode（檢視與修改程式碼、執行代理）。不是你本人操作就點「拒絕」。",
+      "checkCode": "核對手機上顯示的數字",
+      "noCapacity": "中繼上的裝置名額已滿，現在無法允許新裝置。請先在「裝置」裡移除一台不用的裝置，再讓對方重新掃碼。",
+      "manageDevices": "管理裝置",
+      "autoDeny": "{time} 後自動拒絕",
+      "queued": "還有 {count} 個請求",
+      "deny": "拒絕",
+      "allow": "允許",
+      "decideFailed": "操作失敗：{message}",
+      "via": "經 {relay}",
+      "matchHint": "兩邊一致再點「允許」",
+      "fullControl": "此裝置將能完全控制這台電腦；之後移除它只能切斷存取，無法撤銷它已經做過的變更。",
+      "answerFailed": "未能送出你的選擇，請重試。",
+      "viaDirect": "直接存取",
+      "directAsk": "{device} 要求透過直接存取連線",
+      "directFrom": "來自 <code>{address}</code>",
+      "directHint": "只有在你剛用該裝置掃碼時才允許。",
+      "directDevicesFull": "直接存取裝置已滿。請在「裝置」中移除不再使用的裝置後重新掃碼。",
+      "addsKnownDevice": "已是你的裝置",
+      "addsLanAsk": "{device} 想要新增區域網路存取",
+      "addsRelayAsk": "{device} 想要新增中繼存取",
+      "addsHint": "它已經能透過一種方式存取這台電腦。允許後它也能用這種方式；之後移除該裝置會同時移除兩種方式。",
+      "accountAsk": "你的 SpaceRing 帳號上的 {device} 要求連線到這台電腦",
+      "accountHint": "只有在你剛用該裝置選擇這台電腦時才允許。"
+    },
+    "srnSignOut": {
+      "title": "要登出 SpaceRing 嗎？",
+      "description": "這台電腦開著 SpaceRing 中繼。登出後，經 SpaceRing 連線的裝置會中斷，重新登入前都連不上。",
+      "confirm": "登出",
+      "cancel": "取消"
+    },
+    "sharedToken": {
+      "title": "輸入存取權杖以確認這項操作",
+      "description": "這個瀏覽器是透過直接存取加入的裝置，裝置不能自行管理遠端存取。輸入這個 BeeCode 的存取權杖來確認。權杖只用於這一次操作，不會儲存。",
+      "label": "存取權杖",
+      "confirm": "確認",
+      "cancel": "取消",
+      "wrongToken": "存取權杖不正確，請檢查後重試。",
+      "notSharedToken": "這是某台裝置的權杖，不是這個 BeeCode 的存取權杖。"
+    }
   },
   "DirectoryBrowser": {
     "title": "瀏覽目錄",
@@ -5109,7 +5656,8 @@
       "fr": "法語",
       "pt": "葡萄牙語",
       "ar": "阿拉伯語"
-    }
+    },
+    "moreActions": "{name} 的更多操作"
   },
   "ModelProviderSettings": {
     "sectionTitle": "模型供應商",
@@ -5413,7 +5961,9 @@
       "save": "儲存",
       "delete": "刪除",
       "dragSort": "拖曳排序",
-      "dragSortMessage": "拖曳排序快捷訊息：{name}"
+      "dragSortMessage": "拖曳排序快捷訊息：{name}",
+      "editOrder": "編輯順序",
+      "doneOrder": "完成"
     },
     "fields": {
       "title": "標題",
@@ -5436,7 +5986,8 @@
       "created": "已建立快捷訊息",
       "saved": "已儲存快捷訊息",
       "deleted": "已刪除快捷訊息"
-    }
+    },
+    "noMatch": "沒有符合的快捷訊息。"
   },
   "ConversationTags": {
     "tags": "標籤",
@@ -5815,10 +6366,10 @@
         "skipped": "保留了 {count} 個已存在的檔案",
         "refused": "有 {count} 個工作階段資料庫未寫回",
         "refusedHint": "它們來自舊版備份，資料庫與其預寫日誌是分開儲存的，無法證明兩者相符。你現有的資料庫未被更動——選擇還原到旁路資料夾即可取得原始檔案。",
-        "restartNow": "立即重新啟動",
-        "later": "稍後",
         "unsupportedNames": "有 {count} 個檔案因檔名在本系統上無法使用而未還原",
-        "unsupportedNamesHint": "它們來自另一種作業系統，檔名含有本系統不允許的字元（如 \\ 或 :）。其餘內容照常還原。"
+        "unsupportedNamesHint": "它們來自另一種作業系統，檔名含有本系統不允許的字元（如 \\ 或 :）。其餘內容照常還原。",
+        "restartNow": "立即重新啟動",
+        "later": "稍後"
       }
     },
     "remoteUnsupported": "備份與還原作用於執行 BeeCode 的那台機器上的資料。你目前連線的是遠端工作區——請直接在該伺服器上管理其備份。",
@@ -5939,6 +6490,7 @@
     "passphrasePlaceholder": "加密通行密語",
     "passphraseHint": "只儲存在這台裝置的鑰匙圈中，不會上傳。請在你的其他裝置上輸入同一組。",
     "assistantsRenamed": "有 {count} 個助手與本機已有的助手重名，已自動改名。",
+    "assistantsPersonaKept": "有 {count} 個助手保留了本機的人設：它們已經在本機寫好了人設檔案，匯入不會覆蓋。",
     "conflictTitle": "自動上傳已暫停",
     "conflictBody": "伺服器上有一份來自 {device}、{time} 的快照，本機尚未還原過。上傳會取代它，而伺服器不保留舊版本。",
     "conflictRestore": "還原它",
@@ -5948,8 +6500,7 @@
     "overwriteConfirmTitle": "取代伺服器上的快照？",
     "overwriteConfirmBody": "來自 {device}、{time} 的快照將被本機設定取代。伺服器不保留舊版本，那台機器的設定之後只能從那台機器上找回。",
     "overwriteConfirmAction": "取代",
-    "lastPulledAt": "上次還原：{time}",
-    "assistantsPersonaKept": "有 {count} 個助手保留了本機的人設：它們已經在本機寫好了人設檔案，匯入不會覆蓋。"
+    "lastPulledAt": "上次還原：{time}"
   },
   "backup": {
     "restore": {
@@ -5992,6 +6543,7 @@
     "disconnectedTitle": "連線已中斷",
     "reconnectingDescription": "正在嘗試重新連線伺服器，通常會在幾秒內自動恢復。",
     "reconnectNow": "立即重新連線",
+    "switchComputer": "切換電腦",
     "sessionExpiredTitle": "工作階段已過期",
     "sessionExpiredDescription": "登入狀態已失效，請重新登入以繼續。",
     "proxySignInTitle": "登入已過期",
@@ -5999,7 +6551,60 @@
     "goToLogin": "前往登入",
     "versionChangedTitle": "伺服器已執行 BeeCode {version}",
     "versionChangedDescription": "此頁面仍是 {version}，重新整理後即可使用伺服器上的版本。",
-    "reloadPage": "重新整理"
+    "reloadPage": "重新整理",
+    "relayRefusedTitle": "連線被拒絕",
+    "relayRefusedDescription": "電腦上的 BeeCode 拒絕了此裝置。請重新整理後再連線；如果仍被拒絕，請在電腦上重新連線此裝置。",
+    "connecting": "正在連線…",
+    "reconnecting": "正在重新連線…",
+    "phoneOffline": "手機沒有網路",
+    "deviceOffline": "這台裝置沒有網路",
+    "serverUnreachable": "連不上伺服器",
+    "computerOffline": "{name} 不在線上",
+    "computerUnreachable": "連不上 {name}",
+    "theComputer": "電腦",
+    "retry": "重試",
+    "retrying": "正在重試…",
+    "phoneRemovedTitle": "這支手機已被移除",
+    "phoneRemovedDescription": "電腦不再接受這支手機。重新加入這台電腦後，就能繼續在這裡使用。",
+    "addAgain": "重新加入"
+  },
+  "RelayApp": {
+    "uploadTooLarge": "經中繼存取時單一檔案不能超過 512 MB"
+  },
+  "RelayPushSettings": {
+    "title": "推播到這台裝置",
+    "description": "頁面關閉時也能在這台裝置上收到通知。開啟後，推播負責的事件只透過推播提醒，這個頁面本身不再跳出通知。",
+    "loadFailed": "無法讀取推播狀態：{error}",
+    "enableFailed": "無法開啟推播",
+    "disableFailed": "無法關閉推播",
+    "saveFailed": "無法儲存推播設定",
+    "permissionDenied": "這個頁面的通知已被封鎖。請在瀏覽器設定裡允許後再試。",
+    "permissionDismissed": "沒有取得通知權限。",
+    "noServiceWorker": "這個頁面沒有可以接收推播的 Service Worker。請重新整理頁面後再試。",
+    "eventsTitle": "推播哪些事件",
+    "eventsHint": "選擇要通知這台裝置的智能體事件。",
+    "hideContent": "隱藏通知內容",
+    "hideContentHint": "通知只說明發生了什麼，不帶會話標題和智能體。",
+    "testTitle": "測試推播",
+    "testHint": "立即給這台裝置發一則通知，確認推播能收到。",
+    "sendTest": "傳送測試推播",
+    "testOk": "已傳送，推播服務已接收",
+    "testFailed": "傳送失敗：{reason}",
+    "statusOnly": "推播服務回傳 {status}",
+    "networkError": "無法連線推播服務",
+    "lastFailure": "上次推播失敗：{time} · {reason}",
+    "expired": "訂閱已失效，請重新開啟",
+    "limitations": "iOS 需要 16.4 以上並先加入主畫面；Chrome 的推播走 FCM，電腦的網路要能存取它，中國大陸的網路下通常用不了。",
+    "homeScreenRequired": "在 iPhone 和 iPad 上，要先把這個頁面加入主畫面才能收推播：點「分享」→「加入主畫面」，再從主畫面開啟 BeeCode（需要 iOS 16.4 以上）。",
+    "unsupported": "這個瀏覽器收不到推播通知。",
+    "nativeDescription": "即使 BeeCode App 已關閉或在背景，也能在這支手機上收到通知。",
+    "nativeExpired": "這支手機的推播註冊已過期。App 下次開啟這台電腦時會自動續上。",
+    "nativePermissionDenied": "系統設定中已關閉 BeeCode 的通知。在那裡重新開啟後，推播會自動恢復。",
+    "nativeUnsupported": "這支手機沒有 Google 推播服務，BeeCode 只能在 App 開啟時提醒你。",
+    "nativeNoToken": "手機的推播服務還沒有回應，請稍後再試。",
+    "nativeRateLimited": "BeeCode 推播服務要求稍候，請一分鐘後再試。",
+    "nativeGatewayFailed": "無法連線到 BeeCode 推播服務，請稍後再試。",
+    "nativeLimitations": "推播經由 BeeCode 推播服務及 Apple 或 Google 送達手機，內容全程加密，只有這支手機能解開。"
   },
   "LiveFeedback": {
     "placeholder": "在 {agent} 工作時給它留言…",
@@ -6113,7 +6718,8 @@
     "eventsTitle": "事件",
     "eventsHint": "關掉不想被打斷的事件。同一事件在數秒內重複觸發時只通知一次。權限請求包含計畫核准。",
     "eventBackgroundTask": "背景任務",
-    "eventWorkTask": "待辦任務"
+    "eventWorkTask": "待辦任務",
+    "nativeAppNote": "在 BeeCode App 裡，提醒以 App 推播通知的形式送到這支手機，這裡不使用瀏覽器通知。"
   },
   "WindowAttentionSettings": {
     "title": "工作列 / Dock 提醒",
@@ -6892,6 +7498,7 @@
     "requeueSessionLabel": "下次執行的會話",
     "requeueSessionContinue": "繼續原會話",
     "requeueSessionFresh": "新會話從頭開始",
+    "moreActions": "更多操作",
     "actionArchive": "封存",
     "actionUnarchive": "取消封存",
     "actionDefer": "以後處理",
@@ -6966,7 +7573,7 @@
     "threadCommentLabelSeveral": "任務完成後在每個議題下發評論",
     "threadCommentReplyLabel": "#{number} 的回覆",
     "threadCommentPlaceholder": "留空則只發布交付情況。",
-    "threadCommentHint": "由智慧體起草，公開前請檢查。Codeg 會在後面補一行交付情況；儲存庫設定裡開著落款時還會附上 Codeg 落款。",
+    "threadCommentHint": "由智慧體起草，公開前請檢查。BeeCode 會在後面補一行交付情況；儲存庫設定裡開著落款時還會附上 BeeCode 落款。",
     "completeSubmit": "完成",
     "settingsTitle": "任務設定",
     "settingsDescription": "{folder} 中任務的預設配置。",
@@ -7105,7 +7712,7 @@
     "deliverPrClosesFixedMr": "已在這個任務第一次交付時定下——要改的話，請到平台上編輯這個合併請求的描述。",
     "deliverPrRemoteLoading": "正在讀取專案的遠端儲存庫…",
     "deliverPrRemoteMissingDescription": "這個專案還沒有 origin 遠端儲存庫，暫時無法建立 PR。",
-    "deliverPrRemoteUnsupportedDescription": "這個專案的 origin 在 {host} 上，codeg 認不出它是 GitHub、GitLab 還是 Gitea，暫時無法建立 PR。",
+    "deliverPrRemoteUnsupportedDescription": "這個專案的 origin 在 {host} 上，BeeCode 認不出它是 GitHub、GitLab 還是 Gitea，暫時無法建立 PR。",
     "deliverPrRemoteFailedDescription": "讀取專案的遠端儲存庫失敗，暫時無法建立 PR。",
     "deliverPrRemoteStepAddOrigin": "在專案目錄中新增 origin：",
     "deliverPrRemoteSetUrlHint": "已有 origin 但指向別處？改用",
@@ -7122,7 +7729,7 @@
     "deliverPrTitleLabelMr": "合併請求標題",
     "deliverPrBodyLabel": "拉取請求描述",
     "deliverPrBodyLabelMr": "合併請求描述",
-    "deliverPrBodyPlaceholder": "改了什麼、為什麼改、如何驗證。留空則只保留 codeg 自動加入的關聯資訊。",
+    "deliverPrBodyPlaceholder": "改了什麼、為什麼改、如何驗證。留空則只保留 BeeCode 自動加入的關聯資訊。",
     "deliverPrBodyPreview": "預覽完整描述",
     "deliverPrBodyPreviewMr": "預覽完整描述",
     "deliverPrDraft": "建立為草稿",
@@ -7151,6 +7758,8 @@
     "deliverPrBackSubmit": "推送",
     "deliverPrBackDone": "已推回 PR",
     "deliverPrBackDoneMr": "已推回合併請求",
+    "badgePersonalAgent": "個人助手派出",
+    "badgePersonalAgentExecutor": "個人助手派出 · {executor}",
     "deliverPrUncommitted": "任務工作樹裡還有 {count} 個未提交的檔案。會先提交到 {branch}，再和其餘變更一起推送。",
     "deliverPrUncommittedFiles": "要提交的檔案",
     "deliverPrCommitMessageLabel": "提交訊息",
@@ -7169,9 +7778,7 @@
     "conversationSelectionReplaced": "此任務的智慧體與其對話不同：下次執行會用下面的設定開啟新對話。",
     "settingsAgentFrozenHint": "任務會保留建立時的智慧體和選項——此處的修改只影響之後建立的任務。",
     "actionEditTaskConfig": "編輯任務設定",
-    "selectorOnlyHint": "審閱中只能修改智慧體選項，任務描述和標題保持不變。",
-    "badgePersonalAgent": "個人助手派出",
-    "badgePersonalAgentExecutor": "個人助手派出 · {executor}"
+    "selectorOnlyHint": "審閱中只能修改智慧體選項，任務描述和標題保持不變。"
   },
   "CustomSkillsSettings": {
     "overwrite": {
@@ -7731,6 +8338,14 @@
     "title": "儲存庫面板",
     "pickFolder": "選擇專案資料夾",
     "noRemote": "該資料夾沒有可識別的程式碼託管遠端（origin）",
+    "noRemoteTitle": "沒有程式碼託管遠端",
+    "unsupportedHostTitle": "不支援的程式碼託管平台",
+    "emptyOpenIssues": "沒有開啟中的議題",
+    "emptyOpenPrs": "沒有開啟中的拉取請求",
+    "emptyOpenMrs": "沒有開啟中的合併請求",
+    "emptyOpenIssuesHint": "新增一個議題，或在「全部」中查看已關閉的議題",
+    "emptyOpenChangesHint": "已關閉和已合併的可在「全部」中查看",
+    "showAllStates": "查看全部",
     "errors": {
       "noAccount": "尚未為 {host} 設定 {provider} 帳號。請先在「設定 → 版本控制」中新增，才能載入這個儲存庫。",
       "unsupportedHost": "儲存庫面板目前僅支援 GitHub、GitLab、Gitea 與 CNB，而 {host} 不屬於其中任何一種。如果它是自架的 GitHub Enterprise、GitLab、Gitea、Forgejo 或 CNB 執行個體，請在「設定 → 版本控制」中為它新增帳號。",
@@ -7849,6 +8464,7 @@
     "checksPassing": "{count} 項通過",
     "checksFailing": "{count} 項失敗",
     "checksPending": "{count} 項進行中",
+    "checksNeutralCount": "{count} 項無結論",
     "checkAllowFailure": "允許失敗",
     "checkSuccess": "通過",
     "checkFailure": "失敗",
@@ -7944,6 +8560,8 @@
     "settingsPrDefaultHint": "開啟 PR 或 MR 的處理對話框時預先選取的方式。",
     "settingsWritebackDefault": "預設回寫留言",
     "settingsWritebackDefaultHint": "處理對話框裡那個開關的初始狀態，每個項目仍可單獨調整。",
+    "settingsCommentFooter": "評論末尾附 BeeCode 落款",
+    "settingsCommentFooterHint": "在 BeeCode 發出的每則評論末尾加上「🤖 Generated with BeeCode」，並連結到 BeeCode 儲存庫。",
     "settingsPromptsIntro": "常駐提示詞會接在所選情境的內建指令之後、你在處理對話框裡填的補充說明之前，內建指令不需在這裡重複。它只隨任務的第一輪送出；每一輪都要帶的內容請寫在待辦任務設定的提示詞裡。",
     "settingsPromptsLabel": "情境",
     "settingsPromptAll": "所有情境",
@@ -7963,7 +8581,8 @@
     "autoWebhook": "事件觸發（Webhook）",
     "autoWebhookHint": "儲存庫平台通知有 Issue 或 PR 變更時立即掃描。",
     "autoWebhookUrl": "Payload URL",
-    "autoWebhookUrlUnavailable": "桌面版只有在 Web 服務執行時才能接收 Webhook——請先在 設定 → Web 服務 中啟動。",
+    "autoWebhookUrlUnavailable": "桌面版只有在直接存取開啟時才能接收 Webhook——請先在 設定 → 遠端存取 中開啟。",
+    "autoWebhookUrlRelay": "經中繼存取時無法提供程式碼託管平台可以投遞 Webhook 的位址，請在電腦上的 BeeCode 中複製。",
     "autoWebhookSecret": "密鑰",
     "autoWebhookSecretPending": "儲存時會自動產生密鑰。",
     "autoWebhookShowSecret": "顯示密鑰",
@@ -8024,9 +8643,6 @@
     "autoSkipMissingLabel": "無符合標籤",
     "autoSkipAuthorNotIncluded": "作者不在名單",
     "save": "儲存",
-    "checksNeutralCount": "{count} 項無結論",
-    "settingsCommentFooter": "評論末尾附 Codeg 落款",
-    "settingsCommentFooterHint": "在 codeg 發出的每則評論末尾加上「🤖 Generated with Codeg」，並連結到 Codeg 儲存庫。",
     "checksAwaitingApproval": "{count} 個工作流程等待核准",
     "checksApprovalShort": "待核准",
     "approveUnknownTitle": "可能有工作流程在等待核准",
@@ -8193,11 +8809,11 @@
         "network": "連不上 SRN Harness。",
         "rateLimited": "SRN Harness 要求稍後再試。",
         "server": "SRN Harness 傳回了錯誤（{status}）。",
-        "other": "SRN Harness 傳回的內容這個 Codeg 讀不了。"
+        "other": "SRN Harness 傳回的內容這個 BeeCode 讀不了。"
       }
     },
     "link": {
-      "discoverOff": "這個 Codeg 已關閉「探索」，所以無法在這裡開啟 {ref}。"
+      "discoverOff": "這個 BeeCode 已關閉「探索」，所以無法在這裡開啟 {ref}。"
     },
     "discover": {
       "search": {
@@ -8320,7 +8936,7 @@
           "low": "沒有發現需要提醒的地方。",
           "medium": "有些地方值得在安裝前看一看。",
           "high": "等待人工審核。",
-          "unknown": "這個版本的 Codeg 不認得這個風險等級，更新 Codeg 也許能解決。"
+          "unknown": "這個版本的 BeeCode 不認得這個風險等級，更新 BeeCode 也許能解決。"
         },
         "reviewed": "已人工審核",
         "notReviewed": "未經人工審核",
@@ -8483,12 +9099,12 @@
         "copyFailed": "無法複製到剪貼簿。",
         "copyErrors": {
           "notFound": "SRN Harness 沒有保存這份定義的副本。",
-          "tooLarge": "定義檔超過了 Codeg 能複製的大小（256 KB）。",
-          "invalidResponse": "定義檔不是 Codeg 能複製的文字。",
-          "invalidRef": "Codeg 無法取得這份定義：它的檔案雜湊無效。",
-          "unsupported": "這個版本的 Codeg 還不能複製定義，更新後即可複製。",
-          "unsupportedRemote": "遠端主機上的 Codeg 還不能複製定義，在那台主機上更新後即可複製。",
-          "unsupportedWeb": "Codeg 伺服器還不能複製定義，更新伺服器後即可複製。"
+          "tooLarge": "定義檔超過了 BeeCode 能複製的大小（256 KB）。",
+          "invalidResponse": "定義檔不是 BeeCode 能複製的文字。",
+          "invalidRef": "BeeCode 無法取得這份定義：它的檔案雜湊無效。",
+          "unsupported": "這個版本的 BeeCode 還不能複製定義，更新後即可複製。",
+          "unsupportedRemote": "遠端主機上的 BeeCode 還不能複製定義，在那台主機上更新後即可複製。",
+          "unsupportedWeb": "BeeCode 伺服器還不能複製定義，更新伺服器後即可複製。"
         }
       },
       "plugin": {
@@ -8581,14 +9197,14 @@
         "notFoundHint": "它可能已被重新命名或移除。清單顯示的是各智能體目前的設定。",
         "rename": "重新命名",
         "remove": "移除…",
-        "notEditable": "在設定了這個服務的智能體中，Codeg 都無法修改它；下方每個智能體都寫明了原因。",
-        "definitionNotEditable": "在持有這份定義的智能體中，Codeg 都無法修改它；下方每個智能體都寫明了原因。",
+        "notEditable": "在設定了這個服務的智能體中，BeeCode 都無法修改它；下方每個智能體都寫明了原因。",
+        "definitionNotEditable": "在持有這份定義的智能體中，BeeCode 都無法修改它；下方每個智能體都寫明了原因。",
         "definition": "定義",
         "definitions": "定義",
         "definitionLetter": "定義 {letter}",
         "edit": "編輯",
         "editLetter": "編輯 {letter}",
-        "noDefinition": "沒有哪個智能體的定義是 Codeg 能讀取的。下方每個智能體都寫明了項目的問題。",
+        "noDefinition": "沒有哪個智能體的定義是 BeeCode 能讀取的。下方每個智能體都寫明了項目的問題。",
         "agents": "智能體",
         "extra": "它自己的欄位，保持原樣：",
         "saving": "正在儲存…",
@@ -8606,7 +9222,7 @@
         "reserved": "內建服務的名稱，僅列出",
         "readOnly": "唯讀",
         "skipped": "在會話中會被略過",
-        "entryUnreadable": "Codeg 無法讀取這個條目"
+        "entryUnreadable": "BeeCode 無法讀取這個條目"
       },
       "agents": {
         "showAll": "顯示全部智能體（{count, number} 個未安裝）",
@@ -8626,18 +9242,18 @@
           "ok": "可以讀取",
           "missing": "尚未建立，第一次儲存時建立",
           "unreadable": "無法讀取",
-          "readOnly": "Codeg 不修改它",
+          "readOnly": "BeeCode 不修改它",
           "unknown": "狀態未知（{status}）"
         },
-        "unknownAgent": "這個 Codeg 不認得這個智能體。更新 Codeg 後才能管理它的服務。",
+        "unknownAgent": "這個 BeeCode 不認得這個智能體。更新 BeeCode 後才能管理它的服務。",
         "symlink": "這個路徑是一個連結：儲存時寫入它指向的檔案。",
         "commentsLost": "這個檔案裡有註解，儲存會移除它們。",
         "pluginGate": "外掛開關，會隨之一起修改：",
         "sessions": "會話",
         "deliveryFile": "智能體啟動時自行讀取這個檔案。",
-        "deliverySession": "會話開始時，Codeg 會把已啟用的服務傳送給智能體。",
-        "deliveryUnknown": "這個 Codeg 不知道這個智能體如何接收服務。",
-        "capsUnknown": "這個 Codeg 裡還沒有啟動過這個智能體的會話，所以還不知道它的會話會接收哪些遠端服務。",
+        "deliverySession": "會話開始時，BeeCode 會把已啟用的服務傳送給智能體。",
+        "deliveryUnknown": "這個 BeeCode 不知道這個智能體如何接收服務。",
+        "capsUnknown": "這個 BeeCode 裡還沒有啟動過這個智能體的會話，所以還不知道它的會話會接收哪些遠端服務。",
         "capsAll": "它最近一次會話（{when}）會接收 HTTP 和 SSE 服務。",
         "capsSkips": "它最近一次會話（{when}）沒有宣告支援 {transports}：這類服務在它的會話中會被略過。",
         "entries": "服務",
@@ -8650,12 +9266,12 @@
         "legacy": "舊位置",
         "skipped": "在會話中會被略過",
         "builtIn": "<code>codeg-mcp</code>（內建）",
-        "builtInNote": "Codeg 自己的協作服務。它不在這個檔案裡，請在 設定 › 協作 中開啟或關閉。",
+        "builtInNote": "BeeCode 自己的協作服務。它不在這個檔案裡，請在 設定 › 協作 中開啟或關閉。",
         "openCollaboration": "開啟設定"
       },
       "blocks": {
-        "unknownAgent": "這個 Codeg 不認得這個智能體；更新 Codeg 後才能管理它。",
-        "listedOnly": "Codeg 只列出這個智能體的服務，不修改它的檔案。"
+        "unknownAgent": "這個 BeeCode 不認得這個智能體；更新 BeeCode 後才能管理它。",
+        "listedOnly": "BeeCode 只列出這個智能體的服務，不修改它的檔案。"
       },
       "secrets": {
         "show": "顯示 {name}",
@@ -8670,7 +9286,7 @@
         "copyCommand": "複製命令"
       },
       "rowResult": {
-        "unsupported": "沒有儲存：這個 Codeg 版本太舊，請先更新。",
+        "unsupported": "沒有儲存：這個 BeeCode 版本太舊，請先更新。",
         "failed": "沒有儲存。",
         "changedElsewhere": "沒有儲存：讀取之後檔案被修改過了。現在顯示的是它目前的樣子；如果仍然需要，請再切換一次。",
         "busy": "沒有儲存：另一次儲存正在進行。",
@@ -8686,7 +9302,7 @@
         "manage": "管理智能體",
         "uninstall": "解除安裝…",
         "changedNote": "在這裡改過的項目，更新時會被取代；解除安裝時會保留，除非你在解除安裝時勾選它。",
-        "catalogOff": "更新它、把它加到更多智能體，都要詢問 SRN Harness，而這個 Codeg 已關閉 SRN Harness。解除安裝仍然可用。",
+        "catalogOff": "更新它、把它加到更多智能體，都要詢問 SRN Harness，而這個 BeeCode 已關閉 SRN Harness。解除安裝仍然可用。",
         "states": {
           "asInstalled": "與安裝時一致",
           "changedLocally": "本機改過",
@@ -8710,8 +9326,8 @@
         "createsFile": "新檔案",
         "pluginGate": "外掛開關",
         "backupCopy": "儲存前的副本在這裡：",
-        "unsupported": "這個 Codeg 版本太舊，無法執行這個操作。請先更新。",
-        "failed": "請求沒有送達 Codeg。",
+        "unsupported": "這個 BeeCode 版本太舊，無法執行這個操作。請先更新。",
+        "failed": "請求沒有送達 BeeCode。",
         "checking": "正在檢查將要寫入的內容…",
         "reread": "讀取之後有檔案被修改過。以下是現在會寫入的內容。",
         "ready": "以下是將要寫入的內容。確認之前不會儲存任何東西。",
@@ -8721,7 +9337,7 @@
         "saved": "已儲存。",
         "busySave": "另一次儲存正在進行，所以什麼都沒有寫入。請重試。",
         "writeFailed": "儲存中途失敗。已經寫入的檔案盡可能還原了；每個智能體都寫明了它的情況。",
-        "unknownOutcome": "這個 Codeg 無法判斷是否儲存成功。請重新讀取設定確認。",
+        "unknownOutcome": "這個 BeeCode 無法判斷是否儲存成功。請重新讀取設定確認。",
         "notSaved": "什麼都沒有儲存。每個智能體都寫明了原因。"
       },
       "status": {
@@ -8755,7 +9371,7 @@
         "willReplace": "現有的定義不同，將被取代",
         "staysOff": "保持停用",
         "commentsLost": "儲存會移除檔案中的註解",
-        "entryReadOnly": "已有同名項目，Codeg 不修改它"
+        "entryReadOnly": "已有同名項目，BeeCode 不修改它"
       },
       "dialog": {
         "close": "關閉",
@@ -8783,7 +9399,7 @@
         "name": "名稱",
         "keyRule": "字母、數字、- 和 _，最多 64 個字元：Claude Code 等智能體會用它組成工具名稱。",
         "keyEmpty": "請為服務取個名稱。",
-        "keyReserved": "<code>codeg-mcp</code> 是 Codeg 內建服務的名稱，請換一個。",
+        "keyReserved": "<code>codeg-mcp</code> 是 BeeCode 內建服務的名稱，請換一個。",
         "keyInvalid": "只能使用字母、數字、- 和 _，最多 64 個字元。",
         "renameElsewhere": "要修改名稱，請在服務詳情中使用「重新命名」。",
         "viewLabel": "編輯方式",
@@ -8820,7 +9436,7 @@
         "url": "網址",
         "urlRequired": "請輸入服務的網址。",
         "urlInsecure": "這個網址不是 HTTPS，傳給它的內容（包括請求標頭）都以未加密的方式傳輸。如果服務就在智能體所在的電腦上，這沒有問題。",
-        "urlUnreadable": "這看起來不像 Codeg 能辨識的網址。儲存前請檢查一下。",
+        "urlUnreadable": "這看起來不像 BeeCode 能辨識的網址。儲存前請檢查一下。",
         "applyTo": "套用到",
         "applyToCreate": "預設勾選：已安裝、並支援這種傳輸方式的智能體。",
         "applyToEdit": "預設勾選：目前使用這份定義的智能體。",
@@ -8855,7 +9471,7 @@
         "title": "移除 <code>{key}</code>",
         "intro": "從下方勾選的每個智能體的設定檔中刪除這個服務的項目。",
         "from": "從這些智能體移除",
-        "readOnly": "Codeg 無法修改這個項目",
+        "readOnly": "BeeCode 無法修改這個項目",
         "others": "沒有勾選的智能體會保留它。"
       },
       "rename": {
@@ -8864,7 +9480,7 @@
         "newName": "新名稱",
         "taken": "{agents} 中已經有名為 <code>{name}</code> 的服務。",
         "renamedIn": "將重新命名的智能體：{agents}",
-        "keptIn": "保留舊名稱：{agents}（Codeg 無法在那裡修改）。",
+        "keptIn": "保留舊名稱：{agents}（BeeCode 無法在那裡修改）。",
         "mergesWith": "{agents} 中也有名為 <code>{name}</code> 的服務；重新命名之後兩者會列在同一個名稱下。"
       },
       "confirm": {
@@ -8884,7 +9500,7 @@
       },
       "paste": {
         "title": "貼上設定",
-        "description": "Codeg 會辨識其中的服務；由你決定新增哪些、新增到哪裡。",
+        "description": "BeeCode 會辨識其中的服務；由你決定新增哪些、新增到哪裡。",
         "textLabel": "設定",
         "textHint": "README 或其他智能體檔案中的 <code>mcpServers</code> 片段、單一服務的項目，或 Codex 的 <code>mcp_servers</code> 表格。",
         "read": "辨識",
@@ -8903,15 +9519,15 @@
         "addTo": "新增到",
         "getsServers": "{count, plural, =0 {一個都不會新增} other {新增 # 個服務}}",
         "secretsPlain": "這些服務中的金鑰會以明文寫入每個勾選的智能體的設定檔。",
-        "unsupported": "這個 Codeg 版本太舊，無法辨識貼上的設定。請先更新。",
+        "unsupported": "這個 BeeCode 版本太舊，無法辨識貼上的設定。請先更新。",
         "failed": "無法辨識這段文字。"
       },
       "errors": {
-        "unsupported": "這個 Codeg 的版本太舊，無法使用 MCP 分區。請先更新，再在這裡管理 MCP 服務。",
-        "unsupportedRemote": "遠端主機上的 Codeg 版本太舊，無法使用 MCP 分區。請在那台主機上更新後，再管理 MCP 服務。",
-        "unsupportedWeb": "Codeg 伺服器的版本太舊，無法使用 MCP 分區。請先更新伺服器，再管理 MCP 服務。",
+        "unsupported": "這個 BeeCode 的版本太舊，無法使用 MCP 分區。請先更新，再在這裡管理 MCP 服務。",
+        "unsupportedRemote": "遠端主機上的 BeeCode 版本太舊，無法使用 MCP 分區。請在那台主機上更新後，再管理 MCP 服務。",
+        "unsupportedWeb": "BeeCode 伺服器的版本太舊，無法使用 MCP 分區。請先更新伺服器，再管理 MCP 服務。",
         "loadFailed": "無法讀取智能體的設定。",
-        "invalidResponse": "無法讀取這個 Codeg 傳回的結果。更新 Codeg 也許能解決。",
+        "invalidResponse": "無法讀取這個 BeeCode 傳回的結果。更新 BeeCode 也許能解決。",
         "refreshFailed": "無法重新讀取設定；以下是之前讀取的內容。",
         "retry": "重試"
       },
@@ -8921,22 +9537,22 @@
         "failed": "{agent} 中的 {key} 沒有變更。"
       },
       "issues": {
-        "io_permission_denied": "Codeg 沒有權限讀取這個檔案。",
+        "io_permission_denied": "BeeCode 沒有權限讀取這個檔案。",
         "io_error": "無法讀取這個檔案。",
         "not_utf8": "這個檔案不是 UTF-8 文字。",
         "invalid_json": "這個檔案不是有效的 JSON。",
         "invalid_toml": "這個檔案不是有效的 TOML。",
         "invalid_yaml": "這個檔案不是有效的 YAML。",
         "root_not_object": "這個檔案的最上層不是一個物件。",
-        "duplicate_key_file": "<code>{key}</code> 在這個檔案中出現了兩次，Codeg 無法判斷智能體使用的是哪一個。請手動修正這個檔案。",
-        "duplicate_key_related": "<code>{key}</code> 在 <code>{path}</code> 中出現了兩次，Codeg 無法判斷哪一個有效。請手動修正那個檔案。",
-        "container_invalid": "這個檔案中的 <code>{key}</code> 不是服務清單，所以 Codeg 不修改這個檔案。",
-        "managed_by_agent": "這個檔案由智能體自行管理；Codeg 只列出它的服務。",
+        "duplicate_key_file": "<code>{key}</code> 在這個檔案中出現了兩次，BeeCode 無法判斷智能體使用的是哪一個。請手動修正這個檔案。",
+        "duplicate_key_related": "<code>{key}</code> 在 <code>{path}</code> 中出現了兩次，BeeCode 無法判斷哪一個有效。請手動修正那個檔案。",
+        "container_invalid": "這個檔案中的 <code>{key}</code> 不是服務清單，所以 BeeCode 不修改這個檔案。",
+        "managed_by_agent": "這個檔案由智能體自行管理；BeeCode 只列出它的服務。",
         "file_not_writable": "這個檔案是唯讀的。",
         "related_file_unreadable": "<code>{path}</code> 需要一起修改，但它無法讀取或修改。",
         "entry_not_an_object": "這個項目不是一個物件。",
         "missing_command_or_url": "這個項目既沒有指令也沒有網址。",
-        "unsupported_type": "它的類型 <code>{word}</code> 不是 Codeg 認得的。",
+        "unsupported_type": "它的類型 <code>{word}</code> 不是 BeeCode 認得的。",
         "command_and_url": "這個項目同時有指令和網址。",
         "invalid_command": "指令缺失、為空或不是文字。",
         "invalid_url": "網址缺失或為空。",
@@ -8947,16 +9563,16 @@
         "unsupported_transport": "這個智能體無法執行 {transport} 服務，所以不使用這個項目。",
         "rejected_by_agent": "智能體不接受這種形式的項目。",
         "legacy_location": "它位於智能體舊版本存放服務的位置；編輯時會移到目前的位置。",
-        "reserved_key": "<code>codeg-mcp</code> 是 Codeg 內建服務的名稱。使用這個名稱的項目只會列出，不會傳給任何會話。",
-        "duplicate_key_entry": "這個名稱在檔案中出現了兩次。在手動修正檔案之前，Codeg 不會修改它。",
-        "duplicate_key_field": "<code>{field}</code> 在這個項目中出現了兩次。在手動修正檔案之前，Codeg 不會修改它。",
-        "agent_read_only": "Codeg 只列出這個智能體的服務，不修改它的檔案。",
+        "reserved_key": "<code>codeg-mcp</code> 是 BeeCode 內建服務的名稱。使用這個名稱的項目只會列出，不會傳給任何會話。",
+        "duplicate_key_entry": "這個名稱在檔案中出現了兩次。在手動修正檔案之前，BeeCode 不會修改它。",
+        "duplicate_key_field": "<code>{field}</code> 在這個項目中出現了兩次。在手動修正檔案之前，BeeCode 不會修改它。",
+        "agent_read_only": "BeeCode 只列出這個智能體的服務，不修改它的檔案。",
         "file_read_only": "這個檔案是唯讀的。",
-        "basis_required": "Codeg 儲存之前沒有讀取過這個檔案。",
-        "basis_mismatch": "Codeg 讀取之後，這個檔案被修改過了。",
+        "basis_required": "BeeCode 儲存之前沒有讀取過這個檔案。",
+        "basis_mismatch": "BeeCode 讀取之後，這個檔案被修改過了。",
         "key_invalid": "這個名稱含有新服務名稱不能使用的字元。",
         "key_invalid_rename": "新名稱含有服務名稱不能使用的字元。",
-        "key_reserved": "<code>codeg-mcp</code> 保留給 Codeg 的內建服務。",
+        "key_reserved": "<code>codeg-mcp</code> 保留給 BeeCode 的內建服務。",
         "key_exists": "這裡已經有名為 <code>{name}</code> 的服務了。",
         "key_structural": "在這個檔案中，<code>mcpServers</code> 不能用作服務名稱。",
         "entry_not_found": "這個檔案中沒有這個服務。",
@@ -8968,25 +9584,25 @@
         "env_name_required": "有一個環境變數沒有名稱。",
         "header_name_required": "有一個請求標頭沒有名稱。",
         "disable_unsupported": "這個智能體沒有停用服務的設定。",
-        "edit_failed": "Codeg 無法直接修改這個檔案。",
+        "edit_failed": "BeeCode 無法直接修改這個檔案。",
         "lock_busy": "另一次儲存佔用智能體設定的鎖太久了。",
         "lock_held": "上一次未完成的儲存留下的鎖檔擋住了這次儲存：<code>{path}</code>。",
         "codex_lock_busy": "Codex 的設定正被另一次修改佔用。",
         "codex_lock_held": "一次未完成的 Codex 設定修改留下的鎖檔擋住了這次儲存。",
         "codex_repair_needed": "一次中斷的 Codex 設定修改需要先修復。",
-        "backup_failed": "Codeg 無法在寫入前保留這個檔案的副本，所以沒有寫入。",
+        "backup_failed": "BeeCode 無法在寫入前保留這個檔案的副本，所以沒有寫入。",
         "write_failed": "寫入檔案失敗。",
-        "changed_after_write": "Codeg 寫入之後，有其他程式修改了 <code>{file}</code>，所以保留了它目前的樣子。",
-        "restore_failed": "Codeg 無法把 <code>{file}</code> 還原。",
+        "changed_after_write": "BeeCode 寫入之後，有其他程式修改了 <code>{file}</code>，所以保留了它目前的樣子。",
+        "restore_failed": "BeeCode 無法把 <code>{file}</code> 還原。",
         "outside_mcp_servers": "這次修改會涉及 Codex 的 MCP 服務以外的內容，所以被拒絕了。",
         "yaml_comments_lost": "儲存會移除這個檔案中的註解。",
         "fields_dropped": "只有另一類服務才使用的欄位已被移除：<code>{fields}</code>。",
         "snippet_empty": "沒有可以辨識的內容。",
-        "snippet_unrecognized": "Codeg 在這段文字中沒有找到 MCP 服務。",
-        "unknown": "這個 Codeg 不認得的問題：<code>{name}</code>。"
+        "snippet_unrecognized": "BeeCode 在這段文字中沒有找到 MCP 服務。",
+        "unknown": "這個 BeeCode 不認得的問題：<code>{name}</code>。"
       },
       "local": {
-        "suggestedChromeNote": "把表單填成 Google 官方的 chrome-devtools-mcp——registry 裡有同名的仿冒套件，這裡釘死的是真的那個。它驅動的是另一個 Chrome，codeg 管不到：你會拿到內建瀏覽器工具沒有的網路與效能資料，也拿不到它們的那套防護——沒有按分頁分享、沒有活動列、沒有逐段程式碼確認。<code>npx</code> 會在第一次執行時從 npm 下載這個套件。"
+        "suggestedChromeNote": "把表單填成 Google 官方的 chrome-devtools-mcp——registry 裡有同名的仿冒套件，這裡釘死的是真的那個。它驅動的是另一個 Chrome，BeeCode 管不到：你會拿到內建瀏覽器工具沒有的網路與效能資料，也拿不到它們的那套防護——沒有按分頁分享、沒有活動列、沒有逐段程式碼確認。<code>npx</code> 會在第一次執行時從 npm 下載這個套件。"
       }
     },
     "install": {
@@ -9069,7 +9685,7 @@
       },
       "options": {
         "title": "執行方式",
-        "package": "由 Codeg 啟動的套件",
+        "package": "由 BeeCode 啟動的套件",
         "remote": "託管的服務",
         "notSelectable": "無法使用",
         "run": "將執行的內容",
@@ -9102,7 +9718,7 @@
         "disagree": "已安裝它的智能體在這一項上的值不一致（{agents}）。輸入要保留的值，或採用其中一個。",
         "useValue": "使用 {agent} 的值",
         "disagreeSettled": "各智能體在這一項上的值不一致；這裡是你設定的值。",
-        "lost": "Codeg 無法讀回 {agents} 原本在這裡的值。如果仍然需要，請重新輸入。"
+        "lost": "BeeCode 無法讀回 {agents} 原本在這裡的值。如果仍然需要，請重新輸入。"
       },
       "key": {
         "title": "名稱",
@@ -9121,8 +9737,8 @@
         "hasOther": "已有名為 <code>{key}</code> 的服務（{owner}）：在下方勾選即可取代",
         "newer": "已有來自 SRN Harness 的較新版本（{version}）",
         "unreadable": "它的設定檔無法讀取。",
-        "readOnly": "Codeg 不修改這個智能體的檔案。",
-        "notWritten": "Codeg 只列出這個智能體的服務。",
+        "readOnly": "BeeCode 不修改這個智能體的檔案。",
+        "notWritten": "BeeCode 只列出這個智能體的服務。",
         "holdsName": "已有名為 <code>{key}</code> 的服務（{owner}）",
         "owner": {
           "this_item": "來自這個項目",
@@ -9139,10 +9755,10 @@
         "ownerThisChanged": "從這個項目安裝，之後在這裡改過：這些變更會遺失",
         "ownerOther": "從另一個 SRN Harness 項目安裝：<code>{ref}</code>",
         "ownerElsewhere": "不是來自 SRN Harness：手動加入，或由其他程式加入",
-        "ownerUnknown": "Codeg 無法判斷它的來源",
+        "ownerUnknown": "BeeCode 無法判斷它的來源",
         "off": "在那裡已停用",
         "overwrites": "將被取代的內容：",
-        "undescribed": "Codeg 無法讀取這個項目。"
+        "undescribed": "BeeCode 無法讀取這個項目。"
       },
       "missing": {
         "title": "安裝之前，還需要：",
@@ -9159,10 +9775,10 @@
       },
       "notices": {
         "changedElsewhere": "開啟之後，有智能體的設定被修改過。以下是現在會寫入的內容；請檢查後再次確認。",
-        "refused": "Codeg 沒有安裝它，也沒有寫入任何內容：",
-        "unsupported": "這個 Codeg 版本太舊，無法從 SRN Harness 安裝。請先更新。",
-        "unsupportedRemote": "遠端主機上的 Codeg 版本太舊，無法從 SRN Harness 安裝。請在那台主機上更新。",
-        "unsupportedWeb": "Codeg 伺服器的版本太舊，無法從 SRN Harness 安裝。請先更新伺服器。"
+        "refused": "BeeCode 沒有安裝它，也沒有寫入任何內容：",
+        "unsupported": "這個 BeeCode 版本太舊，無法從 SRN Harness 安裝。請先更新。",
+        "unsupportedRemote": "遠端主機上的 BeeCode 版本太舊，無法從 SRN Harness 安裝。請在那台主機上更新。",
+        "unsupportedWeb": "BeeCode 伺服器的版本太舊，無法從 SRN Harness 安裝。請先更新伺服器。"
       },
       "changes": {
         "title": "開啟之後，SRN Harness 對這個版本的說法有了變化",
@@ -9185,7 +9801,7 @@
         "install_script_added": "<code>{identifier}</code> 現在安裝時會執行指令碼。",
         "install_script_removed": "<code>{identifier}</code> 安裝時不再執行指令碼。",
         "state_changed": "這個版本的其他情況有了變化。下方顯示的是它現在的狀態。",
-        "unknown": "有這個 Codeg 無法辨識的內容發生了變化（<code>{name}</code>）。"
+        "unknown": "有這個 BeeCode 無法辨識的內容發生了變化（<code>{name}</code>）。"
       },
       "status": {
         "ok": "可用",
@@ -9228,13 +9844,13 @@
         "item_unavailable_removed": "SRN Harness 已下架這個項目。",
         "revision_unavailable": "SRN Harness 上沒有這個項目的修訂版 {revision}。",
         "version_blocked": "SRN Harness 封鎖了這個版本。",
-        "version_status_unknown": "SRN Harness 給這個版本的狀態是這個 Codeg 不認得的，所以沒有安裝。更新 Codeg 也許能解決。",
+        "version_status_unknown": "SRN Harness 給這個版本的狀態是這個 BeeCode 不認得的，所以沒有安裝。更新 BeeCode 也許能解決。",
         "snapshot_incomplete": "SRN Harness 的回覆缺少這個版本的{field}，而安裝需要它。",
-        "nothing_to_install": "這個項目裡沒有 Codeg 能安裝的內容：沒有可執行的套件，也沒有可連線的網址。",
+        "nothing_to_install": "這個項目裡沒有 BeeCode 能安裝的內容：沒有可執行的套件，也沒有可連線的網址。",
         "server_unreadable": "無法讀取服務的定義（server.json）。",
-        "record_unreadable": "無法讀取 Codeg 從 SRN Harness 安裝內容的紀錄。為了保持這份紀錄完整，什麼都沒有安裝。",
+        "record_unreadable": "無法讀取 BeeCode 從 SRN Harness 安裝內容的紀錄。為了保持這份紀錄完整，什麼都沒有安裝。",
         "registry_unsupported": "不執行來自 <code>{registry}</code> 的套件：只執行 npm 和 PyPI 的套件。",
-        "runtime_unsupported": "這個套件要求用 <code>{runtime}</code> 啟動，而 Codeg 執行 <code>{registry}</code> 的套件時不用它。",
+        "runtime_unsupported": "這個套件要求用 <code>{runtime}</code> 啟動，而 BeeCode 執行 <code>{registry}</code> 的套件時不用它。",
         "identifier_has_version": "套件名稱 <code>{identifier}</code> 自帶版本，所以無法套用 SRN Harness 核對過的版本。",
         "runtime_arguments_unsupported": "<code>{identifier}</code> 為執行它的程式聲明了選項（<code>{argument}</code>）。這些選項可能讓它執行的不是核對過的套件，所以不提供這種方式。",
         "runner_environment_unsupported": "這個套件設定了 <code>{name}</code>，會改變執行它的程式的行為，所以不提供這種方式。",
@@ -9242,7 +9858,7 @@
         "package_version_inexact": "SRN Harness 提供的 <code>{identifier}</code> 版本不是一個確切的版本（{version}）。",
         "package_version_inexact_none": "SRN Harness 沒有 <code>{identifier}</code> 的確切版本。",
         "package_missing": "<code>{identifier}@{version}</code> 不在它的登錄庫裡。",
-        "package_verification_unknown": "SRN Harness 核對 <code>{identifier}@{version}</code> 的方式是這個 Codeg 不認得的，所以不使用它。",
+        "package_verification_unknown": "SRN Harness 核對 <code>{identifier}@{version}</code> 的方式是這個 BeeCode 不認得的，所以不使用它。",
         "remote_not_public": "這個網址不是公開的 HTTPS 網址。",
         "remote_not_public_host": "這個網址不是公開的 HTTPS 網址（<code>{host}</code>）。",
         "secret_in_query": "金鑰 <code>{name}</code> 只能放在網址裡傳送，所以不提供這種方式。",
@@ -9251,18 +9867,18 @@
         "secret_not_sent": "略過了選填金鑰 <code>{name}</code>：它只能放在網址裡傳送。",
         "yanked": "作者已撤回這個版本。",
         "key_invalid": "<code>{key}</code> 不能當作服務名稱。請使用字母、數字、- 和 _，最多 64 個字元。",
-        "key_reserved": "<code>{key}</code> 是 Codeg 內建服務的名稱。",
+        "key_reserved": "<code>{key}</code> 是 BeeCode 內建服務的名稱。",
         "no_targets": "沒有勾選任何智能體。",
         "replace_not_target": "{agent} 標示為要取代，但沒有勾選。",
-        "basis_required": "Codeg 之前沒有讀取 {agent} 的設定檔。請重新檢查。",
+        "basis_required": "BeeCode 之前沒有讀取 {agent} 的設定檔。請重新檢查。",
         "option_not_found": "這個版本沒有這種執行方式（<code>{option}</code>）。",
         "parameter_required": "<code>{name}</code> 為必填。",
         "replace_required": "{agent} 裡已經有名為 <code>{key}</code> 的服務。請勾選取代它，或取消勾選 {agent}。",
         "yanked_not_accepted": "作者已撤回這個版本：請確認仍要安裝。",
         "installed_under_other_key": "它已經以 <code>{key}</code> 這個名稱安裝。請用這個名稱更新，或先解除安裝。",
-        "conversion_failed": "Codeg 無法根據這個版本產生服務的定義。",
+        "conversion_failed": "BeeCode 無法根據這個版本產生服務的定義。",
         "not_installed": "沒有紀錄顯示這個項目安裝過任何內容。",
-        "unknown": "有這個 Codeg 無法辨識的原因阻止了它（<code>{name}</code>）。"
+        "unknown": "有這個 BeeCode 無法辨識的原因阻止了它（<code>{name}</code>）。"
       },
       "outcome": {
         "done": {
@@ -9274,19 +9890,19 @@
         "busy": "另一項對智能體檔案的修改正在進行，所以什麼都沒有寫入。請重試。",
         "invalid": "什麼都沒有寫入：有些智能體無法接受它。每個智能體都寫明了原因。",
         "writeFailed": "寫入中途失敗。已經寫入的檔案盡可能還原了；每個智能體都寫明了它的情況。",
-        "unknown": "這個 Codeg 無法判斷安裝結果。MCP 分區會顯示各智能體現在的設定。"
+        "unknown": "這個 BeeCode 無法判斷安裝結果。MCP 分區會顯示各智能體現在的設定。"
       },
       "record": {
-        "failed": "服務已經寫入，但 Codeg 無法把它們記錄為來自 SRN Harness，所以它們沒有 SRN Harness 標示。",
-        "uninstallFailed": "服務已經移除，但 Codeg 無法更新關於它們的紀錄。下次讀取安裝狀況時，它會補上。",
+        "failed": "服務已經寫入，但 BeeCode 無法把它們記錄為來自 SRN Harness，所以它們沒有 SRN Harness 標示。",
+        "uninstallFailed": "服務已經移除，但 BeeCode 無法更新關於它們的紀錄。下次讀取安裝狀況時，它會補上。",
         "record_unreadable": "無法讀取這份紀錄。",
         "record_write_failed": "無法寫入這份紀錄。",
         "record_conflict": "這份紀錄被意外修改了。",
-        "unknown": "Codeg 沒有說明原因。"
+        "unknown": "BeeCode 沒有說明原因。"
       },
       "uninstall": {
         "title": "解除安裝 <code>{key}</code>",
-        "description": "只從你勾選的智能體中移除。Codeg 會先檢查每個智能體的檔案。",
+        "description": "只從你勾選的智能體中移除。BeeCode 會先檢查每個智能體的檔案。",
         "from": "從這些智能體移除",
         "checking": "正在檢查每個智能體的檔案…",
         "uninstalling": "正在解除安裝…",
@@ -9294,18 +9910,18 @@
         "removeChanged": "仍然移除，連同在這裡做的變更",
         "nothing": "什麼都不會改變。請勾選一個智能體，或允許移除在這裡改過的項目。",
         "done": "已解除安裝。",
-        "refused": "Codeg 沒有解除安裝它：",
+        "refused": "BeeCode 沒有解除安裝它：",
         "changedElsewhere": "檢查之後，有智能體的檔案被修改過。以下是現在解除安裝會做的事。",
         "blocked": "現在無法從其中一些智能體中移除它。每個智能體都寫明了原因。",
         "busy": "另一項對智能體檔案的修改正在進行，所以什麼都沒有移除。請重試。",
         "invalid": "什麼都沒有移除：有些智能體無法修改。每個智能體都寫明了原因。",
         "writeFailed": "移除中途失敗。已經寫入的檔案盡可能還原了；每個智能體都寫明了它的情況。",
-        "unknown": "這個 Codeg 無法判斷解除安裝的結果。MCP 分區會顯示各智能體現在的設定。",
+        "unknown": "這個 BeeCode 無法判斷解除安裝的結果。MCP 分區會顯示各智能體現在的設定。",
         "actions": {
           "remove": "將被移除",
           "keep_changed": "保留，除非在下方勾選它",
           "keep_unknown": "保留，並仍在紀錄中",
-          "forget": "已經不在了；Codeg 只刪除紀錄",
+          "forget": "已經不在了；BeeCode 只刪除紀錄",
           "not_requested": "未勾選，保持原樣",
           "unknown": "未知"
         }
@@ -9322,7 +9938,7 @@
       "listSeparator": "、",
       "views": {
         "label": "檢視",
-        "managed": "Codeg 管理的",
+        "managed": "BeeCode 管理的",
         "agent": "依智能體"
       },
       "search": {
@@ -9343,26 +9959,26 @@
       "add": {
         "label": "新增",
         "newCustom": "新增自訂技能",
-        "newCustomHint": "在 Codeg 的儲存庫裡寫一個 SKILL.md，之後可為任何智能體啟用。",
+        "newCustomHint": "在 BeeCode 的儲存庫裡寫一個 SKILL.md，之後可為任何智能體啟用。",
         "newForAgent": "為 {agent} 新增技能",
         "newForAgentHint": "在這個智能體自己的資料夾裡寫一個 SKILL.md。",
         "newForAgentCustomHint": "{agent} 沒有自己的技能資料夾：將作為自訂技能建立，並為 {agent} 啟用。",
         "import": "匯入資料夾",
-        "importHint": "含 SKILL.md 的資料夾，複製進 Codeg 的儲存庫，成為自訂技能。",
+        "importHint": "含 SKILL.md 的資料夾，複製進 BeeCode 的儲存庫，成為自訂技能。",
         "importTitle": "選擇要匯入的技能資料夾",
         "importFailed": "資料夾沒有匯入。",
         "harness": "從 SRN Harness 探索",
         "harnessHint": "瀏覽 SRN Harness 上的技能。"
       },
       "list": {
-        "label": "Codeg 管理的技能",
-        "none": "Codeg 還沒有管理你的任何技能。",
-        "noneHint": "可以新增自訂技能、匯入資料夾，或在「依智能體」檢視裡把智能體內建的技能移入 Codeg。",
+        "label": "BeeCode 管理的技能",
+        "none": "BeeCode 還沒有管理你的任何技能。",
+        "noneHint": "可以新增自訂技能、匯入資料夾，或在「依智能體」檢視裡把智能體內建的技能移入 BeeCode。",
         "noMatch": "沒有符合的技能。",
         "clearFilters": "清除搜尋和篩選",
         "deleteTicked": "刪除…",
         "orphans": "指向已刪除技能的失效連結",
-        "problems": "Codeg 在技能存放區中發現了需要留意的地方",
+        "problems": "BeeCode 在技能存放區中發現了需要留意的地方",
         "pluginSkills": "外掛的技能"
       },
       "marks": {
@@ -9408,7 +10024,7 @@
         "off": "未啟用",
         "blocked": "被同名的資料夾佔用",
         "elsewhere": "被指向別處的同名連結佔用",
-        "broken": "名稱被 Codeg 建立的失效連結佔用",
+        "broken": "名稱被 BeeCode 建立的失效連結佔用",
         "brokenOther": "被同名的失效連結佔用",
         "unknown": "未知狀態（{state}）"
       },
@@ -9438,15 +10054,15 @@
       },
       "issues": {
         "lock_busy": "另一項技能變更正在進行，所以什麼都沒做。請再試一次。",
-        "lock_held": "有一個遺留的鎖定檔擋著。如果沒有其他 Codeg 在執行，請刪除它。",
+        "lock_held": "有一個遺留的鎖定檔擋著。如果沒有其他 BeeCode 在執行，請刪除它。",
         "io_error": "有檔案或資料夾無法讀取、建立或移動。",
         "skill_invalid": "技能不能使用這個名稱。",
-        "skill_not_found": "Codeg 的儲存庫裡沒有這個名稱的技能。",
-        "agent_unsupported": "Codeg 不知道這個智能體的技能資料夾。",
+        "skill_not_found": "BeeCode 的儲存庫裡沒有這個名稱的技能。",
+        "agent_unsupported": "BeeCode 不知道這個智能體的技能資料夾。",
         "name_taken": "已有別的技能在使用這個名稱。",
         "id_taken": "已經有一個同名的技能。",
-        "id_reserved": "這個名稱屬於 Codeg 的某個技能包。",
-        "id_reserved_harness": "此技能由 SRN Harness 安裝，Codeg 會保持其原樣。如需修改，請複製為自訂技能。",
+        "id_reserved": "這個名稱屬於 BeeCode 的某個技能包。",
+        "id_reserved_harness": "此技能由 SRN Harness 安裝，BeeCode 會保持其原樣。如需修改，請複製為自訂技能。",
         "target_occupied": "有同名的資料夾或檔案擋著。",
         "target_linked_elsewhere": "有指向別處的同名連結擋著。",
         "target_broken": "有同名的失效連結擋著。請先修復或刪除它。",
@@ -9460,50 +10076,50 @@
         "link_failed": "既無法建立連結，也無法複製。",
         "copy_failed": "無法複製或核對副本。",
         "remove_failed": "有內容無法刪除。",
-        "record_write_failed": "無法寫入 Codeg 的連結紀錄，所以一切都已還原。",
+        "record_write_failed": "無法寫入 BeeCode 的連結紀錄，所以一切都已還原。",
         "rollback_failed": "在這裡還原失敗。",
-        "kept": "沒有刪除任何內容。以下內容留在原處（Codeg 下次啟動時會放回暫存的原件）：",
+        "kept": "沒有刪除任何內容。以下內容留在原處（BeeCode 下次啟動時會放回暫存的原件）：",
         "path_outside_agent_dirs": "它不在任何智能體的技能資料夾裡。",
-        "not_codeg_link": "這個失效連結不是 Codeg 建立的。",
+        "not_codeg_link": "這個失效連結不是 BeeCode 建立的。",
         "not_broken": "這個連結現在是好的。",
         "not_found": "那裡已經沒有東西了。",
         "already_visible": "該代理已能看到此技能，位於：",
         "shared_directory": "連結會放進共用資料夾，{agents} 也會讀取它。",
         "disabled_together": "{agents} 讀取同一個資料夾，所以也會失去它。",
-        "copied": "無法建立連結，所以 Codeg 複製了一份。它不會自動同步。",
+        "copied": "無法建立連結，所以 BeeCode 複製了一份。它不會自動同步。",
         "copy_modified_kept": "在智能體那邊改過的副本維持原樣。",
         "name_also_elsewhere": "智能體讀取的另一個資料夾裡還有同名的東西。",
         "no_copy": "沒有可以更新的副本。",
-        "store_link_read_only": "這是 Codeg 的技能，從儲存庫連結到這裡。要修改，請先複製為自訂技能。",
+        "store_link_read_only": "這是 BeeCode 的技能，從儲存庫連結到這裡。要修改，請先複製為自訂技能。",
         "read_only_skill": "這項技能是智能體內建的，不能修改。",
         "not_own_skill": "這是一個連結，不是智能體自己的技能。",
         "verify_failed": "副本與原件不一致，所以什麼都沒有移動。",
         "invalid_source": "它既不是含 SKILL.md 的資料夾，也不是 .md 檔案。",
         "backup_not_found": "那個備份已經不在了。",
         "backup_linked": "仍有智能體透過連結在使用這個備份：{agents}。",
-        "manifest_unreadable": "無法讀取 Codeg 的某個技能紀錄。",
-        "ownership_unresolved": "Codeg 無法讀取「{pack}」技能包的記錄，因此無法判斷這個資料夾是否屬於該包。它原樣保留了這個資料夾，作為你的自訂技能：可以保留，也可以刪除它以取得技能包裡的版本。",
+        "manifest_unreadable": "無法讀取 BeeCode 的某個技能紀錄。",
+        "ownership_unresolved": "BeeCode 無法讀取「{pack}」技能包的記錄，因此無法判斷這個資料夾是否屬於該包。它原樣保留了這個資料夾，作為你的自訂技能：可以保留，也可以刪除它以取得技能包裡的版本。",
         "officecli_not_installed": "OfficeCLI 沒有安裝。",
         "command_failed": "OfficeCLI 無法寫出某項技能。",
-        "unknown": "這個 Codeg 回報了 <code>{name}</code>，這個頁面不認得它。"
+        "unknown": "這個 BeeCode 回報了 <code>{name}</code>，這個頁面不認得它。"
       },
       "errors": {
-        "unsupported": "這個 Codeg 的版本太舊，無法使用技能分區。請先更新，再在這裡管理技能。",
-        "unsupportedRemote": "遠端主機上的 Codeg 版本太舊，無法使用技能分區。請在那台主機上更新後，再管理它的技能。",
-        "unsupportedWeb": "Codeg 伺服器的版本太舊，無法使用技能分區。請先更新伺服器，再管理它的技能。",
+        "unsupported": "這個 BeeCode 的版本太舊，無法使用技能分區。請先更新，再在這裡管理技能。",
+        "unsupportedRemote": "遠端主機上的 BeeCode 版本太舊，無法使用技能分區。請在那台主機上更新後，再管理它的技能。",
+        "unsupportedWeb": "BeeCode 伺服器的版本太舊，無法使用技能分區。請先更新伺服器，再管理它的技能。",
         "loadFailed": "無法讀取技能。",
-        "invalidResponse": "無法讀取這個 Codeg 傳回的結果。更新 Codeg 也許能解決。",
+        "invalidResponse": "無法讀取這個 BeeCode 傳回的結果。更新 BeeCode 也許能解決。",
         "refreshFailed": "無法重新讀取技能；以下是之前讀取的內容。",
         "retry": "重試",
-        "failed": "請求沒有送達 Codeg。",
-        "commandUnsupported": "這個 Codeg 的版本太舊，做不了這件事。請更新它。"
+        "failed": "請求沒有送達 BeeCode。",
+        "commandUnsupported": "這個 BeeCode 的版本太舊，做不了這件事。請更新它。"
       },
       "preview": {
         "onlyMetadata": "這項技能只有中繼資料。",
         "empty": "這項技能是空的。"
       },
       "grid": {
-        "noDirectory": "這個智能體沒有 Codeg 可以連結進去的資料夾",
+        "noDirectory": "這個智能體沒有 BeeCode 可以連結進去的資料夾",
         "notReady": "無法啟用",
         "onFor": "{total, plural, =0 {沒有顯示任何智能體} other {已為 {count, number} / # 個智能體啟用}}",
         "onIn": "已為 {agents} 啟用。",
@@ -9538,9 +10154,9 @@
         "pointsTo": "指向：",
         "sharedWith": "{agents} 讀取同一個資料夾，也看得到它。",
         "entries": {
-          "codeg_link": "這裡還有 Codeg 的連結：",
-          "codeg_copy": "這裡還有 Codeg 的副本：",
-          "codeg_broken": "這裡還有 Codeg 建立的失效連結：",
+          "codeg_link": "這裡還有 BeeCode 的連結：",
+          "codeg_copy": "這裡還有 BeeCode 的副本：",
+          "codeg_broken": "這裡還有 BeeCode 建立的失效連結：",
           "link": "這裡還有指向別處的連結：",
           "broken_link": "這裡還有失效的連結：",
           "folder": "這裡還有同名的資料夾：",
@@ -9548,7 +10164,7 @@
           "unreadable": "這裡還有無法讀取的東西：",
           "other": "這裡還有同名的東西："
         },
-        "copyChangedAsk": "保留智能體那邊改過的副本，還是先備份再換成 Codeg 的？",
+        "copyChangedAsk": "保留智能體那邊改過的副本，還是先備份再換成 BeeCode 的？",
         "keep": "保留",
         "replace": "備份並取代…",
         "kept": "已保留：這個智能體繼續使用它自己改過的副本。",
@@ -9583,20 +10199,20 @@
         "pickSkill": "選擇一項技能，檢視它在哪些智能體裡啟用。"
       },
       "broken": {
-        "title": "Codeg 建立的失效連結",
+        "title": "BeeCode 建立的失效連結",
         "pointedAt": "原先指向：",
         "readBy": "在 {agents} 讀取的資料夾裡。",
         "repoint": "修復",
         "remove": "刪除",
         "orphanTitle": "指向 <code>{skill}</code> 的失效連結",
-        "orphanBody": "這個連結是 Codeg 建立的，指向的技能已不在儲存庫裡。它哪裡也不指向，只能刪除。"
+        "orphanBody": "這個連結是 BeeCode 建立的，指向的技能已不在儲存庫裡。它哪裡也不指向，只能刪除。"
       },
       "backups": {
         "title": "備份",
         "kinds": {
           "update": "你的變更，在更新前保留",
           "copy": "{agent} 改過的副本，在被取代時保留",
-          "legacy": "舊版 Codeg 留下的備份",
+          "legacy": "舊版 BeeCode 留下的備份",
           "unknown": "備份（{kind}）"
         },
         "linkedBy": "{agents} 仍透過連結在使用。",
@@ -9655,15 +10271,15 @@
         },
         "about": {
           "only": "連結會移進 {agent} 自己的資料夾。讀取共用資料夾的智能體將不再看到這項技能。",
-          "replace": "Codeg 先把改過的副本備份到它的備份裡，再換成儲存庫裡現在的技能。",
-          "refresh": "副本會換成 Codeg 儲存庫裡現在的技能。",
+          "replace": "BeeCode 先把改過的副本備份到它的備份裡，再換成儲存庫裡現在的技能。",
+          "refresh": "副本會換成 BeeCode 儲存庫裡現在的技能。",
           "backupLinks": "這些智能體將不再看到這份舊備份，之後就可以刪除它。"
         },
         "result": {
           "busy": "另一項技能變更正在進行，所以什麼都沒有變更。請再試一次。",
           "writeFailed": "變更中途失敗。已做的部分盡可能還原了；每一項都寫明了結果。",
           "invalid": "什麼都沒有變更。每一項都寫明了原因。",
-          "unknown": "這個 Codeg 無法確認變更是否完成。已重新讀取技能，顯示現在的狀態。"
+          "unknown": "這個 BeeCode 無法確認變更是否完成。已重新讀取技能，顯示現在的狀態。"
         }
       },
       "announce": {
@@ -9684,35 +10300,35 @@
         "pickFolder": "選擇資料夾",
         "noFolders": "在工作區裡開啟一個資料夾，才能檢視它的專案技能。",
         "pickFolderHint": "選擇一個專案資料夾，檢視它的技能。",
-        "unsupported": "這個智能體沒有 Codeg 可以管理的技能資料夾。",
+        "unsupported": "這個智能體沒有 BeeCode 可以管理的技能資料夾。",
         "none": "這個智能體在這裡沒有技能。",
         "pickSkill": "選擇一項技能，檢視它屬於誰、能對它做什麼。",
         "listLabel": "智能體的技能",
         "copyMark": "副本",
         "systemMark": "系統",
-        "editCustom": "在 Codeg 中編輯",
+        "editCustom": "在 BeeCode 中編輯",
         "copyAsCustom": "複製為自訂技能…",
         "edit": "編輯",
-        "adopt": "移入 Codeg…",
+        "adopt": "移入 BeeCode…",
         "turnOff": "為 {agent} 停用…",
         "repair": "修復",
         "removeLink": "刪除連結",
         "delete": "刪除…",
         "deleteLink": "刪除連結…",
-        "showManaged": "在 Codeg 管理的技能中檢視",
+        "showManaged": "在 BeeCode 管理的技能中檢視",
         "showPack": "在技能包中檢視",
         "pointsTo": "指向：",
         "sharedFolder": "這個資料夾是共用的：{agents} 也讀取它。",
         "nothingToShow": "失效的連結哪裡也不指向，沒有可顯示的內容。",
         "about": {
           "system": "這項技能是智能體內建的，在這裡只能檢視，不能修改。",
-          "readOnly": "這項技能是 Codeg 從它的儲存庫連結到這裡的，在這裡唯讀，以免變更經連結波及所有智能體；要修改，請先複製為自訂技能。",
-          "custom": "你的一項自訂技能，從 Codeg 的儲存庫連結到這裡。在 Codeg 中編輯，所有用到它的智能體都會得到變更。",
-          "agent": "智能體自己的技能，在原處編輯；移入 Codeg 後，也可以為其他智能體啟用。",
-          "linkedElsewhere": "指向 Codeg 儲存庫之外某個資料夾的連結。編輯它會變更它指向的檔案。",
-          "brokenCodeg": "Codeg 建立的連結，哪裡也不指向。可以修復或刪除。",
-          "brokenOther": "不是 Codeg 建立的連結，哪裡也不指向。可以刪除。",
-          "unknown": "這個 Codeg 沒有說明這項技能是誰的。"
+          "readOnly": "這項技能是 BeeCode 從它的儲存庫連結到這裡的，在這裡唯讀，以免變更經連結波及所有智能體；要修改，請先複製為自訂技能。",
+          "custom": "你的一項自訂技能，從 BeeCode 的儲存庫連結到這裡。在 BeeCode 中編輯，所有用到它的智能體都會得到變更。",
+          "agent": "智能體自己的技能，在原處編輯；移入 BeeCode 後，也可以為其他智能體啟用。",
+          "linkedElsewhere": "指向 BeeCode 儲存庫之外某個資料夾的連結。編輯它會變更它指向的檔案。",
+          "brokenCodeg": "BeeCode 建立的連結，哪裡也不指向。可以修復或刪除。",
+          "brokenOther": "不是 BeeCode 建立的連結，哪裡也不指向。可以刪除。",
+          "unknown": "這個 BeeCode 沒有說明這項技能是誰的。"
         },
         "showPlugin": "檢視外掛"
       },
@@ -9721,9 +10337,9 @@
         "editCustom": "編輯 <code>{id}</code>",
         "newAgent": "為 {agent} 新增技能",
         "editAgent": "編輯 <code>{id}</code> · {agent}",
-        "customAbout": "自訂技能存放在 Codeg 的儲存庫裡，可為任何智能體啟用。",
+        "customAbout": "自訂技能存放在 BeeCode 的儲存庫裡，可為任何智能體啟用。",
         "agentAbout": "這項技能存放在智能體自己的資料夾裡。",
-        "enableFor": "儲存後，Codeg 會為 {agent} 啟用它，並先顯示還有誰會看到它。",
+        "enableFor": "儲存後，BeeCode 會為 {agent} 啟用它，並先顯示還有誰會看到它。",
         "loadFailed": "無法讀取這項技能。",
         "drifted": "你開啟之後，這項技能在別處被改過。可以載入新版本，或保留你的版本並覆蓋新版本儲存。",
         "takeTheirs": "載入新版本",
@@ -9742,19 +10358,19 @@
         "preview": "預覽",
         "loading": "正在讀取技能…",
         "notSaved": "沒有儲存。",
-        "noOwnDirectory": "改為建立自訂技能：儲存後，Codeg 會先顯示還有誰會看到它，再為 {agent} 啟用。",
+        "noOwnDirectory": "改為建立自訂技能：儲存後，BeeCode 會先顯示還有誰會看到它，再為 {agent} 啟用。",
         "makeCustom": "改為自訂技能"
       },
       "copy": {
         "title": "把 <code>{id}</code> 複製為自訂技能",
         "titleDuplicate": "複製一份 <code>{id}</code>",
-        "about": "Codeg 會把整個技能資料夾複製成一項新的自訂技能，之後你可以修改它。在你啟用之前，副本不會給任何智能體使用；原技能維持不變。",
+        "about": "BeeCode 會把整個技能資料夾複製成一項新的自訂技能，之後你可以修改它。在你啟用之前，副本不會給任何智能體使用；原技能維持不變。",
         "confirm": "複製"
       },
       "delete": {
         "titleCustom": "刪除 <code>{id}</code>？",
         "titleCustomMany": "刪除 {count, number} 項自訂技能？",
-        "customReach": "{count, plural, other {Codeg 會為所有智能體停用，並從它的儲存庫中刪除。}}",
+        "customReach": "{count, plural, other {BeeCode 會為所有智能體停用，並從它的儲存庫中刪除。}}",
         "losers": "將失去它的智能體：{agents}。",
         "noLosers": "現在沒有智能體啟用它。",
         "changedCopiesKept": "在智能體那邊改過的副本會維持原樣。",
@@ -9763,7 +10379,7 @@
         "titleLink": "從 {agent} 刪除連結 <code>{id}</code>？",
         "titleAgent": "從 {agent} 刪除 <code>{id}</code>？",
         "checking": "正在檢查會刪除什麼…",
-        "checkFailed": "Codeg 無法檢查會刪除什麼，因此沒有刪除任何內容。",
+        "checkFailed": "BeeCode 無法檢查會刪除什麼，因此沒有刪除任何內容。",
         "changed": "自顯示以來，要刪除的內容已經變了。以下是現在會刪除的內容；還沒有刪除任何東西。",
         "linkReach": "只刪除連結，不動它指向的內容。",
         "agentReach": "會刪除這項技能的資料夾或檔案：",
@@ -9775,24 +10391,24 @@
         "confirm": "刪除"
       },
       "adopt": {
-        "title": "把 <code>{id}</code> 移入 Codeg？",
-        "about": "Codeg 會接管 {agent} 的這項技能，之後也可以為其他智能體啟用：",
-        "step1": "複製進 Codeg 的儲存庫，並核對副本。",
+        "title": "把 <code>{id}</code> 移入 BeeCode？",
+        "about": "BeeCode 會接管 {agent} 的這項技能，之後也可以為其他智能體啟用：",
+        "step1": "複製進 BeeCode 的儲存庫，並核對副本。",
         "step2": "成為你的一項自訂技能。",
         "step3": "原位置換成連結，{agent} 照常看得到它。",
         "safe": "任何一步失敗，都會恢復原樣。",
         "from": "從",
         "to": "到",
-        "shared": "{agents} 讀取同一個資料夾，會繼續看到它，只是改為經 Codeg 的連結。",
-        "done": "已移入。它現在是自訂技能，{agent} 經 Codeg 的連結看到它。",
+        "shared": "{agents} 讀取同一個資料夾，會繼續看到它，只是改為經 BeeCode 的連結。",
+        "done": "已移入。它現在是自訂技能，{agent} 經 BeeCode 的連結看到它。",
         "doneCopy": "已移入。它現在是自訂技能；由於無法建立連結，{agent} 看到的是一份副本。",
         "busy": "另一項技能變更正在進行，所以什麼都沒做。請再試一次。",
         "failedRestored": "沒能移入，一切都已恢復原樣。",
         "failedNotRestored": "沒能移入，而且沒能全部恢復。原件的位置寫在下面。",
         "refused": "無法移入。",
-        "nowAt": "現在位於 Codeg 的儲存庫：",
+        "nowAt": "現在位於 BeeCode 的儲存庫：",
         "show": "檢視",
-        "confirm": "移入 Codeg"
+        "confirm": "移入 BeeCode"
       },
       "restore": {
         "title": "把備份還原為自訂技能",
@@ -9836,21 +10452,21 @@
       "empty": "這個技能包沒有技能。",
       "noMatch": "這個技能包裡沒有符合的技能。",
       "notFoundHint": "它已不在這個技能包裡。",
-      "nameTaken": "你已有一項同名的技能，所以技能包不會動它。把你的技能改名（技能 › Codeg 管理的）後，才能使用這一項。",
-      "notInStore": "還不在 Codeg 的儲存庫裡。",
+      "nameTaken": "你已有一項同名的技能，所以技能包不會動它。把你的技能改名（技能 › BeeCode 管理的）後，才能使用這一項。",
+      "notInStore": "還不在 BeeCode 的儲存庫裡。",
       "userModified": "你對這項技能的變更在上次更新時被保留，在「備份」裡。",
-      "readOnly": "這項技能由 Codeg 保持更新，所以是唯讀的。要修改，請先複製為自訂技能。",
-      "unresolved": "Codeg 無法讀取這個技能包的記錄，無法判斷你同名的資料夾是否屬於該包，因此原樣保留了它。可以作為自訂技能保留，也可以刪除它（技能 › Codeg 管理的）以取得技能包裡的版本。",
+      "readOnly": "這項技能由 BeeCode 保持更新，所以是唯讀的。要修改，請先複製為自訂技能。",
+      "unresolved": "BeeCode 無法讀取這個技能包的記錄，無法判斷你同名的資料夾是否屬於該包，因此原樣保留了它。可以作為自訂技能保留，也可以刪除它（技能 › BeeCode 管理的）以取得技能包裡的版本。",
       "copyAsCustom": "複製為自訂技能…",
       "hideNotInstalled": "隱藏未安裝的智能體",
       "showAll": "顯示全部智能體（{count, number} 個未安裝）",
       "ui": {
-        "nameTaken": "你有一項名為 ui-render 的技能擋著。在 技能 › Codeg 管理的 中把它改名後，才能使用內建的這一項。"
+        "nameTaken": "你有一項名為 ui-render 的技能擋著。在 技能 › BeeCode 管理的 中把它改名後，才能使用內建的這一項。"
       },
       "errors": {
-        "unsupported": "這個 Codeg 的版本太舊，無法使用技能包分區。請先更新，再在這裡管理技能包。",
-        "unsupportedRemote": "遠端主機上的 Codeg 版本太舊，無法使用技能包分區。請在那台主機上更新後，再管理它的技能包。",
-        "unsupportedWeb": "Codeg 伺服器的版本太舊，無法使用技能包分區。請先更新伺服器，再管理它的技能包。"
+        "unsupported": "這個 BeeCode 的版本太舊，無法使用技能包分區。請先更新，再在這裡管理技能包。",
+        "unsupportedRemote": "遠端主機上的 BeeCode 版本太舊，無法使用技能包分區。請在那台主機上更新後，再管理它的技能包。",
+        "unsupportedWeb": "BeeCode 伺服器的版本太舊，無法使用技能包分區。請先更新伺服器，再管理它的技能包。"
       },
       "office": {
         "label": "OfficeCLI",
@@ -9865,7 +10481,7 @@
         "synced": "已寫入 {synced, number} 項技能。",
         "syncPartial": "已寫入 {synced, number} 項，{failed} 項失敗。",
         "uninstallTitle": "解除安裝 OfficeCLI？",
-        "uninstallBody": "這會移除 OfficeCLI 程式，為所有智能體停用辦公技能，並從 Codeg 的儲存庫中刪除它們。在智能體那邊改過的副本會維持原樣。",
+        "uninstallBody": "這會移除 OfficeCLI 程式，為所有智能體停用辦公技能，並從 BeeCode 的儲存庫中刪除它們。在智能體那邊改過的副本會維持原樣。",
         "keep": "保留"
       }
     },
@@ -9886,7 +10502,7 @@
         },
         "loading": "正在向 SRN Harness 查詢這個版本…",
         "updateFromTo": "從版本 <code>{from}</code> 更新到 <code>{to}</code>。",
-        "reinstallNote": "這個版本已經安裝。再次安裝會把它的檔案還原成發布時的樣子；你改過的檔案會保留在 Codeg 的備份裡。",
+        "reinstallNote": "這個版本已經安裝。再次安裝會把它的檔案還原成發布時的樣子；你改過的檔案會保留在 BeeCode 的備份裡。",
         "working": {
           "install": "正在下載並安裝…",
           "update": "正在下載並更新…",
@@ -9907,7 +10523,7 @@
       "notices": {
         "effectsChanged": "連結的影響已經和之前顯示的不同了。什麼都沒有寫入。以下是它現在的影響；請檢查後再次確認。",
         "stateMoved": "開啟期間，SRN Harness 對這個版本的說法有了變化。下方顯示的是它現在的說法。",
-        "refused": "Codeg 沒有安裝它，也沒有寫入任何內容："
+        "refused": "BeeCode 沒有安裝它，也沒有寫入任何內容："
       },
       "warnings": {
         "title": "值得留意"
@@ -9927,7 +10543,7 @@
       "name": {
         "title": "安裝名稱",
         "label": "安裝名稱",
-        "rule": "只能使用小寫字母、數字和連字號（不能連續），最多 64 個字元，不能以連字號開頭或結尾。它會用作這項技能在 Codeg 儲存庫和各智能體技能資料夾裡的資料夾名稱。",
+        "rule": "只能使用小寫字母、數字和連字號（不能連續），最多 64 個字元，不能以連字號開頭或結尾。它會用作這項技能在 BeeCode 儲存庫和各智能體技能資料夾裡的資料夾名稱。",
         "fixed": "它以這個名稱安裝。要改用其他名稱，請先解除安裝。",
         "renamed": "<code>{name}</code> 已被佔用，所以改用 <code>{default}</code> 安裝。佔用它的是：",
         "takenNow": "<code>{name}</code> 已被佔用，佔用它的是：",
@@ -9935,22 +10551,22 @@
         "rewrite": "SKILL.md 裡的名稱會改為 <code>{name}</code>，智能體會用這個名稱呼叫它。"
       },
       "taken": {
-        "reserved": "Codeg「{pack}」技能包裡的技能",
-        "pack": "Codeg 儲存庫裡「{pack}」技能包的技能",
-        "custom": "Codeg 儲存庫裡你的自訂技能",
+        "reserved": "BeeCode「{pack}」技能包裡的技能",
+        "pack": "BeeCode 儲存庫裡「{pack}」技能包的技能",
+        "custom": "BeeCode 儲存庫裡你的自訂技能",
         "harness": "來自 SRN Harness 的另一項技能（<code>{ref}</code>）",
-        "store": "Codeg 儲存庫裡的一個資料夾",
-        "codeg_link": "{agents} 技能資料夾裡 Codeg 建立的連結",
-        "codeg_linkAt": "Codeg 在 <code>{path}</code> 建立的連結",
+        "store": "BeeCode 儲存庫裡的一個資料夾",
+        "codeg_link": "{agents} 技能資料夾裡 BeeCode 建立的連結",
+        "codeg_linkAt": "BeeCode 在 <code>{path}</code> 建立的連結",
         "agent_dir": "{agents} 技能資料夾裡已有的同名內容",
         "agent_dirAt": "<code>{path}</code> 處已有的內容",
-        "unknown": "這個 Codeg 無法辨識的內容（<code>{name}</code>）"
+        "unknown": "這個 BeeCode 無法辨識的內容（<code>{name}</code>）"
       },
       "allowedTools": {
         "title": "允許的工具",
         "body": "SKILL.md 允許智能體在使用這項技能時，不經詢問就使用這些工具：",
         "keep": "保留 allowed-tools",
-        "off": "關閉：Codeg 會從 SKILL.md 中刪除這一行，智能體會照常詢問你。",
+        "off": "關閉：BeeCode 會從 SKILL.md 中刪除這一行，智能體會照常詢問你。",
         "on": "開啟：智能體可以不經詢問就使用這些工具。",
         "keptBefore": "上次安裝時你保留了它。"
       },
@@ -9966,11 +10582,11 @@
         "cannotLink": "無法連結",
         "showAll": "顯示全部智能體（{count, number} 個未安裝）",
         "hideNotInstalled": "隱藏未安裝的智能體",
-        "none": "沒有勾選任何智能體：它只會放進 Codeg 的儲存庫。之後可以在「技能」裡為智能體啟用。",
+        "none": "沒有勾選任何智能體：它只會放進 BeeCode 的儲存庫。之後可以在「技能」裡為智能體啟用。",
         "checking": "正在計算連結會變更什麼…",
         "blocked": "有些智能體無法連結。技能仍會安裝，這些智能體維持原樣；每個智能體都寫明了原因。",
         "others": "連結也會改變其他智能體看到的內容。確認時也一併確認這一點。",
-        "otherName": "以 <code>{name}</code> 連結會有什麼影響，要到你確認時才計算。如果會波及其他智能體，Codeg 會先讓你看過，在你再次確認之前不會寫入任何內容。"
+        "otherName": "以 <code>{name}</code> 連結會有什麼影響，要到你確認時才計算。如果會波及其他智能體，BeeCode 會先讓你看過，在你再次確認之前不會寫入任何內容。"
       },
       "update": {
         "title": "這次更新",
@@ -9978,8 +10594,8 @@
         "changedFiles": "本機改過：",
         "addedFiles": "本機新增：",
         "missingFiles": "本機遺失（會補回）：",
-        "backupNote": "已安裝的資料夾連同這些變更，會保留在 Codeg 的備份裡（<code>.user-backups</code>），不會被刪除。",
-        "unreadable": "無法把已安裝的資料夾與安裝時的內容比對，所以會把它完整保留在 Codeg 的備份裡。",
+        "backupNote": "已安裝的資料夾連同這些變更，會保留在 BeeCode 的備份裡（<code>.user-backups</code>），不會被刪除。",
+        "unreadable": "無法把已安裝的資料夾與安裝時的內容比對，所以會把它完整保留在 BeeCode 的備份裡。",
         "grownChecking": "正在與已安裝的版本比對…",
         "grownTitle": "新版本比已安裝的版本多要求了這些：",
         "grownNone": "新版本沒有提出已安裝版本之外的要求，風險也沒有更高。",
@@ -9992,7 +10608,7 @@
         "name": "請為它取一個可用的安裝名稱。",
         "nameTaken": "選一個沒有被佔用的安裝名稱。",
         "nameFixed": "保留它目前安裝用的名稱。",
-        "links": "等 Codeg 算出連結的影響。",
+        "links": "等 BeeCode 算出連結的影響。",
         "yanked": "確認安裝已撤回的版本。",
         "state": "SRN Harness 沒有提供這個版本可供確認的狀態。"
       },
@@ -10004,9 +10620,9 @@
       },
       "reasons": {
         "not_a_skill": "這不是技能（它是：{kind}）。",
-        "manifest_unreadable": "無法讀取 Codeg 從 SRN Harness 安裝技能的紀錄（或者它是較新版本的 Codeg 寫入的）。為了保持這份紀錄完整，什麼都沒有安裝。",
+        "manifest_unreadable": "無法讀取 BeeCode 從 SRN Harness 安裝技能的紀錄（或者它是較新版本的 BeeCode 寫入的）。為了保持這份紀錄完整，什麼都沒有安裝。",
         "nothing_to_install": "SRN Harness 既沒有提供這項技能檔案的副本，也沒有提供取得它們的來源。",
-        "unsafe_path": "套件裡列出的檔案位於 Codeg 不會寫入的路徑：<code>{path}</code>。",
+        "unsafe_path": "套件裡列出的檔案位於 BeeCode 不會寫入的路徑：<code>{path}</code>。",
         "duplicate_path": "套件裡把 <code>{path}</code> 列了兩次（不區分大小寫），或者既列為檔案又列為資料夾。",
         "too_many_files": "套件裡有 {count, number} 個檔案，最多允許 {limit} 個。",
         "file_too_large": "<code>{path}</code> 大小為 {size}，單一檔案最大 {limit}。",
@@ -10031,22 +10647,22 @@
         "source_file_unavailable": "GitHub 上這個提交裡沒有 <code>{path}</code>。",
         "skill_md_invalid": "無法讀取 SKILL.md，或無法安全地修改它。",
         "name_invalid": "<code>{name}</code> 不能當作技能的安裝名稱。",
-        "name_reserved": "<code>{name}</code> 屬於 Codeg 的「{pack}」技能包。",
+        "name_reserved": "<code>{name}</code> 屬於 BeeCode 的「{pack}」技能包。",
         "name_taken": "<code>{name}</code> 已被佔用：",
         "installed_under_other_name": "它已經以 <code>{name}</code> 這個名稱安裝。請用這個名稱更新，或先解除安裝。",
-        "agent_unsupported": "Codeg 不知道 {agent} 的技能資料夾。",
+        "agent_unsupported": "BeeCode 不知道 {agent} 的技能資料夾。",
         "acknowledgement_required": "連結到 {agent} 會改變其他智能體看到的內容，需要你確認。",
         "effects_changed": "連結到 {agent} 的影響已經和顯示時不同了。",
-        "allowed_tools": "SKILL.md 允許智能體不經詢問就使用工具（<code>{tools}</code>）。除非你選擇保留，Codeg 會刪除這一項。",
+        "allowed_tools": "SKILL.md 允許智能體不經詢問就使用工具（<code>{tools}</code>）。除非你選擇保留，BeeCode 會刪除這一項。",
         "fetched_from_source": "SRN Harness 沒有它的檔案副本：檔案從 GitHub 取得（<code>{repository}</code>，提交 <code>{commit}</code>），每個都按它的 SHA-256 核對。",
-        "files_changed_locally": "{count, plural, other {本機有 # 個檔案被改過或新增}}；已安裝的資料夾會保留在 Codeg 的備份裡。",
-        "files_unreadable": "無法把已安裝的資料夾與安裝時的內容比對；更新時會把它完整保留在 Codeg 的備份裡。",
+        "files_changed_locally": "{count, plural, other {本機有 # 個檔案被改過或新增}}；已安裝的資料夾會保留在 BeeCode 的備份裡。",
+        "files_unreadable": "無法把已安裝的資料夾與安裝時的內容比對；更新時會把它完整保留在 BeeCode 的備份裡。",
         "io_error": "有檔案或資料夾無法讀取、寫入或移動。",
-        "manifest_write_failed": "無法寫入 Codeg 的 SRN Harness 技能紀錄，所以一切都已還原。",
-        "rollback_failed": "還原失敗。沒有刪除任何內容；Codeg 下次啟動時會完成還原。",
+        "manifest_write_failed": "無法寫入 BeeCode 的 SRN Harness 技能紀錄，所以一切都已還原。",
+        "rollback_failed": "還原失敗。沒有刪除任何內容；BeeCode 下次啟動時會完成還原。",
         "unlink_failed": "有一個連結無法刪除（<code>{path}</code>）：",
         "lock_busy": "另一項技能變更正在進行。",
-        "lock_held": "有一個遺留的鎖定檔擋著。如果沒有其他 Codeg 在執行，請刪除它。"
+        "lock_held": "有一個遺留的鎖定檔擋著。如果沒有其他 BeeCode 在執行，請刪除它。"
       },
       "phases": {
         "download": "下載",
@@ -10076,26 +10692,26 @@
           "reinstall": "已重新安裝。"
         },
         "aborted": "現在已經無法安裝。什麼都沒有寫入。",
-        "invalidPackage": "套件與 SRN Harness 列出的不符，所以什麼都沒有安裝；Codeg 的儲存庫維持原樣。",
+        "invalidPackage": "套件與 SRN Harness 列出的不符，所以什麼都沒有安裝；BeeCode 的儲存庫維持原樣。",
         "busy": "另一項技能變更正在進行，所以什麼都沒有寫入。請重試。",
         "writeFailed": "安裝中途失敗。已做的部分已經還原；每一步都寫明了結果。",
-        "unknown": "這個 Codeg 無法判斷安裝結果。技能分區會顯示現在的狀況。",
+        "unknown": "這個 BeeCode 無法判斷安裝結果。技能分區會顯示現在的狀況。",
         "nameRewritten": "SKILL.md 裡的名稱已改為 <code>{to}</code>。",
         "allowedToolsRemoved": "已從 SKILL.md 中刪除 allowed-tools。",
         "allowedToolsKept": "SKILL.md 中保留了 allowed-tools：智能體可以不經詢問就使用這些工具。",
         "linksPartial": "有些智能體沒有連結。技能已安裝；可以在「技能」裡為它們啟用。",
         "skipped": "沒有連結，因為有東西擋著（那裡的內容沒有被覆蓋）：",
         "notLinked": "沒有連結到任何智能體。可以在「技能」裡為智能體啟用。",
-        "copiesRefreshed": "已更新的 Codeg 副本：",
+        "copiesRefreshed": "已更新的 BeeCode 副本：",
         "copiesKept": "在智能體那邊改過的副本仍是舊版本：",
         "copiesProblems": "有些副本無法更新：",
         "backup": "舊資料夾連同你的變更，保留在：",
-        "kept": "留在原處（Codeg 下次啟動時會完成後續處理）：",
+        "kept": "留在原處（BeeCode 下次啟動時會完成後續處理）：",
         "steps": "步驟"
       },
       "uninstall": {
         "title": "解除安裝 <code>{name}</code>",
-        "description": "Codeg 會先從每個智能體移除連結，再把它從儲存庫中移除。",
+        "description": "BeeCode 會先從每個智能體移除連結，再把它從儲存庫中移除。",
         "checking": "正在計算解除安裝會變更什麼…",
         "uninstalling": "正在解除安裝…",
         "confirm": "解除安裝",
@@ -10107,17 +10723,17 @@
         "changedFiles": "本機改過：",
         "addedFiles": "本機新增：",
         "missingFiles": "已經遺失：",
-        "keepsFolder": "它的資料夾連同你的變更，會保留在 Codeg 的備份裡（<code>.user-backups</code>）。",
+        "keepsFolder": "它的資料夾連同你的變更，會保留在 BeeCode 的備份裡（<code>.user-backups</code>）。",
         "deletesFolder": "它的資料夾會被刪除：裡面沒有在這裡改過的內容。",
-        "unreadable": "無法把它的資料夾與安裝時的內容比對，所以會把它完整保留在 Codeg 的備份裡。",
+        "unreadable": "無法把它的資料夾與安裝時的內容比對，所以會把它完整保留在 BeeCode 的備份裡。",
         "done": "已解除安裝。",
         "backup": "它的資料夾保留在：",
-        "kept": "留在原處（Codeg 下次啟動時會完成後續處理）：",
-        "refused": "Codeg 沒有解除安裝它：",
+        "kept": "留在原處（BeeCode 下次啟動時會完成後續處理）：",
+        "refused": "BeeCode 沒有解除安裝它：",
         "changed": "自顯示以來，解除安裝的影響已經變了。什麼都沒有移除。以下是它現在的影響。",
         "busy": "另一項技能變更正在進行，所以什麼都沒有移除。請重試。",
         "writeFailed": "解除安裝中途失敗。每一步都寫明了結果。",
-        "unknown": "這個 Codeg 無法判斷解除安裝的結果。技能分區會顯示現在的狀況。",
+        "unknown": "這個 BeeCode 無法判斷解除安裝的結果。技能分區會顯示現在的狀況。",
         "kinds": {
           "link": "連結",
           "copy": "副本",
@@ -10137,16 +10753,16 @@
         "changedFiles": "本機改過：",
         "addedFiles": "本機新增：",
         "missingFiles": "遺失：",
-        "changedNote": "更新或解除安裝時，你的變更會保留在 Codeg 的備份裡。",
+        "changedNote": "更新或解除安裝時，你的變更會保留在 BeeCode 的備份裡。",
         "missingNote": "更新（或重新安裝）會補回遺失的檔案。",
         "allowedToolsKept": "保留了 allowed-tools：智能體可以不經詢問就使用它的工具。",
-        "folderGone": "它的資料夾已不在 Codeg 的儲存庫裡。更新即可補回，也可以解除安裝。",
+        "folderGone": "它的資料夾已不在 BeeCode 的儲存庫裡。更新即可補回，也可以解除安裝。",
         "update": "更新…",
         "uninstall": "解除安裝…",
         "catalogOff": "這台主機已關閉 SRN Harness：可以解除安裝，但無法更新。",
         "missingList": "來自 SRN Harness，資料夾遺失"
       },
-      "ownershipUnresolved": "Codeg 無法讀取它從 SRN Harness 安裝技能的紀錄，因此無法判斷這項技能是否來自 SRN Harness。在能讀取這份紀錄之前，會原樣保留它。"
+      "ownershipUnresolved": "BeeCode 無法讀取它從 SRN Harness 安裝技能的紀錄，因此無法判斷這項技能是否來自 SRN Harness。在能讀取這份紀錄之前，會原樣保留它。"
     },
     "pluginInstall": {
       "actions": {
@@ -10224,7 +10840,7 @@
         "installed": "已安裝。",
         "busy": "另一項變更正在進行，未寫入任何內容。",
         "failed": "安裝失敗。",
-        "unknown": "這個 Codeg 無法判斷安裝結果。",
+        "unknown": "這個 BeeCode 無法判斷安裝結果。",
         "needsRepair": "需修復：{agents}",
         "problems": "未完成的清理：",
         "status": {
@@ -10257,11 +10873,11 @@
         "plugin_host_step_failed": "{agent}：「{step}」失敗。",
         "plugin_needs_repair": "需修復：{agents}。",
         "plugin_up_to_date": "已是修訂 #{revision}。",
-        "plugin_record_changed": "Codeg 的外掛紀錄已有變化。",
+        "plugin_record_changed": "BeeCode 的外掛紀錄已有變化。",
         "plugin_not_on_agent": "{agent} 沒有這個外掛。",
         "plugin_last_host": "{agent} 是唯一裝了它的智能體。",
         "plugin_unchanged": "{agent} 已經是這樣。",
-        "plugin_suspended": "Codeg 已為 {agent} 停用它。",
+        "plugin_suspended": "BeeCode 已為 {agent} 停用它。",
         "plugin_no_repair_needed": "{agent} 不需要修復。",
         "plugin_reinstall_required": "{agent}：需要解除安裝後重新安裝。",
         "plugin_revision_modified": "修訂 #{revision} 的檔案已被改動。",
@@ -10276,7 +10892,7 @@
         "plugin_host_command_failed": "<code>{command}</code> 失敗（{status}）。",
         "plugin_host_command_timed_out": "<code>{command}</code> 超過 {seconds, number} 秒沒有完成。",
         "plugin_host_command_not_started": "無法啟動 <code>{command}</code>。",
-        "plugin_marketplace_unreadable": "無法讀取 Codeg 的外掛市集檔案。",
+        "plugin_marketplace_unreadable": "無法讀取 BeeCode 的外掛市集檔案。",
         "plugin_host_name_taken": "宿主裡已有名為 <code>{name}</code> 的外掛（<code>{plugin}</code>）。",
         "plugin_host_name_changed": "它在宿主裡的名稱從 <code>{from}</code> 改成了 <code>{to}</code>。",
         "plugin_revision_missing": "外掛儲存庫裡沒有修訂 #{revision}。",
@@ -10285,10 +10901,10 @@
         "plugin_entry_missing": "外掛裡沒有這個宿主能載入的程式碼。",
         "plugin_host_settings_unreadable": "無法讀取宿主的設定。",
         "plugin_host_not_installed": "宿主裡沒有安裝 <code>{name}</code>。",
-        "plugin_marketplace_not_added": "宿主裡沒有 Codeg 的外掛市集。",
+        "plugin_marketplace_not_added": "宿主裡沒有 BeeCode 的外掛市集。",
         "plugin_marketplace_elsewhere": "宿主裡同名的外掛市集在別處：<code>{path}</code>。",
         "plugin_marketplace_elsewhere_unknown": "宿主裡同名的外掛市集在別處。",
-        "plugin_marketplace_entry_missing": "Codeg 的外掛市集裡沒有它。",
+        "plugin_marketplace_entry_missing": "BeeCode 的外掛市集裡沒有它。",
         "plugin_marketplace_source_mismatch": "外掛市集指向 <code>{found}</code>，而不是 <code>{expected}</code>。",
         "plugin_host_entry_mismatch": "宿主設定列出的是 <code>{found}</code>，而不是 <code>{expected}</code>。",
         "plugin_host_cache_missing": "宿主裡沒有這個外掛的副本。",
@@ -10384,24 +11000,24 @@
       }
     },
     "record": {
-      "mcp": "Codeg 無法讀取它從 SRN Harness 安裝 MCP 服務的紀錄，所以這裡沒有任何服務標示為來自 SRN Harness。在能讀取這份紀錄之前，不會從 SRN Harness 安裝或解除安裝任何內容。",
-      "skills": "Codeg 無法讀取它從 SRN Harness 安裝技能的紀錄，所以這裡沒有任何技能標示為來自 SRN Harness。在能讀取這份紀錄之前，不會從 SRN Harness 安裝或解除安裝任何內容，可能來自 SRN Harness 的技能也會原樣保留。",
+      "mcp": "BeeCode 無法讀取它從 SRN Harness 安裝 MCP 服務的紀錄，所以這裡沒有任何服務標示為來自 SRN Harness。在能讀取這份紀錄之前，不會從 SRN Harness 安裝或解除安裝任何內容。",
+      "skills": "BeeCode 無法讀取它從 SRN Harness 安裝技能的紀錄，所以這裡沒有任何技能標示為來自 SRN Harness。在能讀取這份紀錄之前，不會從 SRN Harness 安裝或解除安裝任何內容，可能來自 SRN Harness 的技能也會原樣保留。",
       "plugins": "無法讀取外掛的紀錄。"
     },
     "errors": {
-      "disabled": "這個 Codeg 已關閉「探索」。",
+      "disabled": "這個 BeeCode 已關閉「探索」。",
       "network": "無法連上 SRN Harness。請檢查網路後再試一次。",
       "rateLimited": "請求太頻繁了，請在 {seconds, number} 秒後再試。",
       "notFound": "SRN Harness 裡沒有這個位址的項目，它可能已改名或被移除。",
       "invalidRef": "這不是 SRN Harness 的位址。位址的寫法是「發布者/名稱」。",
       "server": "SRN Harness 傳回了錯誤（{status}），請稍後再試。",
-      "tooLarge": "SRN Harness 傳回的內容超過了 Codeg 接受的大小。",
-      "invalidResponse": "這個版本的 Codeg 讀不懂 SRN Harness 傳回的內容，更新 Codeg 也許能解決。",
-      "recordUnreadable": "無法讀取 Codeg 從 SRN Harness 安裝內容的紀錄。",
-      "resolveUnavailable": "Codeg 暫時無法向 SRN Harness 確認這個項目的目前狀態，因此沒有安裝任何內容。請稍後再試。",
-      "unsupported": "這個 Codeg 的版本太舊，無法使用 SRN Harness。請先更新，再瀏覽目錄。",
-      "unsupportedRemote": "遠端主機上的 Codeg 版本太舊，無法使用 SRN Harness。請先在那台主機上更新，再瀏覽目錄。",
-      "unsupportedWeb": "Codeg 伺服器的版本太舊，無法使用 SRN Harness。請先更新伺服器，再瀏覽目錄。",
+      "tooLarge": "SRN Harness 傳回的內容超過了 BeeCode 接受的大小。",
+      "invalidResponse": "這個版本的 BeeCode 讀不懂 SRN Harness 傳回的內容，更新 BeeCode 也許能解決。",
+      "recordUnreadable": "無法讀取 BeeCode 從 SRN Harness 安裝內容的紀錄。",
+      "resolveUnavailable": "BeeCode 暫時無法向 SRN Harness 確認這個項目的目前狀態，因此沒有安裝任何內容。請稍後再試。",
+      "unsupported": "這個 BeeCode 的版本太舊，無法使用 SRN Harness。請先更新，再瀏覽目錄。",
+      "unsupportedRemote": "遠端主機上的 BeeCode 版本太舊，無法使用 SRN Harness。請先在那台主機上更新，再瀏覽目錄。",
+      "unsupportedWeb": "BeeCode 伺服器的版本太舊，無法使用 SRN Harness。請先更新伺服器，再瀏覽目錄。",
       "unknown": "SRN Harness 無法載入。",
       "retry": "重試"
     }
@@ -10807,106 +11423,14 @@
     "emptyTree": "没有子目录",
     "missingResult": "后端未返回该目录的授权结果"
   },
-  "SrnAccount": {
-    "name": "SRN",
-    "trigger": {
-      "account": "SRN 帳號",
-      "signedOut": "SRN 帳號：未登入",
-      "pending": "SRN 帳號：等待瀏覽器授權",
-      "completing": "SRN 帳號：正在完成登入",
-      "signedIn": "SRN 帳號：{name}",
-      "unreadable": "SRN 帳號：無法讀取已儲存的登入",
-      "unavailable": "SRN 帳號：服務暫時無法確認"
-    },
-    "loading": "正在讀取登入資訊…",
-    "notEnabled": "此服務未開啟 SRN 登入",
-    "thisComputer": "這是本機的帳號，不是遠端工作區的。",
-    "details": "詳細資訊",
-    "unknownError": "發生錯誤：{message}",
-    "actions": {
-      "signIn": "登入 SRN",
-      "signingIn": "正在開啟瀏覽器…",
-      "signInAgain": "重新登入",
-      "copyLink": "複製登入連結",
-      "copied": "已複製",
-      "cancel": "取消登入",
-      "checkAgain": "重新確認",
-      "checking": "正在確認…",
-      "tryAgain": "重試",
-      "manageConnections": "管理連線",
-      "openConsole": "開啟 SRN 主控台",
-      "signOut": "登出",
-      "signingOut": "正在登出…",
-      "goingToSrn": "正在前往 SRN…",
-      "startOver": "重新開始"
-    },
-    "signedOut": {
-      "badge": "未登入"
-    },
-    "pending": {
-      "line": "請在瀏覽器中繼續",
-      "webLine": "登入尚未完成",
-      "completingLine": "正在完成登入…",
-      "openBrowserFailed": "無法開啟瀏覽器。"
-    },
-    "signedIn": {
-      "srn": "SRN {srn}",
-      "unconfirmed": "未能線上確認，仍保持登入。"
-    },
-    "unreadable": {
-      "badge": "無法讀取"
-    },
-    "unavailable": {
-      "badge": "暫不可用"
-    },
-    "signOut": {
-      "accountChanged": "登入的帳號已經變了，所以沒有登出任何帳號。",
-      "webSignedOutLocally": "已在這個瀏覽器中登出，SRN 未確認。"
-    },
-    "errors": {
-      "network": "無法連線到 SRN。",
-      "rateLimited": "SRN 要求 Codeg 等 {seconds} 秒後再試。",
-      "server": "SRN 回傳了錯誤（HTTP {status}）。",
-      "invalidResponse": "SRN 的回應無法使用。",
-      "clientRejected": "SRN 沒有登記這個 Codeg 用戶端，或已將它停用。",
-      "exchangeFailed": "登入未能完成，請重新開始。",
-      "accessDenied": "已在瀏覽器中拒絕連線。",
-      "expired": "瀏覽器返回前登入已逾時，請重新開始。",
-      "accountChanged": "SRN 確認的不是登入的帳號，所以沒有儲存。",
-      "keychainRead": "無法讀取鑰匙圈中儲存的登入。",
-      "keychainWrite": "鑰匙圈未能儲存登入，所以登入沒有完成。",
-      "keychainDelete": "鑰匙圈未能刪除登入，所以沒有登出任何帳號。",
-      "keychainCleanup": "一個已結束的登入仍儲存在鑰匙圈中。登出即可刪除它。",
-      "credentialInvalid": "鑰匙圈中儲存的登入不是這個 Codeg 能讀取的格式。",
-      "revoked": "SRN 已結束這次登入，請重新登入。",
-      "signedOutLocally": "已在本機登出，SRN 未確認。",
-      "alreadySignedIn": "已經登入了，請先登出。",
-      "noPendingSignIn": "沒有等待瀏覽器授權的登入。",
-      "openBrowser": "無法開啟瀏覽器。",
-      "loopback": "Codeg 無法在本機監聽瀏覽器的返回。",
-      "internal": "登入無法開始。",
-      "notEnabled": "這個服務沒有開啟 SRN 登入。",
-      "originRefused": "登入必須從這個服務自己的網址發起。",
-      "invalidRequest": "無法識別這個請求。",
-      "flowMissing": "瀏覽器返回時沒有帶上這次登入的 cookie。請在這個瀏覽器中重新開始。",
-      "invalidCallback": "登入返回的資訊不完整，請重新開始。",
-      "sessionUnreadable": "這個服務讀不出你儲存的登入，請重新登入。",
-      "keyUnavailable": "服務無法開啟它的登入金鑰。",
-      "storage": "服務的資料庫沒有回應。"
-    },
-    "errorsPlain": {
-      "rateLimited": "SRN 要求 Codeg 稍後再試。",
-      "server": "SRN 回傳了錯誤。"
-    }
-  },
   "PersonalAgent": {
     "title": "個人助手",
-    "readOnly": "個人助手在同一資料目錄的另一個 codeg 處理程序中執行，本頁在這裡為唯讀。",
+    "readOnly": "個人助手在同一資料目錄的另一個 BeeCode 處理程序中執行，本頁在這裡為唯讀。",
     "viewSession": "檢視底層會話",
     "viewSessionHint": "目前會話段的完整記錄，即時更新。",
     "sessionTitle": "第 {seq} 段 · 完整記錄",
     "errors": {
-      "engineElsewhere": "個人助手在同一資料目錄的另一個 codeg 處理程序中執行，本頁在這裡為唯讀。"
+      "engineElsewhere": "個人助手在同一資料目錄的另一個 BeeCode 處理程序中執行，本頁在這裡為唯讀。"
     },
     "state": {
       "queued": "排隊中",
@@ -10991,7 +11515,7 @@
     },
     "status": {
       "thresholdMark": "{percent}% 自動壓縮",
-      "elsewhere": "個人助手在另一個 codeg 處理程序中執行，這裡顯示的是資料庫裡的狀態。",
+      "elsewhere": "個人助手在另一個 BeeCode 處理程序中執行，這裡顯示的是資料庫裡的狀態。",
       "model": "模型",
       "mode": "模式",
       "session": "會話段",
@@ -11015,7 +11539,7 @@
       "thresholdOff": "自動壓縮已關閉",
       "noCommand": "不知道這個 agent 的壓縮指令",
       "compactions": "壓縮次數",
-      "compactionCounts": "codeg {auto} · 你 {manual} · agent {agent}",
+      "compactionCounts": "BeeCode {auto} · 你 {manual} · agent {agent}",
       "lastCheck": "最近一次檢查",
       "check": {
         "below": "低於閾值",
@@ -11035,7 +11559,7 @@
       "slotsUnlimited": "執行 {running} · 排隊 {queued}",
       "engine": "執行於",
       "engineHere": "此處理程序",
-      "engineElsewhere": "另一個 codeg 處理程序",
+      "engineElsewhere": "另一個 BeeCode 處理程序",
       "workdir": "工作目錄",
       "lastError": "最近錯誤",
       "compactionStatus": {
@@ -11117,9 +11641,9 @@
       "namePlaceholder": "個人助手",
       "agentHint": "和你聊天、幫你想事情時用的智能體。",
       "agentOptions": "模型和設定",
-      "switchNote": "換成另一個 agent 後，下一則訊息會新起一個會話。不會續接舊會話，codeg 會把時間軸交接給新會話。",
+      "switchNote": "換成另一個 agent 後，下一則訊息會新起一個會話。不會續接舊會話，BeeCode 會把時間軸交接給新會話。",
       "autoCompact": "自動壓縮閾值",
-      "autoCompactHint": "上下文佔用達到這個比例時，codeg 會在下一則訊息前先送出壓縮指令。0 表示關閉。應低於 agent 自己的自動壓縮觸發點。",
+      "autoCompactHint": "上下文佔用達到這個比例時，BeeCode 會在下一則訊息前先送出壓縮指令。0 表示關閉。應低於 agent 自己的自動壓縮觸發點。",
       "compactCommand": "壓縮指令",
       "compactCommandHint": "照原樣送出；留空時自動選用 agent 自己的指令（/compact、/compress…）。切換到別的 agent 時清空。",
       "compactionNote": "壓縮後仍是同一個會話：下一則訊息會附上狀態卡，帶上人設、規則和在途事項。連續兩次壓縮都沒有效果時，本段會暫停自動壓縮。",
@@ -11161,7 +11685,7 @@
       "restoreDefaults": "恢復本頁預設",
       "back": "返回對話",
       "viewTitle": "助手偏好設定",
-      "readOnly": "助手在另一個 codeg 處理程序裡執行，這裡的設定唯讀。",
+      "readOnly": "助手在另一個 BeeCode 處理程序裡執行，這裡的設定唯讀。",
       "setUpFirst": "請先設定主助手。",
       "nav": {
         "identity": "身分與大腦",
@@ -11176,7 +11700,7 @@
       },
       "pages": {
         "communicationNote": "語氣與稱呼不在這一頁：寫在各助手的 SOUL.md 和主助手的 USER.md 裡。",
-        "proactiveNote": "每個助手自己的開關（通知我、靜音、隱藏）在它的「通知」頁。codeg 一般設定裡的通知總開關和「隱藏通知內容」（設定 → 通知）對助手同樣有效。",
+        "proactiveNote": "每個助手自己的開關（通知我、靜音、隱藏）在它的「通知」頁。BeeCode 一般設定裡的通知總開關和「隱藏通知內容」（設定 → 通知）對助手同樣有效。",
         "byKind": "依類別調整",
         "byKindHint": "每類訊息能打擾你到什麼程度。緊急：立刻送到；一般：挑合適的時候送；低：只進「今日」。",
         "automationNote": "要你確認的，會出一張卡，卡上就是要執行的完整內容，點了才執行。"
@@ -11246,13 +11770,13 @@
         },
         "interrupt_retry": {
           "title": "中斷後自動重試",
-          "hint": "codeg 重新啟動打斷了助理派出的工作時。",
+          "hint": "BeeCode 重新啟動打斷了助理派出的工作時。",
           "auto": "自動重試",
           "ask": "先問我"
         },
         "retry_rounds": {
           "title": "同一件工作最多自動重試",
-          "hint": "同一件工作 codeg 自己重試幾次，之後交給你決定。0 是不自動重試。"
+          "hint": "同一件工作 BeeCode 自己重試幾次，之後交給你決定。0 是不自動重試。"
         },
         "exec_questions": {
           "title": "執行工作階段的提問",
@@ -11273,7 +11797,7 @@
         },
         "presence": {
           "title": "記錄在場與作息",
-          "hint": "記下你在 codeg 裡有操作的分鐘（保留 60 天），學你一天通常幾點開始、幾點結束。關掉後不再記錄，作息用預設值。",
+          "hint": "記下你在 BeeCode 裡有操作的分鐘（保留 60 天），學你一天通常幾點開始、幾點結束。關掉後不再記錄，作息用預設值。",
           "on": "開",
           "off": "關"
         },
@@ -11307,13 +11831,13 @@
           "hint": "你設的提醒、助手轉給你的提問、助手在等你核准、會話等你超過 10 分鐘。",
           "system_attention": "系統通知，加 Dock／工作列提醒",
           "system": "只發系統通知",
-          "in_page": "只在 codeg 裡"
+          "in_page": "只在 BeeCode 裡"
         },
         "normal_via": {
           "title": "一般訊息",
           "hint": "派出的工作做完了、它回你結論了、有卡片等你處理。",
           "system": "系統通知",
-          "in_page": "只在 codeg 裡",
+          "in_page": "只在 BeeCode 裡",
           "today": "只進「今日」"
         },
         "low_via": {
@@ -11456,14 +11980,14 @@
         },
         "ci_failure": {
           "title": "看護的 PR 檢查沒過",
-          "hint": "由它的任務去修：交付它的任務還在待驗收時續作，否則在這個 PR 上開一個新任務。驗收通過後 codeg 把修復推上去，最多修下面設的次數。",
+          "hint": "由它的任務去修：交付它的任務還在待驗收時續作，否則在這個 PR 上開一個新任務。驗收通過後 BeeCode 把修復推上去，最多修下面設的次數。",
           "fix": "自動修",
           "ask": "先問我（卡片上確認）",
           "tell": "只告訴我"
         },
         "pr_conflict": {
           "title": "看護的 PR 有衝突",
-          "hint": "由它的任務把目標分支合進來並解決衝突（不是 rebase：codeg 從不往 PR 上強推）。",
+          "hint": "由它的任務把目標分支合進來並解決衝突（不是 rebase：BeeCode 從不往 PR 上強推）。",
           "auto": "自動解決",
           "ask": "先問我（卡片上確認）"
         },
@@ -11489,7 +12013,7 @@
         },
         "level_pr_ready": {
           "title": "PR 可以合併",
-          "hint": "看護的 PR 檢查全綠、平台也能合了，或者 codeg 已經自動合併了。"
+          "hint": "看護的 PR 檢查全綠、平台也能合了，或者 BeeCode 已經自動合併了。"
         },
         "level_pr": {
           "title": "PR 的其他動態",
@@ -11537,7 +12061,7 @@
         },
         "rule_pr_review": {
           "title": "PR 等你審查",
-          "hint": "在你盯著的專案裡；從 codeg 第一次看到這個請求時算起。",
+          "hint": "在你盯著的專案裡；從 BeeCode 第一次看到這個請求時算起。",
           "on": "開",
           "off": "關"
         },
@@ -11694,13 +12218,13 @@
         },
         "dock_badge": {
           "title": "Dock 標記",
-          "hint": "codeg Dock 或工作列圖示上的數字：有未讀的助手數，不算隱藏和靜音的。",
+          "hint": "BeeCode Dock 或工作列圖示上的數字：有未讀的助手數，不算隱藏和靜音的。",
           "on": "有未讀的助手數",
           "off": "關"
         },
         "history_sessions": {
           "title": "檢索全部對話",
-          "hint": "codeg 裡的每個對話也能搜到：你的輸入和每回合最後的回答。關掉後從索引裡刪除。",
+          "hint": "BeeCode 裡的每個對話也能搜到：你的輸入和每回合最後的回答。關掉後從索引裡刪除。",
           "on": "開",
           "off": "關"
         },
@@ -11712,13 +12236,13 @@
         },
         "reactions": {
           "title": "記錄你對卡片的反應",
-          "hint": "codeg 記下你對每類卡片的處理方式。同一條提議卡你連續關掉 3 次，就降一級，週回顧裡會告訴你。關掉後不再降級，已降的恢復原級。",
+          "hint": "BeeCode 記下你對每類卡片的處理方式。同一條提議卡你連續關掉 3 次，就降一級，週回顧裡會告訴你。關掉後不再降級，已降的恢復原級。",
           "on": "開",
           "off": "關"
         },
         "weekly_review": {
           "title": "週回顧",
-          "hint": "用數字回顧一週：派出的活、替你代答的、按天和按助手的用量，以及 codeg 調整了什麼。",
+          "hint": "用數字回顧一週：派出的活、替你代答的、按天和按助手的用量，以及 BeeCode 調整了什麼。",
           "brief": "每週第一個工作日的晨報",
           "wrap": "週五的收尾",
           "off": "關"
@@ -11729,7 +12253,7 @@
         },
         "flush": {
           "title": "壓縮前記要點",
-          "hint": "codeg 壓縮助手的上下文之前，先讓它把今天到現在的要點記進日誌，值得留下的不會遺失。最多兩分鐘，之後照常壓縮。",
+          "hint": "BeeCode 壓縮助手的上下文之前，先讓它把今天到現在的要點記進日誌，值得留下的不會遺失。最多兩分鐘，之後照常壓縮。",
           "on": "開",
           "off": "關"
         },
@@ -11787,7 +12311,7 @@
         "zoneSearch": "搜尋時區",
         "zoneNoMatch": "沒有符合的時區。",
         "zoneNow": "那裡現在是 {time}。",
-        "hoursTitle": "codeg 看到的作息（最近 {days} 天）",
+        "hoursTitle": "BeeCode 看到的作息（最近 {days} 天）",
         "workday": "工作日",
         "restday": "週末",
         "span": "{start}–{end}",
@@ -11795,9 +12319,9 @@
         "learnedFrom": "根據 {count} 天",
         "stillLearning": "還在學，先用預設值",
         "recordOff": "記錄已關：作息用預設值。",
-        "presentNow": "你現在在 codeg 裡。",
+        "presentNow": "你現在在 BeeCode 裡。",
         "lastActive": "最近一次操作：{time}。",
-        "notSeen": "codeg 啟動以來還沒看到你的操作。",
+        "notSeen": "BeeCode 啟動以來還沒看到你的操作。",
         "note": "你此刻在不在仍會即時判斷（有焦點的視窗、最近兩分鐘有操作），用來決定什麼時候通知你；這個不會被記下。提醒上的「明天上午」依你一天通常開始的時間。",
         "history": {
           "title": "時光機",
@@ -11817,8 +12341,8 @@
         "save": "儲存",
         "cancel": "取消",
         "seen": {
-          "title": "codeg 看到的",
-          "hint": "來自 codeg 裡的對話（不含助手自己的），不讀對話內容。設為不關注的專案，不會告訴助手，在「需要你」裡排在後面。",
+          "title": "BeeCode 看到的",
+          "hint": "來自 BeeCode 裡的對話（不含助手自己的），不讀對話內容。設為不關注的專案，不會告訴助手，在「需要你」裡排在後面。",
           "projects": "專案（最近 7 / 30 天）",
           "noProjects": "還沒有專案。",
           "projectCounts": "{recent} / {all} 個對話",
@@ -11858,8 +12382,8 @@
           "hint": "忘掉記下的在場時間和自動降級；專案、agent 和卡片反應從現在起重新算。你自己設的保留。",
           "clearedAt": "上次清空：{when}。",
           "button": "清空…",
-          "confirmTitle": "清空 codeg 學到的？",
-          "confirmBody": "作息回到預設值，等 codeg 重新學（你設的作息保留）；自動降級的提議卡恢復原級。清空後無法復原。",
+          "confirmTitle": "清空 BeeCode 學到的？",
+          "confirmBody": "作息回到預設值，等 BeeCode 重新學（你設的作息保留）；自動降級的提議卡恢復原級。清空後無法復原。",
           "cancel": "取消",
           "confirm": "清空"
         }
@@ -11900,7 +12424,7 @@
         "only": "只盯選中的專案",
         "onlyHint": "新加的專案不會自動加入，要盯就在這裡勾上。",
         "loading": "正在讀取你的專案…",
-        "empty": "codeg 裡還沒有專案。",
+        "empty": "BeeCode 裡還沒有專案。",
         "openFolder": "開啟一個專案資料夾",
         "onForge": "在 {forge} 上",
         "noAccount": "在 {forge} 上，還沒連帳號",
@@ -12042,7 +12566,7 @@
         "overflow": "上下文滿了",
         "rejected": "agent 拒絕了",
         "error": "出錯了",
-        "restart": "codeg 重新啟動了",
+        "restart": "BeeCode 重新啟動了",
         "unknown": "意外停止了"
       },
       "requestInputs": "這一回合同時在處理幾件事：{list}"
@@ -12076,7 +12600,7 @@
       "fold": "收合",
       "makeRoutine": "設成例程…",
       "note": {
-        "boot": "codeg 重新啟動了",
+        "boot": "BeeCode 重新啟動了",
         "lost": "工作階段連線中斷了",
         "gone": "看板上的任務被刪除了"
       },
@@ -12138,7 +12662,7 @@
       "dismissed": "沒有採用這個提議",
       "acting": "正在執行…",
       "unknown": "不知道執行了沒有",
-      "unknownHint": "執行到一半被打斷了，codeg 不知道做成沒有；沒有自動再做。",
+      "unknownHint": "執行到一半被打斷了，BeeCode 不知道做成沒有；沒有自動再做。",
       "followupOf": "繼續「{title}」",
       "intent": {
         "revise": "退回修改",
@@ -12152,7 +12676,7 @@
       "failed": "無法執行：{error}",
       "uncertain": {
         "open": "這一步不知道做成沒有",
-        "hint": "傳送這條續作時被打斷了，codeg 不知道執行者收到沒有；沒有自動重送。",
+        "hint": "傳送這條續作時被打斷了，BeeCode 不知道執行者收到沒有；沒有自動重送。",
         "look": "查看",
         "again": "再送一次",
         "dismiss": "不用",
@@ -12163,8 +12687,8 @@
       },
       "loop": {
         "open": "往來已停下 · 等你處理",
-        "noProgress": "{a} 和 {b} 來回 {count} 則都沒有進展，codeg 讓它們停下了。",
-        "cycle": "{a} 傳給了 {b}，而 {b} 自己也在這條往來上等回覆：繞成了一圈，codeg 讓它停下了。",
+        "noProgress": "{a} 和 {b} 來回 {count} 則都沒有進展，BeeCode 讓它們停下了。",
+        "cycle": "{a} 傳給了 {b}，而 {b} 自己也在這條往來上等回覆：繞成了一圈，BeeCode 讓它停下了。",
         "refused": "沒送出的：「{text}」",
         "look": "查看往來",
         "goOn": "讓它們繼續",
@@ -12377,7 +12901,8 @@
         "hiddenMark": "已隱藏",
         "setUpPrimary": "初始化主助手",
         "filter": "篩選",
-        "showHidden": "顯示已隱藏的助手（{count}）"
+        "showHidden": "顯示已隱藏的助手（{count}）",
+        "primary": "主助理"
       },
       "choice": {
         "other": "其他",
@@ -12385,7 +12910,7 @@
         "send": "傳送",
         "answered": "你選了：{choice}",
         "answeredOwn": "你寫了：{text}",
-        "noProjects": "codeg 裡還沒有開啟的專案。",
+        "noProjects": "BeeCode 裡還沒有開啟的專案。",
         "from": {
           "given": "照你說的",
           "other_config": "沿用別的助手做事的設定",
@@ -12433,7 +12958,7 @@
         "messages": "發給它的 {count} 則訊息還沒回覆：退回給發訊息的助手。",
         "listJoiner": "、",
         "dropWorkdir": "一起刪除它的工作目錄",
-        "workdirCustom": "這個目錄是你選的，codeg 不會動它。",
+        "workdirCustom": "這個目錄是你選的，BeeCode 不會動它。",
         "primaryWorkdirKept": "不勾選的話目錄會保留（記憶和 USER.md 都在裡面），重新初始化主助手時接著用。",
         "cancel": "取消",
         "confirm": "刪除",
@@ -12640,7 +13165,7 @@
       "openSession": "查看執行會話",
       "stop": "停止",
       "prOpened": "已提 PR",
-      "prNotTracked": "codeg 沒在看護它",
+      "prNotTracked": "BeeCode 沒在看護它",
       "pastStopping": "已經做完或正在合併，停不下來了",
       "alreadyStopped": "已經停了——{who}",
       "changed": "這一項剛有變化，已為你重新整理",
@@ -12846,7 +13371,7 @@
         "unfinished": "沒處理完",
         "checks": "檢查沒過 · 沒人在修",
         "conflict": "有衝突 · 沒人在修",
-        "fix_pending": "codeg 準備修",
+        "fix_pending": "BeeCode 準備修",
         "fixing": "修復中",
         "platform_blocked": "平台還不讓合併",
         "merge_queued": "排隊合併",
@@ -13032,7 +13557,7 @@
         "heading": "馬上幫你做一件事",
         "about": "你的專案我都會幫你留意，有 PR 等你審查會告訴你。",
         "aboutOnly": "你選的專案我都會幫你留意，有 PR 等你審查會告訴你。",
-        "noProjects": "codeg 裡還沒有專案，開啟一個之後我就能幫你留意。",
+        "noProjects": "BeeCode 裡還沒有專案，開啟一個之後我就能幫你留意。",
         "ask": "要不要我現在就去找一件能幫你做的事？",
         "settingsHint": "盯哪些專案，隨時可以在設定裡改。",
         "settings": "設定",
@@ -13107,11 +13632,11 @@
           },
           "interrupt_retry": {
             "title": "重新啟動打斷的工作自動重試",
-            "hint": "codeg 停下時正在跑的工作，回來後重新開始。"
+            "hint": "BeeCode 停下時正在跑的工作，回來後重新開始。"
           },
           "presence": {
             "title": "學你的作息",
-            "hint": "按你在 codeg 裡的時間，在合適的時候找你。"
+            "hint": "按你在 BeeCode 裡的時間，在合適的時候找你。"
           },
           "auto_accept": {
             "title": "檢查並驗收派出去的改程式碼的工作",
@@ -13227,15 +13752,15 @@
         "after_acceptance": "PR 有驗收之後的新提交",
         "not_accepted": "驗收還沒有通過",
         "requirement_updated": "驗收通過後需求又更新了",
-        "not_delivered": "驗收通過的版本不是 codeg 交付到這個 PR 的",
-        "checks_unreadable": "codeg 讀不到它的檢查",
+        "not_delivered": "驗收通過的版本不是 BeeCode 交付到這個 PR 的",
+        "checks_unreadable": "BeeCode 讀不到它的檢查",
         "checks_partial": "有些檢查讀不到",
         "checks_running": "檢查還在跑",
         "checks_failing": "有檢查沒通過"
       },
       "notRun": "沒有執行：{error}",
       "failed": "平台拒絕了：{error}",
-      "unknown": "平台沒有回應：{error}。codeg 不會自己再做一次；再做之前會先去平台上核對。",
+      "unknown": "平台沒有回應：{error}。BeeCode 不會自己再做一次；再做之前會先去平台上核對。",
       "reason": "理由：{reason}",
       "approve": "批准",
       "decline": "拒絕",
@@ -13264,7 +13789,7 @@
         "partial": "有些讀不到"
       },
       "more": "……還有 {n} 個",
-      "noConflictNote": "這個平台讀不到檢查，所以 codeg 不說它「可以合併」。",
+      "noConflictNote": "這個平台讀不到檢查，所以 BeeCode 不說它「可以合併」。",
       "mergeState": "平台的說法：{state}",
       "state": {
         "later": "之後有了變化。",
@@ -13282,17 +13807,17 @@
           "checks": "在這個 PR 上開了新任務去修 —— 第 {n} 次。",
           "conflict": "在這個 PR 上開了新任務把目標分支合進來 —— 第 {n} 次。"
         },
-        "failed": "codeg 沒能開始修：{error}",
-        "none": "codeg 沒法自己修：{why}",
-        "busy": "這個 PR 上已經有一輪在進行，結束後 codeg 再看。",
+        "failed": "BeeCode 沒能開始修：{error}",
+        "none": "BeeCode 沒法自己修：{why}",
+        "busy": "這個 PR 上已經有一輪在進行，結束後 BeeCode 再看。",
         "ask": {
           "checks": "要讓它的任務去修嗎？",
           "conflict": "要讓它的任務把目標分支合進來嗎？"
         },
         "told": "按你的設定，只告訴你。",
-        "off": "codeg 不自動修（設定裡是 0 次）。",
+        "off": "BeeCode 不自動修（設定裡是 0 次）。",
         "gaveUpHeading": "修到上限了，還是沒過",
-        "gaveUp": "codeg 已經修了 {n} 次，接下來交給你。每次改了什麼：",
+        "gaveUp": "BeeCode 已經修了 {n} 次，接下來交給你。每次改了什麼：",
         "round": "第 {n} 次",
         "cause": {
           "checks": "檢查沒過",
@@ -13323,8 +13848,8 @@
         "feedback": "處理評審意見"
       },
       "merge": {
-        "refused": "codeg 沒有自動合併：{why}",
-        "unread": "codeg 讀不到平台，沒能合併：{why}"
+        "refused": "BeeCode 沒有自動合併：{why}",
+        "unread": "BeeCode 讀不到平台，沒能合併：{why}"
       }
     },
     "routines": {
@@ -13394,7 +13919,7 @@
       "editor": {
         "titleNew": "新增例程",
         "titleEdit": "編輯例程",
-        "trialNote": "儲存後會立刻試跑一次，之後由 codeg 按時執行。",
+        "trialNote": "儲存後會立刻試跑一次，之後由 BeeCode 按時執行。",
         "editNote": "改動從下一次執行起生效。",
         "name": "名稱",
         "what": "要做什麼",
@@ -13403,7 +13928,7 @@
         "kindBrain": "叫醒助手",
         "kindDispatch": "直接派工作",
         "kindBrainHint": "它看完會告訴你；沒有值得說的就不出聲。",
-        "kindDispatchHint": "codeg 直接按下面的設定派工作，不叫醒助手；結果照常回來。",
+        "kindDispatchHint": "BeeCode 直接按下面的設定派工作，不叫醒助手；結果照常回來。",
         "mode": "方式",
         "modeTask": "看板任務",
         "modeSession": "專案裡的工作階段",
@@ -13574,7 +14099,7 @@
       },
       "prefs": {
         "title": "提議卡",
-        "hint": "codeg 自己留意這些情況（不呼叫模型），發現了就出一張卡，寫明依據和下一步。每條都可以單獨關掉、改時間。",
+        "hint": "BeeCode 自己留意這些情況（不呼叫模型），發現了就出一張卡，寫明依據和下一步。每條都可以單獨關掉、改時間。",
         "mutedMark": "在卡上點了「這類別再提」，已關掉。",
         "loweredMark": "你連續 3 次都沒用，已不再發通知。",
         "putBack": "改回",
@@ -13599,7 +14124,7 @@
         },
         "pr_review": {
           "title": "PR 等你審查",
-          "hint": "在你盯著的專案裡；從 codeg 第一次看到這個請求時算起。"
+          "hint": "在你盯著的專案裡；從 BeeCode 第一次看到這個請求時算起。"
         },
         "uncommitted": {
           "title": "改動沒提交",
@@ -13642,7 +14167,7 @@
     },
     "brief": {
       "title": "晨報",
-      "byCodeg": "這份由 codeg 依記錄寫成——助手沒能寫。",
+      "byCodeg": "這份由 BeeCode 依記錄寫成——助手沒能寫。",
       "part": {
         "needs": "需要你",
         "tonight": "昨晚做的",
@@ -13692,7 +14217,7 @@
         "proposals": "提議：{count} 張 · 接受 {taken} · 不用 {dismissed}",
         "undone": "撤銷：改動 {changesUndone}/{changes} · 記憶 {memoryUndone}/{memory}",
         "reminders": "提醒：到點 {count} · 完成 {done} · 延後 {snoozed}",
-        "lowered": "codeg 降了級：{rules}",
+        "lowered": "BeeCode 降了級：{rules}",
         "tokens": "用量：{total} tokens",
         "botTokens": "{total}（自己 {own}，派出的活 {handed}）"
       }
@@ -13783,7 +14308,7 @@
         "stopped": "沒開始"
       },
       "hint": {
-        "draft": "按「開始」之前什麼都不派；開始後，codeg 按依賴一步步派出。",
+        "draft": "按「開始」之前什麼都不派；開始後，BeeCode 按依賴一步步派出。",
         "stopped": "已停止：不再派新的步驟，在跑的照常跑完。",
         "stuck": "卡在第 {seq} 步「{title}」：它失敗了，助手也沒能接著做下去。不依賴它的步驟照常推進。",
         "stuckCanceled": "第 {seq} 步「{title}」已取消：依賴它的步驟不會開始。"
@@ -14070,7 +14595,7 @@
     "note": {
       "no_verdict": "核查沒給出結論。",
       "no_evidence": "核查給了結論卻沒給證據，按無法判斷算。",
-      "restarted": "codeg 重新啟動時打斷了它。",
+      "restarted": "BeeCode 重新啟動時打斷了它。",
       "stopped": "它被停掉了。",
       "taken_over": "你接手了它的會話。",
       "failed": "它失敗了：{error}"
@@ -14092,6 +14617,169 @@
     "untitled": "一個會話",
     "expand": "展開",
     "collapse": "收起"
+  },
+  "SrnAccount": {
+    "name": "SRN",
+    "trigger": {
+      "account": "SRN 帳號",
+      "signedOut": "SRN 帳號：未登入",
+      "pending": "SRN 帳號：等待瀏覽器授權",
+      "completing": "SRN 帳號：正在完成登入",
+      "signedIn": "SRN 帳號：{name}",
+      "unreadable": "SRN 帳號：無法讀取已儲存的登入",
+      "unavailable": "SRN 帳號：服務暫時無法確認"
+    },
+    "loading": "正在讀取登入資訊…",
+    "notEnabled": "此服務未開啟 SRN 登入",
+    "thisComputer": "這是本機的帳號，不是遠端工作區的。",
+    "details": "詳細資訊",
+    "unknownError": "發生錯誤：{message}",
+    "actions": {
+      "signIn": "登入 SRN",
+      "signingIn": "正在開啟瀏覽器…",
+      "signInAgain": "重新登入",
+      "copyLink": "複製登入連結",
+      "copied": "已複製",
+      "cancel": "取消登入",
+      "checkAgain": "重新確認",
+      "checking": "正在確認…",
+      "tryAgain": "重試",
+      "manageConnections": "管理連線",
+      "openConsole": "開啟 SRN 主控台",
+      "signOut": "登出",
+      "signingOut": "正在登出…",
+      "goingToSrn": "正在前往 SRN…",
+      "startOver": "重新開始"
+    },
+    "signedOut": {
+      "badge": "未登入"
+    },
+    "pending": {
+      "line": "請在瀏覽器中繼續",
+      "webLine": "登入尚未完成",
+      "completingLine": "正在完成登入…",
+      "openBrowserFailed": "無法開啟瀏覽器。"
+    },
+    "signedIn": {
+      "srn": "SRN {srn}",
+      "unconfirmed": "未能線上確認，仍保持登入。"
+    },
+    "unreadable": {
+      "badge": "無法讀取"
+    },
+    "unavailable": {
+      "badge": "暫不可用"
+    },
+    "signOut": {
+      "accountChanged": "登入的帳號已經變了，所以沒有登出任何帳號。",
+      "webSignedOutLocally": "已在這個瀏覽器中登出，SRN 未確認。"
+    },
+    "errors": {
+      "network": "無法連線到 SRN。",
+      "rateLimited": "SRN 要求 BeeCode 等 {seconds} 秒後再試。",
+      "server": "SRN 回傳了錯誤（HTTP {status}）。",
+      "invalidResponse": "SRN 的回應無法使用。",
+      "clientRejected": "SRN 沒有登記這個 BeeCode 用戶端，或已將它停用。",
+      "exchangeFailed": "登入未能完成，請重新開始。",
+      "accessDenied": "已在瀏覽器中拒絕連線。",
+      "expired": "瀏覽器返回前登入已逾時，請重新開始。",
+      "accountChanged": "SRN 確認的不是登入的帳號，所以沒有儲存。",
+      "keychainRead": "無法讀取鑰匙圈中儲存的登入。",
+      "keychainWrite": "鑰匙圈未能儲存登入，所以登入沒有完成。",
+      "keychainDelete": "鑰匙圈未能刪除登入，所以沒有登出任何帳號。",
+      "keychainCleanup": "一個已結束的登入仍儲存在鑰匙圈中。登出即可刪除它。",
+      "credentialInvalid": "鑰匙圈中儲存的登入不是這個 BeeCode 能讀取的格式。",
+      "revoked": "SRN 已結束這次登入，請重新登入。",
+      "signedOutLocally": "已在本機登出，SRN 未確認。",
+      "alreadySignedIn": "已經登入了，請先登出。",
+      "noPendingSignIn": "沒有等待瀏覽器授權的登入。",
+      "openBrowser": "無法開啟瀏覽器。",
+      "loopback": "BeeCode 無法在本機監聽瀏覽器的返回。",
+      "internal": "登入無法開始。",
+      "notEnabled": "這個服務沒有開啟 SRN 登入。",
+      "originRefused": "登入必須從這個服務自己的網址發起。",
+      "invalidRequest": "無法識別這個請求。",
+      "flowMissing": "瀏覽器返回時沒有帶上這次登入的 cookie。請在這個瀏覽器中重新開始。",
+      "invalidCallback": "登入返回的資訊不完整，請重新開始。",
+      "sessionUnreadable": "這個服務讀不出你儲存的登入，請重新登入。",
+      "keyUnavailable": "服務無法開啟它的登入金鑰。",
+      "storage": "服務的資料庫沒有回應。",
+      "signInOnComputer": "請在執行這台 BeeCode 的電腦上登入 SRN。"
+    },
+    "errorsPlain": {
+      "rateLimited": "SRN 要求 BeeCode 稍後再試。",
+      "server": "SRN 回傳了錯誤。"
+    }
+  },
+  "SrnInstanceAccount": {
+    "title": "SpaceRing 帳號",
+    "loading": "正在讀取登入資訊…",
+    "unreadable": "無法讀取已儲存的登入",
+    "signedOutText": "登入後，這台電腦可以使用 SpaceRing 提供的服務。",
+    "srn": "SRN {srn}",
+    "online": {
+      "confirmed": "已線上確認",
+      "unconfirmed": "未能線上確認（{reason}），仍保持登入",
+      "unconfirmedPlain": "未能線上確認，仍保持登入",
+      "checking": "正在確認…"
+    },
+    "pending": {
+      "desktop": {
+        "title": "請在瀏覽器中完成登入",
+        "text": "已在系統瀏覽器開啟 SpaceRing 登入頁，完成後會自動回到這裡。"
+      },
+      "browser": {
+        "title": "請在 SpaceRing 分頁中完成登入",
+        "text": "已在新分頁開啟 SpaceRing 登入頁，完成後這裡會自動更新。"
+      },
+      "completing": "正在完成登入…",
+      "waiting": "等待中"
+    },
+    "features": {
+      "relay": {
+        "title": "託管中繼",
+        "text": "在任何網路用手機存取這台電腦，不需公網 IP、不開連接埠"
+      },
+      "encrypted": {
+        "title": "端對端加密",
+        "text": "連線端對端加密，中繼只轉送密文"
+      },
+      "regions": {
+        "title": "多地區",
+        "text": "選離你最近的地區，切換地區時裝置自動跟隨"
+      }
+    },
+    "actions": {
+      "signIn": "登入 SpaceRing",
+      "openAgain": "重新開啟登入頁",
+      "cancel": "取消",
+      "checkAgain": "重新確認",
+      "signOut": "登出",
+      "tryAgain": "重試",
+      "console": "SpaceRing 主控台",
+      "more": "帳號操作"
+    },
+    "manageOnComputer": {
+      "title": "SpaceRing 帳號請在電腦上管理",
+      "text": "登入、登出 SpaceRing 只能在直接開啟的 BeeCode 裡操作（在執行它的電腦上，或透過直接存取），經中繼或遠端視窗存取時無法使用。"
+    },
+    "readOnly": {
+      "signedOut": "這台電腦未登入 SRN",
+      "pending": "電腦上正在登入",
+      "unreadable": "請在電腦上重新登入",
+      "manageOnComputer": "在電腦上登入或管理"
+    }
+  },
+  "SrnCallback": {
+    "documentTitle": "SpaceRing 登入",
+    "working": "正在完成登入…",
+    "success": "已登入為 {name}",
+    "successHint": "可以關閉這個分頁了。",
+    "declined": "登入已被拒絕。",
+    "invalid": "這個登入連結不完整或已被使用，請從設定中重新開始。",
+    "failed": "登入未能完成。",
+    "backToSettings": "返回設定",
+    "needsAccessToken": "在這個瀏覽器上完成登入需要這個 BeeCode 的存取權杖。請回到設定重新登入。"
   },
   "UsageLimits": {
     "tabLimits": "額度",
@@ -14216,7 +14904,7 @@
         "description": "仍在開發中的功能，之後的版本可能會調整或移除。",
         "extensions": {
           "title": "擴充",
-          "description": "安裝擴充，為 Codeg 增加面板、命令、鉤子和智慧體工具。預設開啟；關閉後所有擴充都會停止。"
+          "description": "安裝擴充，為 BeeCode 增加面板、命令、鉤子和智慧體工具。預設開啟；關閉後所有擴充都會停止。"
         },
         "saveFailed": "設定沒有儲存"
       },
@@ -14225,7 +14913,7 @@
       },
       "panel": {
         "unavailable": "這個面板現在無法使用。",
-        "needsNewerCodeg": "這個面板需要較新版本的 Codeg。"
+        "needsNewerCodeg": "這個面板需要較新版本的 BeeCode。"
       }
     },
     "FR": {
@@ -14238,14 +14926,14 @@
         "description": "在 Windows 上，桌面視窗暫時無法為遠端工作區顯示這個擴充面板。請在瀏覽器中開啟此工作區來使用它。"
       },
       "stalled": {
-        "title": "此面板還沒有連上 Codeg",
-        "description": "它的頁面在 {seconds} 秒內沒有開啟與 Codeg 的連線。不使用這個連線的面板可以忽略此提示。",
-        "proxyHint": "如果 Codeg 前面有認證代理（例如 Cloudflare Access），代理可能擋下了面板的檔案。請讓代理對 {path} 的 GET 請求免登入放行：每個請求都帶著自己的短期存取權杖，回應也是沙箱化的。",
+        "title": "此面板還沒有連上 BeeCode",
+        "description": "它的頁面在 {seconds} 秒內沒有開啟與 BeeCode 的連線。不使用這個連線的面板可以忽略此提示。",
+        "proxyHint": "如果 BeeCode 前面有認證代理（例如 Cloudflare Access），代理可能擋下了面板的檔案。請讓代理對 {path} 的 GET 請求免登入放行：每個請求都帶著自己的短期存取權杖，回應也是沙箱化的。",
         "dismiss": "關閉提示"
       },
       "openUrl": {
         "title": "開啟這個連結？",
-        "description": "{name} 想在 Codeg 之外開啟這個位址：",
+        "description": "{name} 想在 BeeCode 之外開啟這個位址：",
         "always": "總是允許開啟 {origin}",
         "open": "開啟",
         "cancel": "取消",
@@ -14285,7 +14973,7 @@
         "pick": "選一個擴充查看詳情",
         "loadFailed": "讀取擴充清單失敗。",
         "refreshFailed": "重新讀取擴充清單失敗：{message}",
-        "unsupported": "這個 Codeg 後端還不支援擴充，更新後才能使用。",
+        "unsupported": "這個 BeeCode 後端還不支援擴充，更新後才能使用。",
         "retry": "重試"
       },
       "row": {
@@ -14323,14 +15011,14 @@
         "approvalWithdrawn": "官方已撤回核准",
         "consentMismatch": "權限與官方登記的不一致",
         "advisory": "官方建議停用此修訂（公告 {id}）",
-        "shownOnly": "僅作提示：Codeg 不會因此停用它"
+        "shownOnly": "僅作提示：BeeCode 不會因此停用它"
       },
       "status": {
         "pendingCleanup": "正在清理…",
         "switching": "正在切換…",
         "switchingTo": "正在更新到 {version}…",
         "stopping": "正在停止…",
-        "needsNewerCodeg": "需要 Codeg {required}",
+        "needsNewerCodeg": "需要 BeeCode {required}",
         "unsupportedPlatform": "不支援這個平台",
         "pausedForDevLink": "已暫停 · 本機開發連結中",
         "disabled": "已停用",
@@ -14396,7 +15084,7 @@
         "sessionOpen": "對話開啟之前：可以啟用、停用它的 MCP，追加指令",
         "prompt": "提示詞送出之前：可以改寫、追加或攔下提示詞，包括你親手輸入的",
         "permission": "權限請求：可以替你允許或拒絕智慧體的操作",
-        "hostTool": "寫入檔案、開啟終端機之前：可以攔下 Codeg 代智慧體執行的操作",
+        "hostTool": "寫入檔案、開啟終端機之前：可以攔下 BeeCode 代智慧體執行的操作",
         "worktreeCreate": "建立工作樹之前：可以換個位置或攔下",
         "workspaceOpen": "開啟資料夾之前：可以換個路徑或攔下",
         "conversationCreate": "新建對話之前：可以替它命名"
@@ -14540,7 +15228,7 @@
           "title": "支援的寫法",
           "npm": "npm:@scope/pkg、npm:@scope/pkg@1.2.3、npm:pkg@next，不帶前綴的套件名稱也認得",
           "github": "github:owner/repo[/子目錄][#ref]，或貼上 https://github.com/owner/repo/tree/…",
-          "dir": "Codeg 後端那台機器上的絕對路徑，會複製成快照",
+          "dir": "BeeCode 後端那台機器上的絕對路徑，會複製成快照",
           "archive": "https://…/x.zip 或 .tgz（http 也可以），可帶 #sha256=…"
         }
       },
@@ -14570,7 +15258,7 @@
         "agreeAgain": "需要你重新同意：權限或程式碼有變化。不同意就保持現在的版本。",
         "runsCode": {
           "title": "會執行程式碼。",
-          "body": "它在 Codeg 後端那台機器上以你的身分執行程序。Codeg 只依下面的範圍回應它的呼叫，但這不是隔離：它的程序能存取你能存取的檔案。請只安裝你信任的來源。"
+          "body": "它在 BeeCode 後端那台機器上以你的身分執行程序。BeeCode 只依下面的範圍回應它的呼叫，但這不是隔離：它的程序能存取你能存取的檔案。請只安裝你信任的來源。"
         },
         "attention": "需要留意",
         "changes": "權限變化",
@@ -14601,10 +15289,13 @@
       },
       "settings": {
         "autoAnswer": "自動回應權限",
-        "autoAnswerHint": "允許這個擴充替你回應智慧體的權限請求（鉤子和 permissions/respond 都算）。關掉後它的決定一律不生效，請求照常交給你。由 Codeg 提供。",
+        "autoAnswerHint": "允許這個擴充替你回應智慧體的權限請求（鉤子和 permissions/respond 都算）。關掉後它的決定一律不生效，請求照常交給你。由 BeeCode 提供。",
         "autoAnswerFailed": "變更自動回應權限失敗",
+        "keepPages": "允許頁面在背景保留",
+        "keepPagesHint": "切換到其他頁面後，這個擴充的頁面仍保持開啟，回來時和離開時一樣；它們會繼續執行並佔用記憶體。關掉後，離開頁面就立即關閉，回來時重新載入。",
+        "keepPagesFailed": "變更頁面背景保留失敗",
         "noOtherSettings": "沒有其他設定項。",
-        "fromCodeg": "由 Codeg 提供"
+        "fromCodeg": "由 BeeCode 提供"
       },
       "logs": {
         "runtimeWithPid": "{runtime} · pid {pid}",
@@ -14620,7 +15311,7 @@
         "empty": "還沒有日誌。",
         "gap": "這些行之前有一部分被捨棄了：只保留最近的行。",
         "failed": "讀取日誌失敗。",
-        "retention": "記憶體裡保留最近 500 行（256 KB），同時寫入 Codeg 日誌。"
+        "retention": "記憶體裡保留最近 500 行（256 KB），同時寫入 BeeCode 日誌。"
       },
       "sources": {
         "title": "擴充來源",
@@ -14657,7 +15348,7 @@
           "clearToken": "清除",
           "saveToken": "儲存",
           "tokenFailed": "變更權杖失敗",
-          "hint": "換成鏡像時可能缺版本，取不到請換回官方來源。權杖存在 Codeg 自己的金鑰庫，不放進擴充的金鑰空間。"
+          "hint": "換成鏡像時可能缺版本，取不到請換回官方來源。權杖存在 BeeCode 自己的金鑰庫，不放進擴充的金鑰空間。"
         },
         "github": {
           "title": "GitHub",
@@ -14676,7 +15367,7 @@
         "placeholder": "/path/to/my-extension",
         "browse": "選擇資料夾",
         "localHint": "這台電腦上的資料夾。",
-        "serverHint": "Codeg 後端那台機器上的路徑。",
+        "serverHint": "BeeCode 後端那台機器上的路徑。",
         "explain": "載入資料夾就會執行裡面的程式碼。檔案一變就重新啟動程序、重新整理面板，改程式碼不用重新確認；權限有變化會再問你。",
         "next": "繼續",
         "reading": "正在讀取這個資料夾要求的權限…",
@@ -14709,13 +15400,13 @@
         "noMatch": "這個索引裡沒有擴充符合搜尋。",
         "loadFailed": "讀取這個索引失敗。",
         "switchOff": "在 設定 › 一般 裡開啟「實驗性：擴充」後才能安裝擴充。",
-        "catalogOff": "這個 Codeg 上只關閉了官方擴充中心。索引、npm、GitHub、連結或本機目錄裡的擴充仍可安裝。",
+        "catalogOff": "這個 BeeCode 上只關閉了官方擴充中心。索引、npm、GitHub、連結或本機目錄裡的擴充仍可安裝。",
         "searchLabel": "在這個索引裡搜尋",
         "searchPlaceholder": "搜尋這個索引裡的擴充",
         "manage": "管理"
       },
       "channel": {
-        "official": "Codeg 官方擴充中心",
+        "official": "BeeCode 官方擴充中心",
         "npm": "npm",
         "github": "GitHub",
         "directory": "本機資料夾",
@@ -14736,7 +15427,7 @@
         "unknown": "未知",
         "disabled": "已停用",
         "needsSettings": "待設定",
-        "needsNewerCodeg": "需更新 Codeg",
+        "needsNewerCodeg": "需更新 BeeCode",
         "unsupported": "不支援",
         "paused": "已暫停",
         "cleaning": "清理中",
@@ -14874,14 +15565,14 @@
       "empty": "暫時沒有內容。",
       "problem": {
         "title": "這個面板無法顯示",
-        "invalid": "它的版面不是 Codeg 能繪製的格式。",
-        "invalidElement": "它的版面不是 Codeg 能繪製的格式：元素「{element}」格式不對，或引用了不存在的元素。",
+        "invalid": "它的版面不是 BeeCode 能繪製的格式。",
+        "invalidElement": "它的版面不是 BeeCode 能繪製的格式：元素「{element}」格式不對，或引用了不存在的元素。",
         "forbidden": "它觸及了受保護的屬性：{path}",
         "cycle": "它的元素互相包含，形成了迴圈。",
         "tooManyElements": "它的元素超過了 {max} 個。",
         "overBudget": "繪製它的工作量太大（上限為 {max} 步）。",
         "crashed": "它執行出錯，已停止。",
-        "loadFailed": "面板的程式碼沒能載入。如果 Codeg 剛剛更新過，請重新載入視窗。",
+        "loadFailed": "面板的程式碼沒能載入。如果 BeeCode 剛剛更新過，請重新載入視窗。",
         "retry": "重試",
         "reload": "重新載入視窗"
       },
@@ -14917,8 +15608,8 @@
       },
       "darkOnly": "僅深色",
       "lightOnly": "僅淺色",
-      "darkOnlyHint": "「{title}」只有深色樣式，淺色模式下使用 Codeg 預設配色。",
-      "lightOnlyHint": "「{title}」只有淺色樣式，深色模式下使用 Codeg 預設配色。",
+      "darkOnlyHint": "「{title}」只有深色樣式，淺色模式下使用 BeeCode 預設配色。",
+      "lightOnlyHint": "「{title}」只有淺色樣式，深色模式下使用 BeeCode 預設配色。",
       "switchToDark": "切換到深色模式",
       "switchToLight": "切換到淺色模式"
     },
@@ -14979,11 +15670,11 @@
     "B5": {
       "openWith": "開啟方式",
       "openedWith": "開啟方式：{viewer}",
-      "codegView": "Codeg 編輯器",
+      "codegView": "BeeCode 編輯器",
       "fromExtension": "來自擴充 {name}",
       "loading": "正在載入檔案…",
-      "unavailable": "此檢視器暫時無法使用。選擇 Codeg 編輯器可以繼續編輯這個檔案。",
-      "loadFailed": "Codeg 無法讀取或儲存這個檔案，檢視器無法顯示它。選擇 Codeg 編輯器查看原因。"
+      "unavailable": "此檢視器暫時無法使用。選擇 BeeCode 編輯器可以繼續編輯這個檔案。",
+      "loadFailed": "BeeCode 無法讀取或儲存這個檔案，檢視器無法顯示它。選擇 BeeCode 編輯器查看原因。"
     },
     "B6": {
       "fromExtension": "來自擴充 {name}",
@@ -15006,11 +15697,368 @@
     "SK": {
       "authoringSkill": {
         "name": "撰寫擴充",
-        "description": "教代理用 SDK 撰寫 Codeg 擴充，再用 codeg-cli 檢查和載入。",
+        "description": "教代理用 SDK 撰寫 BeeCode 擴充，再用 codeg-cli 檢查和載入。",
         "usage": "在輸入框輸入 /codeg-extension-authoring 加上擴充要做的事，例如 /codeg-extension-authoring 在狀態列顯示今天攔截了幾條命令；Codex 用 $codeg-extension-authoring。代理會用 codeg-cli extension validate 檢查，用 codeg-cli extension dev 載入，後者需要開啟「命令列存取」。啟用後新建的對話中才有這個技能。",
-        "nameTaken": "你有一項名為 codeg-extension-authoring 的技能擋著。在 技能 › Codeg 管理的 中把它改名後，才能使用內建的這一項。"
+        "nameTaken": "你有一項名為 codeg-extension-authoring 的技能擋著。在 技能 › BeeCode 管理的 中把它改名後，才能使用內建的這一項。"
       }
     },
     "W1": {}
+  },
+  "NativeShell": {
+    "saveFailed": "無法儲存檔案：{message}"
+  },
+  "Mobile": {
+    "tabs": {
+      "conversations": "工作階段",
+      "assistant": "助理",
+      "tasks": "任務",
+      "settings": "設定"
+    },
+    "tabBar": "主導覽",
+    "back": "返回",
+    "linkNotFound": "找不到連結指向的會話",
+    "offer": {
+      "text": "在觸控裝置上？行動版介面更順手。",
+      "switch": "切換",
+      "dismiss": "關閉"
+    },
+    "conversations": {
+      "groups": {
+        "needs_you": "需要你處理",
+        "running": "執行中",
+        "pinned": "置頂",
+        "unread": "有新結果",
+        "recent": "最近"
+      },
+      "empty": "這裡還沒有對話",
+      "loadFailed": "工作階段載入失敗",
+      "retry": "重試",
+      "untitled": "未命名工作階段",
+      "unread": "未讀",
+      "open": "開啟",
+      "markRead": "標為已讀",
+      "markReadFailed": "標為已讀失敗",
+      "delete": "刪除",
+      "deleteTitle": "刪除這個工作階段？",
+      "deleteText": "工作階段及其訊息將被刪除。",
+      "deleteFailed": "刪除工作階段失敗",
+      "cancel": "取消",
+      "emptyFiltered": "這個篩選下沒有對話",
+      "markAllRead": "全部已讀"
+    },
+    "conversation": {
+      "newTitle": "新工作階段",
+      "untitled": "未命名工作階段",
+      "chat": "對話",
+      "files": "檔案與變更",
+      "more": "更多操作",
+      "newConversation": "新增工作階段",
+      "rename": "重新命名",
+      "renameTitle": "重新命名工作階段",
+      "renameFailed": "重新命名工作階段失敗",
+      "save": "儲存",
+      "cancel": "取消",
+      "pin": "置頂",
+      "unpin": "取消置頂",
+      "delete": "刪除",
+      "deleteTitle": "刪除這個工作階段？",
+      "deleteText": "工作階段及其訊息將被刪除。",
+      "deleteFailed": "刪除工作階段失敗",
+      "notFound": "這個工作階段已經不存在了",
+      "folderNotFound": "工作區中沒有這個資料夾",
+      "terminal": "終端機"
+    },
+    "files": {
+      "title": "檔案與變更",
+      "close": "關閉"
+    },
+    "me": {
+      "machine": "電腦",
+      "thisMachine": "這台機器",
+      "current": "目前",
+      "addMachine": "新增其他機器",
+      "addMachineHint": "在這裡切換你的多台電腦",
+      "switchMachine": "切換電腦",
+      "switchMachineHint": "開啟你的其他電腦，或新增一台",
+      "comingSoon": "即將推出",
+      "workbench": "工作台",
+      "extensions": "擴充功能",
+      "status": "服務狀態",
+      "projects": "專案",
+      "system": "系統",
+      "agentsModels": "智能體與模型",
+      "preferences": "偏好"
+    },
+    "newConversation": "新對話",
+    "row": {
+      "needs": {
+        "permission": "待核准",
+        "question": "待回答",
+        "plan": "待確認計畫",
+        "other": "待處理"
+      },
+      "cancelled": "已取消"
+    },
+    "filter": {
+      "title": "篩選",
+      "tags": "標籤",
+      "scope": "範圍",
+      "all": "全部對話",
+      "chatHint": "不綁定專案",
+      "count": "{count} 個",
+      "branchWithWorktrees": "{branch} +{count} 工作樹",
+      "ungrouped": "未分組"
+    },
+    "tasks": {
+      "modes": {
+        "todo": "待辦",
+        "prs": "Pull Request",
+        "issues": "Issues"
+      },
+      "switchTo": "顯示",
+      "closeMenu": "關閉選單"
+    },
+    "split": {
+      "showList": "顯示列表",
+      "hideList": "隱藏列表",
+      "emptyConversations": "選擇一個對話",
+      "emptyConversationsHint": "從列表中選一個，或是新增對話。",
+      "emptyAssistant": "選擇一個助理",
+      "emptyAssistantHint": "從列表中選一個助理開始對話。",
+      "emptySettings": "選擇一個頁面",
+      "emptySettingsHint": "從列表中選一個頁面，在這裡開啟。"
+    }
+  },
+  "MobileAgentSettings": {
+    "editOrder": "編輯順序",
+    "done": "完成",
+    "chooseAgent": "選擇一個智能體查看詳情。"
+  },
+  "Voice": {
+    "button": {
+      "start": "語音輸入",
+      "startWithShortcut": "語音輸入（{shortcut}）",
+      "unavailable": "無法使用語音輸入：{reason}"
+    },
+    "bar": {
+      "label": "語音輸入",
+      "discard": "捨棄",
+      "finish": "完成",
+      "starting": "正在開啟麥克風…",
+      "listening": "聆聽中…",
+      "transcribing": "辨識中…",
+      "polishing": "潤飾中…",
+      "skipPolish": "略過",
+      "cancel": "取消",
+      "retry": "重試",
+      "dismiss": "關閉",
+      "elapsed": "已錄 {time}",
+      "sendPending": "轉成文字後自動傳送",
+      "liveText": "目前聽到的內容"
+    },
+    "announce": {
+      "recording": "錄音中",
+      "transcribing": "辨識中",
+      "polishing": "潤飾中",
+      "inserted": "已插入文字",
+      "discarded": "已捨棄錄音"
+    },
+    "setup": {
+      "title": "設定語音輸入",
+      "description": "選擇用什麼把語音轉成文字，之後可以在設定中變更。",
+      "local": "本機",
+      "localServer": "伺服器",
+      "localHint": "錄音只留在本機。{model}，需下載 {size}。",
+      "localServerHint": "錄音只會傳送到你的 BeeCode 伺服器。{model}，需下載 {size}。",
+      "localReady": "{model} 已就緒。",
+      "localMissing": "目前安裝的 BeeCode 不含語音引擎。",
+      "recommended": "推薦",
+      "download": "下載",
+      "downloading": "正在下載 {received} / {total}",
+      "verifying": "正在檢查下載的檔案…",
+      "cancelDownload": "取消",
+      "retryDownload": "重試",
+      "useIt": "使用",
+      "cloud": "雲端",
+      "cloudHint": "錄音會傳送給你選擇的模型供應商。",
+      "cloudSetUp": "去設定",
+      "ready": "語音輸入已就緒，按麥克風按鈕即可開始。",
+      "openSettings": "語音設定"
+    },
+    "toasts": {
+      "silent": "沒有聽到聲音，請檢查是否選對了麥克風。",
+      "micFellBack": "「{name}」未連接，正在使用「{current}」。",
+      "interrupted": "麥克風被中斷，已錄下的內容已轉成文字插入。",
+      "cutShort": "有一部分錄音無法辨識，請核對文字。",
+      "maxLength": "錄音已滿 10 分鐘，已停止。",
+      "silenceStopped": "一段時間沒有聽到聲音，已停止錄音。",
+      "notSent": "文字已插入，但沒有傳送。",
+      "polishTimedOut": "潤飾花費時間過長，已插入辨識出的原文。",
+      "polishFailed": "潤飾失敗，已插入辨識出的原文。",
+      "savedToDraft": "語音輸入的文字已加入原輸入框的草稿。",
+      "composerGone": "輸入框已經不在，這是你剛才說的內容：",
+      "copy": "複製",
+      "copied": "已複製",
+      "openSettings": "設定",
+      "openMicSettings": "開啟系統設定"
+    },
+    "errors": {
+      "not_configured": "尚未設定語音輸入。",
+      "engine_missing": "目前安裝的 BeeCode 不含語音引擎。請改用雲端服務，或更新 BeeCode。",
+      "engine_missing_dev": "這個開發版沒有語音引擎。",
+      "model_missing": "尚未下載語音模型。",
+      "model_in_use": "模型正在使用中，請稍後重試。",
+      "out_of_memory": "可用記憶體不足以執行這個模型，請換一個較小的模型或改用雲端服務。",
+      "engine_failed": "語音引擎停止運作。請重試，或換一個模型。",
+      "timed_out": "辨識花費時間過長。",
+      "session_gone": "伺服器上的這段錄音已遺失，請重試。",
+      "now_cloud": "語音辨識已改為雲端，這段錄音沒有傳送。重試會將它傳送到雲端。",
+      "audio_incomplete": "有一部分錄音沒有送達，請重試。",
+      "audio_too_long": "錄音太長。",
+      "unauthorized": "供應商不接受這個 API Key。",
+      "forbidden": "供應商拒絕了請求：額度已用完，或這個 Key 無權使用該模型。",
+      "cloud_not_found": "供應商沒有這個位址或模型。",
+      "rate_limited": "供應商收到的請求過多，請稍後重試。",
+      "audio_too_large": "錄音太大，超出供應商的限制。",
+      "cloud_rejected": "供應商無法處理這個請求。",
+      "network": "無法連線，請檢查網路後重試。",
+      "disk_full": "磁碟空間不足。",
+      "checksum_mismatch": "下載的檔案已損壞，請重試。",
+      "cancelled": "已取消。",
+      "polish_not_configured": "請先選擇用於潤飾的智能體。",
+      "polish_failed": "潤飾失敗。",
+      "internal": "語音輸入失敗，詳情請查看日誌。",
+      "mic_insecure": "瀏覽器不允許一般 http 頁面使用麥克風。請透過 HTTPS、中繼或手機 App 開啟 BeeCode。",
+      "mic_unsupported": "這個瀏覽器不支援錄音。",
+      "mic_app_outdated": "請更新 BeeCode App 後再使用麥克風。",
+      "mic_denied": "BeeCode 沒有麥克風權限，請在系統設定或瀏覽器設定中允許。",
+      "mic_missing": "找不到麥克風。",
+      "mic_busy": "無法開啟麥克風，可能正被其他程式使用。",
+      "mic_silent": "沒有聽到聲音。"
+    }
+  },
+  "VoiceSettings": {
+    "sectionTitle": "語音輸入",
+    "sectionDescription": "在對話、助手、任務和自動化的輸入框裡用說話代替打字。",
+    "loadFailed": "無法讀取語音設定。",
+    "saveFailed": "無法儲存語音設定。",
+    "retry": "重試",
+    "remoteWindow": "語音輸入在這台電腦上執行，不在遠端工作區。這裡是這台電腦的設定。",
+    "remoteLimited": "雲端供應商和潤飾用的智能體，請在這台電腦自己的工作區的設定視窗中選擇。",
+    "engine": {
+      "enable": "啟用語音輸入",
+      "enableHint": "在輸入框裡顯示麥克風按鈕，用說話代替打字。",
+      "title": "辨識方式",
+      "description": "用什麼把語音轉成文字。",
+      "local": "本機",
+      "localServer": "伺服器",
+      "localHint": "錄音不會離開本機。",
+      "localServerHint": "錄音只會傳送到你的 BeeCode 伺服器。",
+      "cloud": "雲端",
+      "cloudHint": "錄音會傳送給模型供應商。"
+    },
+    "local": {
+      "title": "語音模型",
+      "engineMissing": "目前安裝的 BeeCode 不含語音引擎。",
+      "engineMissingDev": "這個開發版沒有語音引擎，請用「pnpm tauri:prepare-sidecars --speech」建置。",
+      "recommended": "推薦",
+      "nanoHint": "綜合首選：準確、快速，BeeCode 支援的介面語言都能辨識。",
+      "qwenHint": "辨識中文和中英夾雜更準確，聽寫時就能用上你的詞彙表。有顯示卡時效果最好。",
+      "senseHint": "檔案最小、最省記憶體，適合中文、英文和日文。",
+      "size": "{size}",
+      "languages": "{count, plural, other {# 種語言}}",
+      "knowsTerms": "支援詞彙表",
+      "license": "授權條款：{license}",
+      "source": "來源",
+      "download": "下載",
+      "downloading": "{received} / {total}",
+      "verifying": "檢查中…",
+      "cancel": "取消",
+      "retry": "重試",
+      "use": "使用",
+      "inUse": "使用中",
+      "delete": "刪除",
+      "deleteTitle": "刪除 {model}？",
+      "deleteDescription": "將釋放 {size} 空間，之後隨時可以重新下載。",
+      "gpu": "顯示卡加速",
+      "gpuHint": "有顯示卡時用顯示卡辨識。如果辨識失敗或出現亂碼，請關閉。",
+      "runningOn": "執行於：{backend}",
+      "idle": "閒置多久後釋放記憶體",
+      "idleHint": "下次錄音時會重新載入模型。",
+      "idleMinutes": "{count, plural, other {# 分鐘}}",
+      "idleNever": "永不"
+    },
+    "cloud": {
+      "title": "雲端服務",
+      "provider": "模型供應商",
+      "providerPlaceholder": "選擇供應商",
+      "providerHint": "使用它的 OpenAI 相容位址和金鑰。",
+      "noProviders": "目前沒有帶 OpenAI 相容位址的模型供應商。",
+      "manageProviders": "管理供應商",
+      "model": "模型",
+      "modelPlaceholder": "gpt-4o-mini-transcribe",
+      "sentTo": "錄音會傳送到 {host}。",
+      "test": "測試",
+      "testing": "測試中…",
+      "testOk": "可以使用。辨識結果：「{text}」",
+      "testEmpty": "服務有回應，但沒有辨識出內容。"
+    },
+    "text": {
+      "title": "文字",
+      "language": "你說的語言",
+      "languageHint": "一般用自動即可。如果經常判斷錯誤，再指定一種。",
+      "languageAuto": "自動",
+      "removeFillers": "去除贅詞",
+      "removeFillersHint": "去除「嗯」「呃」之類的詞。",
+      "terms": "詞彙表",
+      "termsHint": "每行一個詞。可在「=」後面寫上它常被聽錯成什麼，用逗號分隔：worktree = word tree, work tree",
+      "termsPlaceholder": "worktree = word tree",
+      "termsTooMany": "最多保留 {count} 個詞。",
+      "termsTooLong": "「{word}」超過 {count} 個字元，會被截斷。",
+      "termsTooManyHeard": "「{word}」最多保留 {count} 種誤聽寫法。"
+    },
+    "polish": {
+      "title": "用智能體潤飾",
+      "description": "插入文字前，由智能體修正標點、數字和口頭改口的地方。會多花幾秒，並消耗該智能體的額度。",
+      "enabled": "潤飾語音輸入的文字",
+      "agent": "智能體和模型",
+      "agentHint": "建議選小而快的模型。",
+      "instructions": "補充要求",
+      "instructionsPlaceholder": "版本號用數字書寫。",
+      "consentTitle": "把語音輸入的文字傳送給 {agent}？",
+      "consentDescription": "辨識出的文字，以及輸入框中它前後各最多 500 個字元，會傳送給 {agent}（{model}）。錄音不會傳送。",
+      "consentDefaultModel": "預設模型",
+      "consentAccept": "開啟",
+      "consentCancel": "取消"
+    },
+    "microphone": {
+      "title": "麥克風和快捷鍵",
+      "deviceNote": "只對目前的裝置生效。",
+      "device": "麥克風",
+      "deviceDefault": "系統預設",
+      "deviceMissing": "{name}（未連接）",
+      "allow": "允許使用麥克風",
+      "openSystemSettings": "開啟系統設定",
+      "shortcutMode": "快捷鍵",
+      "shortcutModeAuto": "自動",
+      "shortcutModeAutoHint": "按住說話，或按一下開始、再按一下結束。",
+      "shortcutModeHold": "按住說話",
+      "shortcutModeToggle": "按一下開始，再按結束",
+      "changeShortcut": "變更快捷鍵"
+    },
+    "tryIt": {
+      "title": "試試看",
+      "description": "錄一段不超過 10 秒的話，看看每一步的結果。",
+      "record": "錄音",
+      "stop": "停止",
+      "recording": "錄音中… {seconds} 秒",
+      "playback": "錄音",
+      "recognized": "辨識結果",
+      "cleaned": "文字規則處理後",
+      "polished": "潤飾後",
+      "polishOff": "未開啟潤飾。",
+      "took": "{seconds} 秒",
+      "nothing": "沒有辨識出內容。"
+    }
   }
 }

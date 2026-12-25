@@ -59,6 +59,7 @@
       "system": "系统",
       "chat_channels": "消息渠道",
       "web_service": "Web 服务",
+      "remote_access": "远程访问",
       "model_providers": "模型供应商",
       "experts": "专家",
       "science": "科学研究",
@@ -68,6 +69,7 @@
       "browser": "浏览器操作",
       "computer_use": "电脑操作",
       "quick_messages": "快捷消息",
+      "voice": "语音输入",
       "logs": "运行日志",
       "monitoring": "监控"
     }
@@ -190,6 +192,15 @@
       "sectionDescription": "新会话页面输入框上方显示的「代码开发 / 日常办公」快捷卡片区域。",
       "showQuickActions": "在新会话页面显示"
     },
+    "islandGap": {
+      "sectionTitle": "岛屿间距",
+      "sectionDescription": "工作区里会话、文件、终端等面板之间的间距。",
+      "options": {
+        "compact": "紧凑",
+        "medium": "适中",
+        "roomy": "宽松"
+      }
+    },
     "chatAnimations": {
       "sectionTitle": "聊天区域动画",
       "sectionDescription": "会话区域内的折叠/展开、工具调用、工作状态等动画，以及平滑滚动。关闭后界面立即更新、不再有过渡动画；加载转圈图标仍会旋转。",
@@ -258,7 +269,7 @@
   "SystemSettings": {
     "loading": "加载中...",
     "sectionTitle": "系统管理",
-    "sectionDescription": "管理应用升级、开机自启、网络代理与语言偏好。",
+    "sectionDescription": "管理 SpaceRing 账号、应用升级、开机自启、网络代理与语言偏好。",
     "autostartTitle": "开机自启",
     "autostartDescription": "登录这台电脑后自动启动，无需每次手动打开。",
     "autostartSaveFailed": "开机自启设置保存失败：{message}",
@@ -551,6 +562,10 @@
       "newline_in_message": {
         "title": "消息换行",
         "description": "在输入框中插入换行符"
+      },
+      "voice_input": {
+        "title": "语音输入",
+        "description": "对着消息输入框说话：按住说话，或按一下开始、再按一下结束"
       },
       "toggle_custom_style": {
         "title": "停用/恢复自定义样式",
@@ -1138,7 +1153,7 @@
       "saveRawConfig": "保存文件"
     },
     "antigravity": {
-      "configDescription": "Antigravity 的登录由 Antigravity CLI 自己管理。codeg 直接启动 `agy acp`，这里只决定它用哪种方式认证：Google 账号沿用 CLI 已缓存的登录（本机没有浏览器时用下面的免浏览器登录），API Key 方式则读取下面填写的凭据。模型与会话模式不在这里：Antigravity 通过 ACP 上报它们，由输入框的选择器按会话管理。",
+      "configDescription": "Antigravity 的登录由 Antigravity CLI 自己管理。BeeCode 直接启动 `agy acp`，这里只决定它用哪种方式认证：Google 账号沿用 CLI 已缓存的登录（本机没有浏览器时用下面的免浏览器登录），API Key 方式则读取下面填写的凭据。模型与会话模式不在这里：Antigravity 通过 ACP 上报它们，由输入框的选择器按会话管理。",
       "methodLabel": "认证方式",
       "sourceLabel": "模型来源",
       "sourceGoogle": "Google 登录或 Google API key",
@@ -1177,7 +1192,9 @@
       "gcpLocationLabel": "GCP 区域",
       "missingGeminiApiKey": "请填写 Gemini API Key，或改用其他认证方式 —— 否则会话无法启动。",
       "missingAgentPlatformConfig": "请填写 API Key，或同时填写项目与区域 —— 二者缺一不可，否则会话无法启动。",
-      "settingsFileHint": "Antigravity CLI 自己的配置文件（仅供参考，BeeCode 不会改写该文件）。",
+      "settingsFileHint": "Antigravity CLI 自己的配置文件，BeeCode 只写入其中的 AI 积分设置。",
+      "aiCreditsLabel": "使用 AI 积分",
+      "aiCreditsHint": "套餐额度用完后，用账号里已有的 AI 积分继续，会消耗积分。适用于 Google AI Pro、Ultra 个人套餐。终端里的 `agy` 也使用这个设置。",
       "save": "保存",
       "account": {
         "title": "当前账号",
@@ -1191,6 +1208,16 @@
         "quotaUnknown": "暂时无法获取额度",
         "reset": "重置时间：{time}"
       },
+      "permissionsTitle": "权限",
+      "permissionModeLabel": "权限模式",
+      "permissionModeDefault": "遵循会话模式（默认）",
+      "permissionModeTurbo": "Turbo（--dangerously-skip-permissions）",
+      "permissionModeDefaultHint": "以默认参数启动 `agy acp`，由输入框的会话模式（default / accept-edits / auto / plan）与权限规则控制工具审批。",
+      "permissionModeTurboHint": "以 `agy acp --dangerously-skip-permissions` 启动会话：自动批准所有工具权限请求、不再弹确认（显式 deny 规则与系统黑名单仍然生效）。对新会话生效。",
+      "sandboxLabel": "终端沙箱",
+      "sandboxHint": "以 `agy acp --sandbox` 启动：智能体执行的终端命令受 CLI 沙箱限制。对新会话生效。",
+      "telemetryTitle": "禁用遥测",
+      "telemetryHint": "以 `agy acp --disable-telemetry` 启动，CLI 不再上报使用遥测。对新会话生效。",
       "headless": {
         "title": "在没有浏览器的机器上登录",
         "description": "Antigravity CLI 会打印一个 Google 登录链接，然后等待授权码。这个过程不需要本机有浏览器：把链接拿到任意设备上打开并授权，再把授权码（或跳转后的完整地址）粘回这里即可。这里登录的是个人 Google 账号；要用 Gemini Enterprise 方案，请在本机终端运行 agy login --no-browser，并在那里选择方案。",
@@ -1228,17 +1255,7 @@
       "tempReclaimConfirmTitle": "删除选中的 {count} 项？",
       "tempReclaimConfirmBody": "将永久删除 {size}。系统临时目录与其他应用共用，确认前请先核对每条路径；仍在使用中的项会被跳过。",
       "tempReclaimConfirmAction": "删除",
-      "tempReclaimCancel": "取消",
-      "permissionsTitle": "权限",
-      "permissionModeLabel": "权限模式",
-      "permissionModeDefault": "遵循会话模式（默认）",
-      "permissionModeTurbo": "Turbo（--dangerously-skip-permissions）",
-      "permissionModeDefaultHint": "以默认参数启动 `agy acp`，由输入框的会话模式（default / accept-edits / auto / plan）与权限规则控制工具审批。",
-      "permissionModeTurboHint": "以 `agy acp --dangerously-skip-permissions` 启动会话：自动批准所有工具权限请求、不再弹确认（显式 deny 规则与系统黑名单仍然生效）。对新会话生效。",
-      "sandboxLabel": "终端沙箱",
-      "sandboxHint": "以 `agy acp --sandbox` 启动：智能体执行的终端命令受 CLI 沙箱限制。对新会话生效。",
-      "telemetryTitle": "禁用遥测",
-      "telemetryHint": "以 `agy acp --disable-telemetry` 启动，CLI 不再上报使用遥测。对新会话生效。"
+      "tempReclaimCancel": "取消"
     },
     "kiro": {
       "configManagement": "配置管理",
@@ -1301,8 +1318,11 @@
       "enableDefaultModeRequestUserInput": "默认模式下允许提问",
       "enableDefaultModeRequestUserInputAria": "允许 Codex 在默认模式下提问",
       "enableDefaultModeRequestUserInputHint": "开发中功能：允许 codex 在 Plan 模式之外向你提问。",
+      "suppressUnstableFeaturesWarning": "屏蔽开发中功能警告",
+      "suppressUnstableFeaturesWarningAria": "屏蔽 Codex 开发中功能警告",
+      "suppressUnstableFeaturesWarningHint": "隐藏 codex 连接时的「Under-development features enabled」提示。",
       "sandboxGroupTitle": "沙箱与审批",
-      "sandboxGroupHint": "线程默认值，写入全局 ~/.codex/config.toml，codex CLI 与 IDE 共用。只作用于 codex 自行发起的回合（/goal、/review、/compact），普通对话用输入框的预设。重开会话生效。",
+      "sandboxGroupHint": "线程默认值，写入全局 ~/.codex/config.toml，codex CLI 与 IDE 共用。普通对话用输入框的预设，codex-acp 2.17.0 起 /goal 也是；2.16.1 起其中「Workspace access」与「Auto review」会沿用这里设的额外可写目录和网络访问。重开会话生效。",
       "sandboxShadowedWarning": "config.toml 设置了 default_permissions，codex 会改用该权限配置档并忽略 sandbox_mode。删除 default_permissions 后，下面的选项才会生效。",
       "sandboxPermissionsTableWarning": "config.toml 有 [permissions] 配置档却没有 default_permissions，codex 无法启动。请在下方原始编辑器里设置 default_permissions。",
       "approvalPolicyLabel": "审批策略",
@@ -1325,7 +1345,7 @@
       "sandboxMode_danger-full-access": "完全放开（无沙箱）",
       "sandboxModeReadOnlyAcpWarning": "codex-acp 1.7–1.13 没有只读沙箱：在这些适配器版本上，无论这里怎么选，BeeCode 会话都以可写工作区运行，但每一次越权仍会交给你审批。codex-acp 2.0 已恢复只读沙箱，若装的是旧版适配器请升级。codex CLI 和 IDE 会话始终遵守只读。",
       "sandboxModeHint": "在 Windows 上，未开启 codex 的实验性 Windows 沙箱时，可写工作区会被降级为只读。",
-      "sandboxModeSeedsPresetHint": "BeeCode 还会用它推导会话的初始审批预设，因此与审批策略不同，它对普通提问同样生效。只读从「Read-only」开始。审批策略为 never 时，完全访问从「Full access」开始，可写工作区从「Auto review」开始——由模型先筛一遍越权请求，只把它判定为不安全的转给你。审批策略为其他值时，可写工作区与完全访问在 codex-acp 2.0 及以上从「Workspace access」开始，每一次越权都交给你审批；在更旧的适配器上从「Auto review」开始。未设置时沿用适配器默认的「Auto review」。输入框中选择的预设始终覆盖它。",
+      "sandboxModeSeedsPresetHint": "同时决定会话的初始审批预设，因此也影响普通对话：只读 →「Read-only」。审批策略为 never 时：完全访问 →「Full access」，可写工作区 →「Auto review」（由模型筛选，只转给你它判定不安全的越权）。其他策略下两者 →「Workspace access」（每次越权都交你审批；codex-acp 2.0 之前为「Auto review」）。未设置 sandbox_mode →「Auto review」；codex-acp 2.16.1 起改为 codex 为工作区解析出的权限（项目的 .codex/config.toml 也可设置），都没设则「Auto review」。输入框的预设始终优先。",
       "writableRootsLabel": "额外可写目录",
       "writableRootsHint": "每行一个绝对路径，作为工作目录之外的额外可写位置。",
       "sandboxRootsRelativeError": "必须是绝对路径 — codex 会把相对路径解析到 ~/.codex 下：{path}",
@@ -1350,10 +1370,7 @@
       "loginSaveFailed": "登录成功但配置保存失败",
       "apiUrlLabel": "API 地址",
       "apiKeyLabel": "API Key",
-      "managedKeysHint": "BeeCode 发布模型列表期间，这里的 model_catalog_json 和根键 model 由 BeeCode 管理，请在上面的模型列表里修改。",
-      "suppressUnstableFeaturesWarning": "屏蔽开发中功能警告",
-      "suppressUnstableFeaturesWarningAria": "屏蔽 Codex 开发中功能警告",
-      "suppressUnstableFeaturesWarningHint": "隐藏 codex 连接时的「Under-development features enabled」提示。"
+      "managedKeysHint": "BeeCode 发布模型列表期间，这里的 model_catalog_json 和根键 model 由 BeeCode 管理，请在上面的模型列表里修改。"
     },
     "gemini": {
       "authConfig": "Gemini 认证配置",
@@ -2110,7 +2127,7 @@
     "tokenPlaceholder": "Access Token",
     "connect": "连接",
     "connecting": "连接中...",
-    "helpText": "Token 可在桌面端 设置 → Web 服务 中获取",
+    "helpText": "Token 可在桌面端 设置 → 远程访问 → 直接访问 中获取",
     "invalidToken": "Token 无效，请检查后重试",
     "connectionFailed": "连接失败 (HTTP {status})",
     "networkError": "无法连接到服务器"
@@ -2386,6 +2403,7 @@
       "showArchived": "显示归档会话",
       "autoArchiveHint": "超过 3 天未更新的会话自动归档，正在运行和置顶的会话除外。归档不删除历史记录。",
       "archivedConversationsHint": "旧会话已归档，可在视图选项中显示",
+      "showAssistant": "显示助手会话",
       "showWorktrees": "显示工作树分支",
       "showRecent": "显示「最近」分组",
       "tabsFollowFolder": "标签页跟随文件夹",
@@ -2404,6 +2422,14 @@
       "runningCountBadge": "{count} 个会话进行中",
       "statusCancelledBadge": "已取消",
       "worktreeRemovedBadge": "源 worktree 已删除",
+      "unread": "未读",
+      "awaitingCountBadge": "{count, plural, other {# 个会话在等你}}",
+      "statusAwaiting": {
+        "permission": "待你授权",
+        "question": "待你回答",
+        "plan": "待你确认"
+      },
+      "originalWorkingDir": "最初运行目录",
       "cliBadge": "从命令行启动",
       "conversationCountUnit": "{count} 条",
       "emptyFolderHint": "暂无会话",
@@ -2501,21 +2527,13 @@
       "noRecentFolders": "没有最近的文件夹会话",
       "noRecentCli": "没有最近从命令行启动的会话",
       "recentFilterMenuLabel": "最近显示",
-      "originalWorkingDir": "最初运行目录",
-      "timeGroupPrioritiesTooltip": "包含当前正在执行的任务",
-      "recentGroupingModeTime": "切换为时间分组",
-      "recentGroupingModeFlat": "切换为平铺列表",
-      "showAssistant": "显示助手会话",
-      "awaitingCountBadge": "{count, plural, other {# 个会话在等你}}",
-      "statusAwaiting": {
-        "permission": "待你授权",
-        "question": "待你回答",
-        "plan": "待你确认"
-      },
       "personalAgent": "个人助手",
       "personalAgentUnreadBots": "{count} 个助手有未读消息",
       "personalAgentBadge": "由个人助手派出",
-      "sectionAssistants": "助手"
+      "sectionAssistants": "助手",
+      "timeGroupPrioritiesTooltip": "包含当前正在执行的任务",
+      "recentGroupingModeTime": "切换为时间分组",
+      "recentGroupingModeFlat": "切换为平铺列表"
     },
     "conversation": {
       "reloadFailed": "会话重新加载失败：{message}",
@@ -2530,6 +2548,11 @@
       "forkSessionSuccess": "会话分叉成功",
       "forkSessionFailed": "会话分叉失败：{error}",
       "forkSessionBusy": "分叉失败：当前有回合正在进行",
+      "editMessageRefused": "无法编辑这条消息：{reason, select, busy {智能体仍在工作} backgroundWork {仍有后台任务在运行} beforeCompaction {这条消息在会话压缩之前} clearedContext {这条消息之后会话被清空过} unavailable {智能体无法回到这条消息} other {智能体拒绝了}}",
+      "editMessageBusy": "无法编辑这条消息：有回合正在运行",
+      "editMessageFailed": "无法编辑这条消息：{error}",
+      "editMessageQueued": "无法编辑这条消息：请先发送或移除排队中的消息",
+      "editMessageUnrecorded": "编辑后的消息在智能体记录之前就被停止了，内容已放回输入框。",
       "exportConversation": "导出会话",
       "exportImage": "图片",
       "exportMarkdown": "Markdown",
@@ -2557,11 +2580,7 @@
         "toolError": "错误",
         "turnFailed": "本轮失败"
       },
-      "moreActions": "更多操作",
-      "editMessageRefused": "无法编辑这条消息：{reason, select, busy {智能体仍在工作} backgroundWork {仍有后台任务在运行} beforeCompaction {这条消息在会话压缩之前} clearedContext {这条消息之后会话被清空过} unavailable {智能体无法回到这条消息} other {智能体拒绝了}}",
-      "editMessageBusy": "无法编辑这条消息：有回合正在运行",
-      "editMessageFailed": "无法编辑这条消息：{error}",
-      "editMessageQueued": "无法编辑这条消息：请先发送或移除排队中的消息"
+      "moreActions": "更多操作"
     },
     "sessionDetails": {
       "menuLabel": "会话详情",
@@ -2647,6 +2666,33 @@
       "reopen": "重新打开",
       "expandSubsessions": "展开子会话",
       "collapseSubsessions": "折叠子会话"
+    },
+    "moveConversation": {
+      "menuLabel": "移动到",
+      "title": "移动会话",
+      "titleMany": "移动 {count} 个会话",
+      "intro": "「{title}」将移动到以下文件夹：",
+      "introMany": "选中的 {count} 个会话将移动到以下文件夹：",
+      "untitledConversation": "未命名会话",
+      "explain": "从下一条消息起，智能体会在该文件夹中工作，历史记录保持不变。若智能体无法在新目录中恢复会话，会提示你重新加载或新建会话。",
+      "chatFilesNote": "聊天中生成的文件仍保留在原临时目录 {path}，不会搬进该文件夹。",
+      "chatFilesNoteMany": "这些聊天中生成的文件仍保留在各自的临时目录，不会搬进该文件夹。",
+      "noTargets": "没有其他已打开的文件夹",
+      "targetUnavailable": "该文件夹已关闭或移除，请另选一个。",
+      "cancel": "取消",
+      "move": "移动",
+      "toastMoved": "已将 {count} 个会话移动到 {folder}",
+      "toastSkipped": "{count} 个会话未移动",
+      "toastFailed": "移动失败：{message}",
+      "skipReason": {
+        "not_found": "会话已不存在",
+        "not_movable": "子会话会随父会话一起移动",
+        "already_there": "已在该文件夹中",
+        "task_owned": "属于看板任务",
+        "busy": "智能体正在处理它，请等它完成后再试",
+        "conflict": "移动过程中会话发生了变化，请重试",
+        "target_unavailable": "目标文件夹已关闭或移除"
+      }
     },
     "search": {
       "dialogTitle": "搜索",
@@ -2767,17 +2813,78 @@
         "stop": "停止 Web 服务",
         "cancel": "取消",
         "confirmStart": "启动",
-        "confirmTitle": "向局域网开放 Codeg？",
-        "confirmDescription": "Web 服务将监听 {address}。同一网络中的任何设备都能凭访问令牌连上 Codeg，包括其中的终端和智能体。",
+        "confirmTitle": "向局域网开放 BeeCode？",
+        "confirmDescription": "Web 服务将监听 {address}。同一网络中的任何设备都能凭访问令牌连上 BeeCode，包括其中的终端和智能体。",
         "tooltipNetwork": "Web 服务 · 正在监听 {address}（局域网可访问）",
         "tooltipLocal": "Web 服务 · 正在监听 {address}（仅本机）",
         "tooltipStopped": "Web 服务 · 已停止",
-        "hintNetwork": "正在监听 {address}。同一网络中的设备可凭访问令牌打开 Codeg。",
+        "hintNetwork": "正在监听 {address}。同一网络中的设备可凭访问令牌打开 BeeCode。",
         "hintLocal": "正在监听 {address}。只有本机能访问。",
         "hintStoppedNetwork": "已停止。启动后将监听 {address}，局域网可访问。",
         "hintStoppedLocal": "已停止。启动后将监听 {address}，仅本机可访问。",
         "copyAddress": "复制地址",
         "openSettings": "打开 Web 服务设置"
+      },
+      "remoteAccess": {
+        "title": "远程访问",
+        "tooltipDevices": "{count} 台设备在用",
+        "tooltipProblem": "有需要处理的问题",
+        "direct": "直接访问",
+        "directServer": "你正在通过它访问",
+        "off": "已关闭",
+        "localOnly": "（仅本机）",
+        "portInUse": "端口 {port} 被占用",
+        "startFailed": "启动失败",
+        "inUse": "正在使用",
+        "viaRelay": "经 {relay}",
+        "browsers": "{count} 个浏览器",
+        "settings": "远程访问设置",
+        "confirmDescription": "直接访问将监听 {address}。同一网络中的任何设备都能凭访问令牌连上 BeeCode，包括其中的终端和智能体。",
+        "stopFailed": "停止直接访问失败",
+        "cancel": "取消",
+        "confirmStart": "启动",
+        "confirmTitle": "向局域网开放 BeeCode？",
+        "copyAddress": "复制地址",
+        "status": {
+          "anyNetwork": "任何网络都能访问",
+          "directOnly": "只能通过直接访问连接",
+          "unreachable": "其他设备现在无法访问",
+          "off": "远程访问未开启"
+        },
+        "offHint": "开启后可以在手机上看进度、回复智能体、批准权限请求。",
+        "attention": "{name}需要处理",
+        "connecting": "正在连接…",
+        "spaceRing": "SpaceRing",
+        "srnWithRegion": "SpaceRing（{region}）",
+        "srnRelay": "SpaceRing 中继",
+        "relays": "中继",
+        "recommended": "推荐",
+        "problem": {
+          "srnSignedOut": "SpaceRing 未登录，经 SpaceRing 的设备连不上。",
+          "srnScope": "SpaceRing 需要重新授权，经 SpaceRing 的设备连不上。",
+          "relay": "{name}：{reason}",
+          "noRelay": "没有能连上的中继，经中继的设备连不上。",
+          "portInUse": "端口 {port} 被占用，直接访问没有启动。",
+          "startFailed": "直接访问启动失败。"
+        },
+        "fix": {
+          "signInAgain": "重新登录",
+          "reauthorize": "重新授权",
+          "changePort": "换端口",
+          "openSettings": "去设置"
+        },
+        "methods": "连接方式",
+        "thisDevice": "这台设备",
+        "srnSignedOut": "未登录",
+        "srnSignInAgain": "需重新登录",
+        "srnNeedsScope": "需重新授权",
+        "srnHint": "任何网络 · 端到端加密",
+        "directHint": "同一网络或自己的域名下用浏览器打开",
+        "online": "在线",
+        "onlineIn": "在线 · {region}",
+        "signIn": "登录",
+        "addDevice": "添加设备",
+        "enableWithSrn": "用 SpaceRing 中继开启"
       }
     },
     "auxPanel": {
@@ -2861,6 +2968,14 @@
       "processExited": "进程已退出",
       "processExitedWithCode": "进程已退出（代码 {code}）",
       "unavailable": "终端会话不可用；它可能已结束，或后端已重启。",
+      "clipboard": {
+        "copy": "复制",
+        "paste": "粘贴",
+        "copyTitle": "复制终端输出",
+        "pasteTitle": "粘贴到终端",
+        "copyHint": "选择所需的文本，或点击「复制」来复制此处显示的全部文本。也可以长按打开系统复制菜单。",
+        "pasteHint": "长按输入框，从剪贴板粘贴文本。"
+      },
       "keybar": {
         "label": "终端虚拟键",
         "show": "显示虚拟键",
@@ -3338,6 +3453,7 @@
     "gitChangesTab": {
       "workspace": "工作区",
       "noChanges": "暂无本地改动",
+      "noChangesHint": "工作区很干净，修改过的文件会显示在这里",
       "notAGitRepoTitle": "不是 Git 仓库",
       "notAGitRepoHint": "可从上方分支菜单初始化 Git，或打开已有的 Git 仓库。",
       "trackedChanges": "本地已跟踪改动 ({count})",
@@ -3651,14 +3767,18 @@
           "sessionLoadUnavailable": "{agent} 无法恢复此会话，它可能已结束或 agent 已停止。可重新加载重试，或开始新会话。",
           "sessionLoadBusy": "这个会话正在别处打开。如果是另一个 {agent} 客户端（桌面应用、CLI 或 IDE 扩展）开着它，先在那边关闭它或退出那个客户端，再重新加载；如果刚从它分叉过，约一分钟后重新加载即可。",
           "sessionLoadProviderMismatch": "这个会话是用另一个模型供应商开始的，与 {agent} 现在使用的不同，而 {agent} 只会在原来的供应商上继续会话。请在 {agent} 设置里切回那个供应商后重新加载，或者开始新会话。（{detail}）",
+          "sessionLoadPermissionsMismatch": "{agent} 无法重新打开这个会话：它保存时的权限与 {agent} 现在提供的任何模式都对不上（例如管理策略后来移除了该模式）。请在 {agent} 设置里选定一个沙箱模式后重新加载，或者开始新会话。",
           "sessionArchived": "原会话已在 {agent} 侧归档，可在终端运行 {command} 找回历史后重载，或直接开始新会话。",
           "turnFailedRefusal": "{agent} 拒绝继续本轮回复，通常意味着后端或网关出错，请检查代理日志。",
-          "turnFailedMaxTokens": "{agent} 已达到本轮回复的最大 Token 限制。",
+          "turnFailedMaxTokens": "{agent} 的回复达到了模型的输出 Token 上限，被截断了。发送消息即可继续；如果反复出现，请调高该模型的最大输出 Token 数。",
+          "turnFailedContextFull": "{agent} 已停止：当前会话超出了模型的上下文窗口。请新建会话，或换用上下文窗口更大的模型。",
           "turnFailedMaxTurnRequests": "{agent} 已达到本轮回复允许的最大请求次数。",
           "turnFailedUnknown": "{agent} 以未知的停止原因结束了本轮回复。",
           "turnFailedAuthRequired": "{agent} 需要你重新登录后才能执行本轮回复。请在设置中登录，然后重新发送这条消息。",
           "agentAuthRequired": "{agent} 无法建立会话：没有可用的登录凭据。请在 设置 → 智能体 → {agent} 中重新登录，然后重新打开该会话。",
           "agentRuntimeOutdated": "{agent} 版本过旧，无法配合当前版本的 BeeCode 使用。请更新后重新打开该会话。",
+          "cursorWorkspaceTrustRequired": "{agent} 不会打开未受信任的文件夹，请先信任：{path}",
+          "cursorWorkspaceTrustRequiredDetail": "信任后，{agent} 会加载该文件夹自带的 .cursor 配置（规则、MCP 服务器、CLI 设置），请只信任内容可靠的文件夹。在“全部放行 Run Everything”模式下，{agent} 会跳过此检查。",
           "grokModelSwitchIncompatibleAgent": "{agent} 无法在已有对话中切换到该模型，请新建会话以使用它。",
           "setModeFailed": "{agent} 切换模式失败。",
           "setConfigOptionFailed": "{agent} 未能应用该设置。",
@@ -3668,9 +3788,13 @@
           "turnFailedEmpty": "{agent} 本轮没有产生任何回复就结束了。",
           "turnFailedEmptyProtocol": "{agent} 本轮的输出 BeeCode 无法解析，可能是代理版本与协议不匹配。",
           "turnFailedEmptyMetadata": "{agent} 本轮只收到状态更新（计划 / 模式 / 用量），没有收到任何回复。",
-          "turnFailedEmptyHook": "{agent} 在回复前被 hook 拦下了。",
-          "cursorWorkspaceTrustRequired": "{agent} 不会打开未受信任的文件夹，请先信任：{path}",
-          "cursorWorkspaceTrustRequiredDetail": "信任后，{agent} 会加载该文件夹自带的 .cursor 配置（规则、MCP 服务器、CLI 设置），请只信任内容可靠的文件夹。在“全部放行 Run Everything”模式下，{agent} 会跳过此检查。"
+          "turnFailedEmptyHook": "{agent} 在回复前被 hook 拦下了。"
+        },
+        "cursorTrust": {
+          "trusted": "{agent} 已信任 {path}",
+          "reconnecting": "正在重新连接 {agent}。如果你的消息没有发出，请重新发送。",
+          "sendAgain": "请重新发送消息以继续。",
+          "failed": "无法信任 {path}"
         },
         "unableReadAgentConfig": "无法读取 Agent 配置：{message}",
         "connectFailedTitle": "{agent} 连接失败",
@@ -3694,13 +3818,7 @@
         },
         "configOptionAdjusted": "{agent} 把{option}设成了 {actual}，而不是 {requested}",
         "noticeTitle": "{agent}：{title}",
-        "pluginLoadFailedTitle": "{agent} 有 {count} 个插件加载失败",
-        "cursorTrust": {
-          "trusted": "{agent} 已信任 {path}",
-          "reconnecting": "正在重新连接 {agent}。如果你的消息没有发出，请重新发送。",
-          "sendAgain": "请重新发送消息以继续。",
-          "failed": "无法信任 {path}"
-        }
+        "pluginLoadFailedTitle": "{agent} 有 {count} 个插件加载失败"
       },
       "connectionLifecycle": {
         "tasks": {
@@ -3730,10 +3848,11 @@
       "chatInput": {
         "connecting": "连接中...",
         "agentResponding": "{agent} 正在响应...",
-        "sendMessage": "键入 / 调用命令或技能 · @ 提及文件、智能体等"
+        "sendMessage": "/ 调用命令，@ 提及智能体、文件等",
+        "askAnything": "有问题，尽管问"
       },
       "messageInput": {
-        "askAnything": "键入 / 调用命令或技能 · @ 提及文件、智能体等",
+        "askAnything": "/ 调用命令，@ 提及智能体、文件等",
         "promptSuggestion": "{suggestion}（按 Tab 填入）",
         "usePromptSuggestion": "填入推荐回复",
         "removeAttachmentAria": "移除 {name}",
@@ -3764,6 +3883,9 @@
         "toggleOn": "开",
         "toggleOff": "关",
         "agentSettings": "智能体设置",
+        "agentList": "智能体列表",
+        "agentLocked": "已有会话不能切换智能体",
+        "noAgentSettings": "暂无可调整的设置",
         "searchModel": "搜索模型...",
         "searchModelAria": "搜索模型",
         "modelListLabel": "模型",
@@ -3809,7 +3931,9 @@
         "mentionGroupRemote": "远端",
         "remoteSnapshotPreparing": "正在获取远端文件（{count}）…",
         "remoteSnapshotDegraded": "部分远端文件未能获取：{reason}",
-        "mentionManageAssistants": "管理助手…"
+        "mentionManageAssistants": "管理助手…",
+        "promptSuggestionHint": "空格填入",
+        "writeWhileOffline": "可以先写，连上后再发"
       },
       "messageQueue": {
         "addToQueue": "加入队列",
@@ -3832,7 +3956,7 @@
         "agentAdapterNotInstalled": "{agent} 的 ACP 适配器尚未安装（与你本地的 CLI 无关）· 点击前往 Agents 设置安装"
       },
       "welcomePanel": {
-        "greeting": "今天准备<highlight>做些什么</highlight>呢？",
+        "greeting": "准备<highlight>做些什么</highlight>呢？",
         "tips": {
           "tileTabs": "右键点击会话标签选择「平铺显示」，可同屏对比多个会话",
           "pinTab": "双击会话标签可将其固定，避免被新打开的会话自动替换",
@@ -3848,6 +3972,7 @@
           "shortcutsTerminalSidebar": "<shortcut>{toggleTerminal}</shortcut> 打开内置终端，<shortcut>{toggleSidebar}</shortcut> 切换侧边栏",
           "customShortcuts": "所有快捷键都可在「设置 → 快捷键」中自定义",
           "webService": "开启「设置 → Web 服务」后，团队成员可从浏览器接入同一台 BeeCode",
+          "remoteAccess": "开启「设置 → 远程访问」后，可以在手机或其他电脑上使用这台电脑上的 BeeCode",
           "fusionMode": "打开文件或差异后，会自动与会话并排显示",
           "quickMessages": "点输入框旁的 + 按钮选择「快捷消息」，可一键插入预存片段（在「设置 → 快捷消息」中管理）",
           "experts": "通过 + 按钮里的「专家技能」可一键加载预设角色（调试 / 规划等）",
@@ -3943,8 +4068,10 @@
         }
       },
       "agentSelector": {
-        "noEnabledAgents": "暂无已启用的 Agent",
-        "openAgentsSettings": "打开 Agents 设置",
+        "noEnabledAgents": "暂无已启用的智能体",
+        "noEnabledAgentsHint": "启用一个智能体后即可开始会话",
+        "noAgent": "未启用智能体",
+        "openAgentsSettings": "打开智能体设置",
         "notInstalled": "未安装",
         "moreAgents": "更多 Agent（{count}）"
       },
@@ -3991,13 +4118,15 @@
         "changeScopeUser": "保存到用户设置",
         "changeScopeProject": "保存到项目设置",
         "changeScopeProjectLocal": "保存到本地项目设置",
-        "changeScopePersistent": "永久保存"
+        "changeScopePersistent": "永久保存",
+        "respondFailed": "没有响应成功，请重试。"
       },
       "questionDialog": {
         "recoveredHint": "原提问调用已结束，提交后将作为新消息发送给智能体。",
         "title": "代理正在提问",
         "placeholder": "输入你的回答...",
-        "send": "发送"
+        "send": "发送",
+        "sendFailed": "回答没有发出去，已保留在这里，请重试。"
       },
       "messageBranch": {
         "previousBranchAria": "上一分支",
@@ -4033,6 +4162,7 @@
         "errorUnsupportedLinkProtocol": "不支持该链接协议。"
       },
       "fileActions": {
+        "openWithDefaultApp": "用默认应用打开",
         "openInFinder": "在访达打开",
         "openInExplorer": "在资源管理器打开",
         "openInFileManager": "在文件管理器打开",
@@ -4043,8 +4173,7 @@
         "copyPathFailed": "复制路径失败",
         "openFailed": "打开本地文件失败",
         "downloadSaved": "已下载 {name}",
-        "downloadFailed": "下载 {name} 失败",
-        "openWithDefaultApp": "用默认应用打开"
+        "downloadFailed": "下载 {name} 失败"
       },
       "messageList": {
         "searchOpen": "搜索消息",
@@ -4069,6 +4198,11 @@
         "systemMessage": "系统消息",
         "turnFailed": "本轮失败：{message}",
         "copyMessage": "复制",
+        "editMessage": "编辑消息",
+        "editMessageBusy": "等回复结束后再编辑",
+        "editMessageHint": "这条消息之后的内容会被替换",
+        "editMessageCancel": "取消",
+        "editMessageSend": "发送",
         "forkFromHere": "从此处分叉",
         "forkBusy": "当前有回合正在进行，暂不可分叉",
         "forkNotReady": "这条回复还没和智能体保存的会话记录对上，从这里分叉可能切错位置。重新打开会话后即可从这里分叉。",
@@ -4083,6 +4217,7 @@
         "selectionAsk": "提问",
         "selectionAskPlaceholder": "针对选中内容提问…",
         "selectionAskSubmit": "在新建会话中提问",
+        "selectionAskClose": "关闭",
         "downloadImage": "下载图片",
         "copyImage": "复制图片",
         "copiedImage": "已复制图片",
@@ -4102,13 +4237,7 @@
         "jumpToPreviousUserMessage": "跳转到上一条用户消息",
         "showMore": "展开",
         "showLess": "收起",
-        "resizeWidth": "拖动调整聊天区域宽度 · 双击恢复默认",
-        "editMessage": "编辑消息",
-        "editMessageBusy": "等回复结束后再编辑",
-        "editMessageHint": "这条消息之后的内容会被替换",
-        "editMessageCancel": "取消",
-        "editMessageSend": "发送",
-        "selectionAskClose": "关闭"
+        "resizeWidth": "拖动调整聊天区域宽度 · 双击恢复默认"
       },
       "liveTurnStats": {
         "elapsedHours": "{value} 小时",
@@ -4293,6 +4422,7 @@
           "reply": "回复",
           "steps": "{count} 步",
           "commands": "{count} 条命令",
+          "tasks": "{count} 个任务",
           "edits": "{count} 次编辑",
           "agents": "{count} 个子智能体",
           "mcp": "{count} 次 MCP 调用",
@@ -4315,6 +4445,8 @@
           "exploring": "正在查看",
           "ranCommands": "运行了 {count} 条命令",
           "runningCommands": "正在运行 {count} 条命令",
+          "waitingTasks": "正在等待 {count} 个任务执行结果",
+          "waitedTasks": "等待了 {count} 个任务执行结果",
           "edited": "编辑",
           "editing": "正在编辑",
           "created": "新建",
@@ -4451,10 +4583,10 @@
         "hideDiff": "收起 {filePath} 的改动",
         "openFile": "打开 {filePath}",
         "collapse": "收起",
+        "expand": "展开",
         "currentMessage": "当前消息",
         "scrollToCurrent": "滚动到当前消息（#{ordinal}）",
-        "total": "共 {count} 条",
-        "expand": "展开"
+        "total": "共 {count} 条"
       },
       "replyArtifacts": {
         "title": "改动文件",
@@ -4512,6 +4644,8 @@
         "createWorkTaskNoTitle": "创建待办任务",
         "resumeDelegation": "恢复任务 {task}",
         "resumeDelegationNoId": "恢复委派任务",
+        "steerDelegation": "引导委派任务：{message}",
+        "steerDelegationNoMessage": "引导委派任务",
         "promptLabel": "指令",
         "attachmentsLabel": "附件",
         "ackRecorded": "已记录到待办任务",
@@ -4522,9 +4656,7 @@
           "needs_review": "待复核",
           "blocked": "受阻",
           "unknown": "未知"
-        },
-        "steerDelegation": "引导委派任务：{message}",
-        "steerDelegationNoMessage": "引导委派任务"
+        }
       },
       "askQuestionResult": {
         "title": "提问",
@@ -4587,11 +4719,11 @@
         "compacted": "上下文已压缩",
         "compactedTokens": "上下文已压缩 · {before} → {after} tokens",
         "failed": "上下文压缩失败",
+        "cancelled": "上下文压缩已取消",
         "summary": "摘要",
         "triggerManual": "手动触发",
         "triggerAutomatic": "自动触发",
-        "triggerIdle": "空闲时触发，在提示缓存过期前",
-        "cancelled": "上下文压缩已取消"
+        "triggerIdle": "空闲时触发，在提示缓存过期前"
       },
       "sessionFailure": {
         "category": {
@@ -4636,6 +4768,13 @@
         "scheduledWakeupAt": "定时唤醒（{time}）",
         "scheduledTask": "定时任务"
       },
+      "liveRuns": {
+        "count": "{count} 个运行中",
+        "awaiting": "有子智能体在等你处理",
+        "groupDelegations": "委派",
+        "background": "后台",
+        "delegatedFallback": "委派的子智能体"
+      },
       "remoteControl": {
         "title": "远程控制已开启",
         "open": "在浏览器中打开",
@@ -4652,12 +4791,9 @@
         "title": "计划提案",
         "planning": "规划中…"
       },
-      "liveRuns": {
-        "count": "{count} 个运行中",
-        "awaiting": "有子智能体在等你处理",
-        "groupDelegations": "委派",
-        "background": "后台",
-        "delegatedFallback": "委派的子智能体"
+      "blockingCard": {
+        "expand": "展开",
+        "collapse": "收起"
       }
     },
     "diffPreview": {
@@ -4799,33 +4935,6 @@
       "noGroup": "不分组（顶层）",
       "confirmGroup": "确认移动",
       "groupSaved": "已移动到所选分组"
-    },
-    "moveConversation": {
-      "menuLabel": "移动到",
-      "title": "移动会话",
-      "titleMany": "移动 {count} 个会话",
-      "intro": "「{title}」将移动到以下文件夹：",
-      "introMany": "选中的 {count} 个会话将移动到以下文件夹：",
-      "untitledConversation": "未命名会话",
-      "explain": "从下一条消息起，智能体会在该文件夹中工作，历史记录保持不变。若智能体无法在新目录中恢复会话，会提示你重新加载或新建会话。",
-      "chatFilesNote": "聊天中生成的文件仍保留在原临时目录 {path}，不会搬进该文件夹。",
-      "chatFilesNoteMany": "这些聊天中生成的文件仍保留在各自的临时目录，不会搬进该文件夹。",
-      "noTargets": "没有其他已打开的文件夹",
-      "targetUnavailable": "该文件夹已关闭或移除，请另选一个。",
-      "cancel": "取消",
-      "move": "移动",
-      "toastMoved": "已将 {count} 个会话移动到 {folder}",
-      "toastSkipped": "{count} 个会话未移动",
-      "toastFailed": "移动失败：{message}",
-      "skipReason": {
-        "not_found": "会话已不存在",
-        "not_movable": "子会话会随父会话一起移动",
-        "already_there": "已在该文件夹中",
-        "task_owned": "属于看板任务",
-        "busy": "智能体正在处理它，请等它完成后再试",
-        "conflict": "移动过程中会话发生了变化，请重试",
-        "target_unavailable": "目标文件夹已关闭或移除"
-      }
     }
   },
   "ProjectBoot": {
@@ -4931,7 +5040,7 @@
     "stalePortUnknownTitle": "端口 {port} 状态未知",
     "stalePortHint": "在端口释放前 BeeCode 无法绑定。可以更换上方的端口，或结束占用该端口的进程。",
     "errors": {
-      "alreadyRunning": "Web 服务已在运行",
+      "alreadyRunning": "直接访问已在运行",
       "invalidAddress": "主机或端口格式无效",
       "portInUse": "端口 {port} 已被占用，请关闭占用该端口的程序或更换其他端口",
       "permissionDenied": "权限不足，请使用 1024 以上的端口，或以更高权限运行",
@@ -4943,6 +5052,444 @@
     "bindHostLocal": "仅本机（127.0.0.1）",
     "bindHostAllHint": "局域网中的设备可凭访问令牌连接此服务。",
     "bindHostLocalHint": "只有本机能连接此服务，例如放在反向代理或 Tailscale Serve 之后使用。"
+  },
+  "RemoteAccessSettings": {
+    "title": "远程访问",
+    "listSeparator": "、",
+    "manageOnComputer": {
+      "title": "请在电脑上管理",
+      "embedded": "你正在经中继访问这个 BeeCode。开关访问方式、配对或移除设备，请不经中继、直接打开 BeeCode 操作：在运行它的电脑上，或通过直接访问。",
+      "elsewhere": "这个窗口连接的是另一台主机。它的远程访问请在那台主机上管理。"
+    },
+    "dialogs": {
+      "cancel": "取消",
+      "rename": {
+        "deviceTitle": "重命名设备",
+        "relayTitle": "重命名中继",
+        "label": "名称",
+        "save": "保存",
+        "description": "名称只在这台电脑上使用。"
+      },
+      "removeDevice": {
+        "title": "移除「{name}」？",
+        "description": "移除后它会立即断开，之后需要重新扫码配对才能再访问。",
+        "descriptionBoth": "它会立即断开直连和中继两种连接，需要重新添加才能再次访问。",
+        "confirm": "移除"
+      },
+      "removeRelay": {
+        "title": "删除中继「{name}」？",
+        "description": "删除后不再经它连接；还能使用其他中继的设备不受影响。",
+        "confirm": "删除"
+      },
+      "rotateToken": {
+        "title": "重新生成访问令牌？",
+        "confirm": "重新生成",
+        "body": "旧令牌立即失效，之后添加设备要用新令牌。已添加的设备不受影响；要让某台设备失效，请在「设备」里移除它。"
+      },
+      "removeDirectDevice": {
+        "title": "移除「{name}」？",
+        "description": "它会立即断开，需要重新输入访问令牌才能再访问。",
+        "confirm": "移除"
+      },
+      "removeAllDirect": {
+        "title": "移除全部直接访问设备？",
+        "description": "这些浏览器会立即断开，需要重新输入访问令牌才能再次使用。经中继配对的设备不受影响。",
+        "confirm": "移除全部"
+      }
+    },
+    "errors": {
+      "generic": "操作失败：{message}"
+    },
+    "relay": {
+      "linkState": {
+        "off": "已停用",
+        "connecting": "连接中…",
+        "online": "在线",
+        "draining": "中继即将停机，正在切换…"
+      },
+      "linkError": {
+        "srn_signed_out": "需要登录 SpaceRing 账号",
+        "srn_needs_scope": "需要重新授权 SpaceRing 才能使用中继",
+        "srn_host_removed": "这台电脑已在 SpaceRing 控制台被移除；关闭后重新开启即可再次登记",
+        "srn_host_limit": "SpaceRing 账号的电脑数量已达上限",
+        "srn_host_taken": "这台电脑已登记在另一个 SpaceRing 账号下",
+        "key_rejected": "访问密钥被拒绝，请重新粘贴中继链接",
+        "not_a_relay": "不是 codeg-relay，或版本不兼容",
+        "unreachable": "连不上中继，正在重试…",
+        "other": "连接出错，正在重试…",
+        "identity_unavailable": "无法读取这台电脑的中继身份（钥匙串是否已锁定？），正在重试…"
+      },
+      "own": {
+        "problems": {
+          "invalid_link": "这不是有效的中继链接。请粘贴中继首次启动时打印的完整链接（含 #key=…）。",
+          "not_https": "自建中继必须使用 https:// 地址。",
+          "unreachable": "连不上这个地址。请确认中继正在运行，且这台电脑能访问到它。",
+          "certificate": "这个地址的证书不受信任。自建中继需要使用受信任的 HTTPS 证书。",
+          "not_a_relay": "这个地址不是 codeg-relay。",
+          "unsupported_version": "这个中继的协议版本与当前 BeeCode 不兼容，请升级中继或 BeeCode。",
+          "no_access_key_mode": "这个中继没有开启访问密钥模式，不能作为自建中继添加。",
+          "key_rejected": "中继拒绝了这个访问密钥，请重新复制它打印的链接。",
+          "duplicate": "这个中继已经添加过了。",
+          "too_many": "最多只能添加 {max} 个自建中继。"
+        },
+        "placeholder": "https://relay.example.org/#key=crk_…",
+        "pasteLabel": "粘贴中继链接",
+        "check": "检查并添加",
+        "checking": "正在检查：是否为 codeg-relay、协议版本、访问密钥…",
+        "deployLink": "还没有中继？用 Docker 一条命令部署 →",
+        "cancel": "取消",
+        "rename": "改名",
+        "remove": "删除",
+        "switchLabel": "启用 {name}",
+        "added": "已添加 {name}",
+        "badge": "自建",
+        "menu": "{name} 的更多操作",
+        "add": "添加",
+        "addTitle": "添加自建中继",
+        "linkHint": "粘贴中继首次启动时打印的链接。"
+      },
+      "hosted": {
+        "shortName": "SpaceRing 中继",
+        "recommended": "推荐",
+        "switchLabel": "SpaceRing 中继",
+        "needsScope": "已登录 {name}，但还没授权使用中继",
+        "needsScopeAnonymous": "已登录，但还没授权使用中继",
+        "reauthorize": "重新授权",
+        "off": "已关闭",
+        "tierFree": "免费版",
+        "tierPaid": "付费版",
+        "name": "SpaceRing 中继",
+        "unavailable": "读不到中继状态。",
+        "signInToUse": "登录 SpaceRing 后即可使用",
+        "signingIn": "请在浏览器中完成登录",
+        "signInAndTurnOn": "登录并开启",
+        "signInExpired": "登录已失效",
+        "signInAgain": "重新登录",
+        "limits": "最多 {hosts} 台电脑，每台最多 {devices} 个设备",
+        "account": "账号",
+        "manageAccount": "在系统设置中管理",
+        "details": "SpaceRing 中继设置",
+        "accountAutoApprove": "登录同一 SpaceRing 账号的设备无需确认",
+        "accountAutoApproveHint": "这些设备连接时不再在这里询问。一旦你的 SpaceRing 账号被他人盗用，对方即可完全控制这台电脑。"
+      },
+      "region": {
+        "label": "地域",
+        "selectLabel": "SpaceRing 地域",
+        "placeholder": "选择地域",
+        "rtt": "{ms} ms",
+        "unreachable": "不可达",
+        "retiring": "即将停止服务",
+        "refresh": "刷新",
+        "status": {
+          "switching": "正在切换到 {name}…",
+          "switchFailed": "切换失败，仍在使用 {name}",
+          "switchFailedTo": "未能切换到 {name}",
+          "retired": "{name} 即将停止服务，请选择其它地域",
+          "missing": "所选地域已停止服务，请选择其它地域",
+          "refreshFailed": "无法获取最新的地域列表，正在使用已保存的列表"
+        },
+        "dialogTitle": "选择地域",
+        "dialogDescription": "选离你和你的设备较近的地域。之后可以随时更换，已配对的设备会自动跟随。",
+        "dialogLatencyNote": "延迟为这台电脑到该地域。",
+        "measuring": "正在测量延迟…",
+        "recommended": "推荐",
+        "empty": "暂时没有可用的地域，请稍后再试。",
+        "confirm": "启用",
+        "hint": "选离你和你的设备较近的地域；更换后已配对的设备自动跟随",
+        "refreshHint": "重新测量这台电脑到各地域的延迟"
+      },
+      "commandError": {
+        "srn_signed_out": "请先登录 SpaceRing。",
+        "srn_needs_scope": "需要重新授权 SpaceRing 才能使用中继。",
+        "srn_host_removed": "这台电脑已在 SpaceRing 控制台被移除。",
+        "srn_host_limit": "SpaceRing 账号的电脑数量已达上限。",
+        "srn_host_taken": "这台电脑已登记在另一个 SpaceRing 账号下。",
+        "key_rejected": "访问密钥被拒绝，请重新粘贴中继链接。",
+        "not_a_relay": "不是 codeg-relay，或版本不兼容。",
+        "unreachable": "连不上中继，请检查网络后重试。",
+        "other": "中继暂时无法完成这项操作，请重试。",
+        "srn_region_unknown": "这个 SpaceRing 地区已不再提供，请选择其他地区。",
+        "srn_region_retired": "这个 SpaceRing 地区即将下线，不能再选，请选择其他地区。",
+        "relay_unavailable": "中继功能还在启动，请稍后再试。",
+        "shared_token_required": "这个浏览器是以已添加的设备身份登录的，不能更改谁可以连接。这需要访问令牌本身，或在运行 BeeCode 的电脑上操作。",
+        "not_found": "它已经不在了，可能刚在别处被移除。",
+        "identity_unavailable": "无法读取这台电脑的中继身份（钥匙串是否已锁定？）。解锁后重试。"
+      },
+      "enableError": {
+        "srn_signed_out": "未能开启 SpaceRing 中继：请先登录 SpaceRing。",
+        "srn_needs_scope": "未能开启 SpaceRing 中继：需要重新授权 SpaceRing 才能使用中继。",
+        "srn_host_removed": "未能开启 SpaceRing 中继：这台电脑已在 SpaceRing 控制台被移除。",
+        "srn_host_limit": "未能开启 SpaceRing 中继：账号的电脑数量已达上限。",
+        "srn_host_taken": "未能开启 SpaceRing 中继：这台电脑已登记在另一个 SpaceRing 账号下。",
+        "key_rejected": "未能开启 SpaceRing 中继：中继拒绝了这台电脑的密钥。",
+        "not_a_relay": "未能开启 SpaceRing 中继：中继版本不兼容。",
+        "unreachable": "未能开启 SpaceRing 中继：连不上 SpaceRing，请检查网络后重试。",
+        "other": "未能开启 SpaceRing 中继，请稍后重试。",
+        "identity_unavailable": "未能开启 SpaceRing 中继：无法读取这台电脑的中继身份（钥匙串是否已锁定？）。"
+      }
+    },
+    "advanced": {
+      "title": "高级",
+      "identity": "远程访问身份",
+      "reset": "重置身份",
+      "resetTitle": "重置远程访问身份？",
+      "resetDescription": "所有扫码配对的设备会立即断开，需要重新扫码配对。直接访问不受影响。",
+      "resetConfirm": "重置",
+      "resetDone": "已重置远程访问身份",
+      "identityHint": "已配对的设备凭它认出这台电脑。怀疑泄露时重置，扫码配对的设备都要重新配对。"
+    },
+    "direct": {
+      "title": "直接访问",
+      "switchLabel": "直接访问",
+      "viaThis": "你正在通过它访问",
+      "tokenLabel": "访问令牌",
+      "copyToken": "复制访问令牌",
+      "listen": "监听",
+      "listenServerHint": "由启动参数 CODEG_PORT / CODEG_HOST 决定。",
+      "saveConfigFailed": "保存直接访问设置失败",
+      "stopFailed": "关闭直接访问失败",
+      "confirmTitle": "向局域网开放 BeeCode？",
+      "confirmDescription": "直接访问将监听 {address}。同一网络中的任何设备都能凭访问令牌连上 BeeCode，包括其中的终端和智能体。",
+      "confirmStart": "开启",
+      "cancel": "取消",
+      "copy": "复制",
+      "open": "打开",
+      "hide": "隐藏",
+      "show": "显示",
+      "regenerate": "重新生成",
+      "tokenPlaceholder": "留空则自动生成",
+      "port": "端口",
+      "stalePortOccupiedTitle": "端口 {port} 已被其他进程占用",
+      "stalePortUnknownTitle": "端口 {port} 状态未知",
+      "bindHost": "监听地址",
+      "bindHostAll": "所有网络接口（0.0.0.0）",
+      "bindHostLocal": "仅本机（127.0.0.1）",
+      "bindHostAllHint": "局域网中的设备可凭访问令牌连接此服务。",
+      "bindHostLocalHint": "只有本机能连接此服务，例如放在反向代理或 Tailscale Serve 之后使用。",
+      "tokenOnComputer": "访问令牌请在这台电脑上查看",
+      "onLine": "已开启",
+      "offLine": "已关闭 · 同一网络或你自己的域名下用浏览器打开，凭访问令牌进入",
+      "details": "直接访问设置",
+      "addressSwitch": "选择显示的地址",
+      "addressSwitchHint": "只改变这里显示和打开的地址；每个地址都可访问。",
+      "regenerateHint": "重新生成（旧令牌立即失效）",
+      "portDefault": "默认 {port}",
+      "tokenHint": "新浏览器第一次用它进入，之后换成自己的设备令牌",
+      "lockedWhileRunning": "关闭直接访问后可修改",
+      "stalePortHint": "端口释放前无法开启：换一个端口，或结束占用它的进程"
+    },
+    "devices": {
+      "title": "设备",
+      "autoRemove": "90 天未使用的设备会被自动移除（只计这台电脑开着的时间）。",
+      "paired": {
+        "onlyVia": "仅可经 {relays} 连接：超出 {excluded} 的设备额度",
+        "noRelayRoom": "超出 {excluded} 的设备额度，暂时无法连接"
+      },
+      "online": "在线",
+      "onlineVia": "在线 · 经 {relay}",
+      "lastOnline": "{time}在线",
+      "neverConnected": "还没连接过",
+      "rename": "改名",
+      "remove": "移除",
+      "lastUsed": "最近使用 {time}",
+      "neverUsed": "还没使用过",
+      "addedAt": "{date}添加",
+      "current": "这台设备",
+      "selfRemoved": "这台浏览器也已移除，需要重新输入访问令牌才能继续使用。",
+      "full": "列表已满（{max} 个浏览器）。新浏览器仍可用访问令牌进入，但在你从这里删除一些之前，它不会单独列出，也无法单独删除。",
+      "refusedFull": "无法添加此浏览器：最多只能添加 {max} 个浏览器。请先在下方删除一些，再重新加载此页面。",
+      "refusedRoomNow": "现在有空位了。重新加载此页面即可添加此浏览器。",
+      "directUnavailable": "读不到直接访问的设备。",
+      "directBadge": "直接访问",
+      "description": "能访问这台电脑的手机和浏览器。",
+      "count": "{total} 台 · {online} 台在线",
+      "add": "添加设备",
+      "empty": "还没有添加设备",
+      "emptyHint": "手机扫码、在这台电脑上确认后，就会出现在这里。",
+      "emptyOffHint": "先在上面开启一种连接方式。",
+      "onlineDirect": "在线 · 直接访问",
+      "viaRelayBadge": "扫码配对",
+      "pushBadge": "通知",
+      "menu": "{name} 的更多操作",
+      "removeAllDirect": "移除全部直接访问的浏览器",
+      "loading": "正在读取设备…",
+      "relayUnavailable": "读不到扫码配对的设备。"
+    },
+    "description": "在手机或其他电脑上使用这台电脑上的 BeeCode。",
+    "expand": "展开",
+    "collapse": "收起",
+    "methods": {
+      "title": "连接方式",
+      "description": "可以同时开启多种，设备会自动选能连上的那一个。",
+      "addOwnHint": "部署在你自己的服务器上，数据只经过你的机器（{count}/{max}）"
+    },
+    "status": {
+      "label": "远程访问状态",
+      "add": "添加设备",
+      "offTitle": "还没有开启远程访问",
+      "offDescription": "开启后，可以在手机或其他电脑上继续使用这台电脑上的 BeeCode。推荐 SpaceRing 中继：任何网络都能用，端到端加密，不用开放端口。",
+      "turnOnSrn": "用 SpaceRing 中继开启",
+      "useDirect": "使用直接访问",
+      "turnOnSrnShort": "开启 SpaceRing 中继",
+      "inUse": "{count} 台设备正在使用",
+      "noneInUse": "现在没有设备在用",
+      "noneAdded": "还没有添加设备",
+      "anyNetworkTitle": "任何网络都能访问这台电脑",
+      "via": "经 {methods}",
+      "viaSrnRegion": "SpaceRing 中继（{region}）",
+      "directOnlyTitle": "只能通过直接访问连接",
+      "directOnly": "离开这个网络（且没有配置自己的域名）就连不上",
+      "unreachableTitle": "其他设备现在无法访问这台电脑",
+      "connecting": "已开启的中继还没有连通",
+      "issue": {
+        "signInTitle": "SpaceRing 中继需要重新登录",
+        "signIn": "SpaceRing 登录已失效，经它的设备现在连不上",
+        "scopeTitle": "SpaceRing 中继需要重新授权",
+        "scope": "登录还没有授权使用中继，经它的设备现在连不上",
+        "regionTitle": "SpaceRing 中继需要更换地域",
+        "stoppedTitle": "SpaceRing 中继已停止"
+      },
+      "signInAgain": "重新登录",
+      "reauthorize": "重新授权",
+      "chooseRegion": "选择地域",
+      "openConsole": "打开 SpaceRing 控制台",
+      "clockSkew": "这台电脑的时钟与 SpaceRing 相差约 {minutes} 分钟，配对和登录可能失败。请在系统设置中开启自动设置时间。"
+    }
+  },
+  "RemoteAccess": {
+    "spaceRing": "SpaceRing",
+    "connect": {
+      "title": "添加设备",
+      "description": "用手机上的 BeeCode App 扫码，或在其他电脑的浏览器打开，就能在那台设备上使用这台电脑上的 BeeCode。",
+      "appTitle": "下载 BeeCode App",
+      "appDownload": "下载 {platform} 版",
+      "tabRelay": "任何网络 · 扫码配对",
+      "tabDirect": "直接访问",
+      "loading": "正在读取…",
+      "relayUnavailable": "无法读取中继状态。",
+      "openSettings": "打开设置",
+      "generating": "正在生成二维码…",
+      "pairingFailed": "无法生成配对二维码：{message}",
+      "retry": "重试",
+      "expired": "二维码已失效",
+      "regenerate": "重新生成",
+      "copyLink": "复制链接",
+      "copied": "已复制",
+      "address": "地址",
+      "copyAddress": "复制地址",
+      "copyToken": "复制访问令牌",
+      "directLoopback": "直接访问现在只监听本机（{address}），其他设备连不上。请在设置里把监听地址改为所有网络接口。",
+      "tokenOnComputer": "访问令牌请在这台电脑上查看",
+      "relayOffTitle": "经中继访问没有开启",
+      "relayOffDetail": "在设置里打开 SpaceRing 或自建中继后，就能在任何网络扫码添加设备。",
+      "relayNoneOnlineTitle": "现在没有在线的中继",
+      "relayNoneOnlineDetail": "已打开的中继还没连上，连上后这里会显示二维码。",
+      "relaySteps": {
+        "scan": {
+          "title": "用 BeeCode App 扫码",
+          "detail": "没装 App 时，也可以用手机相机扫，在浏览器里打开"
+        },
+        "verify": {
+          "title": "核对数字",
+          "detail": "两边显示同一组 6 位数字时，在这里点「允许」"
+        },
+        "done": {
+          "title": "完成",
+          "detail": "以后在手机上直接打开，不用再扫"
+        }
+      },
+      "waiting": "等待扫码…",
+      "renewsIn": "{time} 后自动换新",
+      "disconnected": "中继连接中断，二维码已失效",
+      "relayChooser": "二维码经由的中继",
+      "via": "经 {relay}",
+      "directOffTitle": "直接访问没有开启",
+      "directOffDetail": "开启后，同一网络中的设备可以用 BeeCode App 或浏览器打开这台电脑上的 BeeCode。",
+      "turnOn": "开启",
+      "confirmStartTitle": "向局域网开放 BeeCode？",
+      "confirmStartDescription": "直接访问将监听 {address}。同一网络中的任何设备都能凭访问令牌连上 BeeCode，包括其中的终端和智能体。",
+      "cancel": "取消",
+      "directSteps": {
+        "network": {
+          "title": "连上同一网络",
+          "detail": "和这台电脑在同一 Wi-Fi，或能访问你配置的域名"
+        },
+        "open": {
+          "title": "扫码打开",
+          "detail": "在手机浏览器打开 <code>{address}</code>"
+        },
+        "token": {
+          "title": "输入访问令牌",
+          "detail": "只在第一次打开时需要"
+        }
+      },
+      "addedTitle": "已添加 {device}",
+      "addedDescription": "以后在手机上直接打开即可：用 BeeCode App，或在添加它的浏览器里打开（建议“添加到主屏幕”）。随时可以在“设置 → 远程访问 → 设备”中移除。",
+      "addAnother": "再添加一台",
+      "finish": "完成",
+      "qrPairingLabel": "配对设备用的二维码",
+      "qrAddressLabel": "直接访问地址的二维码",
+      "needsAccessToken": "需要输入访问令牌确认",
+      "directScanSteps": {
+        "scan": {
+          "title": "用 BeeCode App 扫码",
+          "detail": "在手机上的 App 里添加电脑，扫描这个二维码"
+        },
+        "allow": {
+          "title": "在这里允许",
+          "detail": "设备名称会显示在这里，点击「允许」"
+        },
+        "done": {
+          "title": "完成",
+          "detail": "以后它会自动连接，无需访问令牌"
+        }
+      },
+      "addManually": "手动添加",
+      "scanInstead": "用 App 扫码",
+      "qrDirectPairingLabel": "用 BeeCode App 添加设备的二维码"
+    },
+    "approval": {
+      "title": "要添加这台设备吗？",
+      "description": "允许后，这台设备可以像你在电脑前一样使用 BeeCode（查看与修改代码、运行智能体）。不是你本人操作就点「拒绝」。",
+      "checkCode": "核对手机上显示的数字",
+      "noCapacity": "中继上的设备名额已满，现在无法允许新设备。先在「设备」里移除一台不用的设备，再让对方重新扫码。",
+      "manageDevices": "管理设备",
+      "autoDeny": "{time} 后自动拒绝",
+      "queued": "还有 {count} 个请求",
+      "deny": "拒绝",
+      "allow": "允许",
+      "decideFailed": "操作失败：{message}",
+      "via": "经 {relay}",
+      "matchHint": "两边一致再点「允许」",
+      "fullControl": "此设备将能完全控制这台电脑；之后移除它只能切断访问，撤不掉它已经做过的改动。",
+      "answerFailed": "未能提交你的选择，请重试。",
+      "viaDirect": "直接访问",
+      "directAsk": "{device} 请求通过直接访问连接",
+      "directFrom": "来自 <code>{address}</code>",
+      "directHint": "仅当你刚在该设备上扫了码时才允许。",
+      "directDevicesFull": "直接访问设备已满。请在「设备」中移除不再使用的设备后重新扫码。",
+      "addsKnownDevice": "已是你的设备",
+      "addsLanAsk": "{device} 想要添加局域网访问",
+      "addsRelayAsk": "{device} 想要添加中继访问",
+      "addsHint": "它已经能通过一种方式访问这台电脑。允许后它也能用这种方式；以后移除该设备会同时移除两种方式。",
+      "accountAsk": "你的 SpaceRing 账号上的 {device} 请求连接这台电脑",
+      "accountHint": "仅当你刚在该设备上选择了这台电脑时才允许。"
+    },
+    "srnSignOut": {
+      "title": "退出 SpaceRing 登录？",
+      "description": "这台电脑开着 SpaceRing 中继。退出后，经 SpaceRing 连接的设备会断开，重新登录前都连不上。",
+      "confirm": "退出登录",
+      "cancel": "取消"
+    },
+    "sharedToken": {
+      "title": "输入访问令牌以确认这项操作",
+      "description": "这个浏览器是通过直接访问添加的设备，设备不能自行管理远程访问。输入这个 BeeCode 的访问令牌来确认。令牌只用于这一次操作，不会保存。",
+      "label": "访问令牌",
+      "confirm": "确认",
+      "cancel": "取消",
+      "wrongToken": "访问令牌不正确，请检查后重试。",
+      "notSharedToken": "这是某台设备的令牌，不是这个 BeeCode 的访问令牌。"
+    }
   },
   "DirectoryBrowser": {
     "title": "浏览目录",
@@ -5129,7 +5676,8 @@
       "fr": "法语",
       "pt": "葡萄牙语",
       "ar": "阿拉伯语"
-    }
+    },
+    "moreActions": "{name} 的更多操作"
   },
   "ModelProviderSettings": {
     "sectionTitle": "模型供应商",
@@ -5433,7 +5981,9 @@
       "save": "保存",
       "delete": "删除",
       "dragSort": "拖拽排序",
-      "dragSortMessage": "拖拽排序快捷消息：{name}"
+      "dragSortMessage": "拖拽排序快捷消息：{name}",
+      "editOrder": "编辑顺序",
+      "doneOrder": "完成"
     },
     "fields": {
       "title": "标题",
@@ -5456,7 +6006,8 @@
       "created": "已创建快捷消息",
       "saved": "已保存快捷消息",
       "deleted": "已删除快捷消息"
-    }
+    },
+    "noMatch": "没有匹配的快捷消息。"
   },
   "ConversationTags": {
     "tags": "标签",
@@ -5815,10 +6366,10 @@
         "skipped": "保留了 {count} 个已存在的文件",
         "refused": "有 {count} 个会话数据库未写回",
         "refusedHint": "它们来自旧版备份，数据库与其预写日志是分开保存的，无法证明二者匹配。你现有的数据库未被改动——选择恢复到旁路目录即可拿到原始文件。",
-        "restartNow": "立即重启",
-        "later": "稍后",
         "unsupportedNames": "有 {count} 个文件因文件名在本系统上不可用而未恢复",
-        "unsupportedNamesHint": "它们来自另一种操作系统，文件名里有本系统不允许的字符（如 \\ 或 :）。其余内容照常恢复。"
+        "unsupportedNamesHint": "它们来自另一种操作系统，文件名里有本系统不允许的字符（如 \\ 或 :）。其余内容照常恢复。",
+        "restartNow": "立即重启",
+        "later": "稍后"
       }
     },
     "remoteUnsupported": "备份与恢复作用于运行 BeeCode 的那台机器上的数据。你当前连接的是远程工作区——请直接在该服务器上管理其备份。",
@@ -5939,6 +6490,7 @@
     "passphrasePlaceholder": "加密口令",
     "passphraseHint": "只保存在这台设备的钥匙串里，不会上传。请在你的其他设备上输入同一个口令。",
     "assistantsRenamed": "有 {count} 个助手与本机已有的助手重名，已自动改名。",
+    "assistantsPersonaKept": "有 {count} 个助手保留了本机的人设：它们已经在本机写好了人设文件，导入不会覆盖。",
     "conflictTitle": "自动上传已暂停",
     "conflictBody": "服务器上有一份来自 {device}、{time} 的快照，本机还没有恢复过。上传会替换它，而服务器不保留旧版本。",
     "conflictRestore": "恢复它",
@@ -5948,8 +6500,7 @@
     "overwriteConfirmTitle": "替换服务器上的快照？",
     "overwriteConfirmBody": "来自 {device}、{time} 的快照将被本机配置替换。服务器不保留旧版本，那台机器的设置之后只能从那台机器上找回。",
     "overwriteConfirmAction": "替换",
-    "lastPulledAt": "上次恢复：{time}",
-    "assistantsPersonaKept": "有 {count} 个助手保留了本机的人设：它们已经在本机写好了人设文件，导入不会覆盖。"
+    "lastPulledAt": "上次恢复：{time}"
   },
   "backup": {
     "restore": {
@@ -5992,6 +6543,7 @@
     "disconnectedTitle": "连接已断开",
     "reconnectingDescription": "正在尝试重新连接服务器，通常会在几秒内自动恢复。",
     "reconnectNow": "立即重连",
+    "switchComputer": "切换电脑",
     "sessionExpiredTitle": "会话已过期",
     "sessionExpiredDescription": "登录状态已失效，请重新登录以继续。",
     "proxySignInTitle": "登录已过期",
@@ -5999,7 +6551,60 @@
     "goToLogin": "前往登录",
     "versionChangedTitle": "服务器已运行 BeeCode {version}",
     "versionChangedDescription": "此页面仍是 {version}，刷新后即可使用服务器上的版本。",
-    "reloadPage": "刷新"
+    "reloadPage": "刷新",
+    "relayRefusedTitle": "连接被拒绝",
+    "relayRefusedDescription": "电脑上的 BeeCode 拒绝了此设备。请刷新后重新连接；如果仍被拒绝，请在电脑上重新连接此设备。",
+    "connecting": "正在连接…",
+    "reconnecting": "正在重新连接…",
+    "phoneOffline": "手机没有网络",
+    "deviceOffline": "这台设备没有网络",
+    "serverUnreachable": "连不上服务器",
+    "computerOffline": "{name} 不在线",
+    "computerUnreachable": "连不上 {name}",
+    "theComputer": "电脑",
+    "retry": "重试",
+    "retrying": "正在重试…",
+    "phoneRemovedTitle": "这部手机已被移除",
+    "phoneRemovedDescription": "电脑不再接受这部手机。重新添加这台电脑后，就能继续在这里使用。",
+    "addAgain": "重新添加"
+  },
+  "RelayApp": {
+    "uploadTooLarge": "通过中继访问时单个文件不能超过 512 MB"
+  },
+  "RelayPushSettings": {
+    "title": "推送到这台设备",
+    "description": "页面关闭时也能在这台设备上收到通知。开启后，推送负责的事件只通过推送提醒，这个页面自己不再弹出通知。",
+    "loadFailed": "无法读取推送状态：{error}",
+    "enableFailed": "无法开启推送",
+    "disableFailed": "无法关闭推送",
+    "saveFailed": "无法保存推送设置",
+    "permissionDenied": "这个页面的通知已被禁止。请在浏览器设置里允许后再试。",
+    "permissionDismissed": "没有获得通知权限。",
+    "noServiceWorker": "这个页面没有可以接收推送的 Service Worker。请刷新页面后再试。",
+    "eventsTitle": "推送哪些事件",
+    "eventsHint": "选择要通知这台设备的智能体事件。",
+    "hideContent": "隐藏通知内容",
+    "hideContentHint": "通知只说明发生了什么，不带会话标题和智能体。",
+    "testTitle": "测试推送",
+    "testHint": "立即给这台设备发一条通知，确认推送能收到。",
+    "sendTest": "发送测试推送",
+    "testOk": "已发送，推送服务已接收",
+    "testFailed": "发送失败：{reason}",
+    "statusOnly": "推送服务返回 {status}",
+    "networkError": "无法连接推送服务",
+    "lastFailure": "上次推送失败：{time} · {reason}",
+    "expired": "订阅已失效，请重新开启",
+    "limitations": "iOS 需要 16.4 以上并先添加到主屏幕；Chrome 的推送走 FCM，电脑的网络要能访问它，国内网络下通常用不了。",
+    "homeScreenRequired": "在 iPhone 和 iPad 上，要先把这个页面添加到主屏幕才能收推送：点「分享」→「添加到主屏幕」，再从主屏幕打开 BeeCode（需要 iOS 16.4 以上）。",
+    "unsupported": "这个浏览器收不到推送通知。",
+    "nativeDescription": "即使 BeeCode App 已关闭或在后台，也能在这部手机上收到通知。",
+    "nativeExpired": "这部手机的推送注册已过期。App 下次打开这台电脑时会自动续上。",
+    "nativePermissionDenied": "系统设置里已关闭 BeeCode 的通知。在那里重新打开后，推送会自动恢复。",
+    "nativeUnsupported": "这部手机没有 Google 推送服务，BeeCode 只能在 App 打开时提醒你。",
+    "nativeNoToken": "手机的推送服务还没有响应，请稍后再试。",
+    "nativeRateLimited": "BeeCode 推送服务要求稍等，请一分钟后再试。",
+    "nativeGatewayFailed": "无法连接 BeeCode 推送服务，请稍后再试。",
+    "nativeLimitations": "推送经 BeeCode 推送服务和 Apple 或 Google 送达手机，内容全程加密，只有这部手机能解开。"
   },
   "LiveFeedback": {
     "placeholder": "在 {agent} 工作时给它留言…",
@@ -6113,7 +6718,8 @@
     "eventsTitle": "事件",
     "eventsHint": "关掉不想被打断的事件。同一事件在数秒内重复触发时只通知一次。权限请求包含计划审批。",
     "eventBackgroundTask": "后台任务",
-    "eventWorkTask": "待办任务"
+    "eventWorkTask": "待办任务",
+    "nativeAppNote": "在 BeeCode App 里，提醒以 App 推送通知的形式发到这部手机，这里不使用浏览器通知。"
   },
   "WindowAttentionSettings": {
     "title": "任务栏 / Dock 提醒",
@@ -6892,6 +7498,7 @@
     "requeueSessionLabel": "下次运行的会话",
     "requeueSessionContinue": "继续原会话",
     "requeueSessionFresh": "新会话从头开始",
+    "moreActions": "更多操作",
     "actionArchive": "归档",
     "actionUnarchive": "取消归档",
     "actionDefer": "以后处理",
@@ -6966,7 +7573,7 @@
     "threadCommentLabelSeveral": "任务完成后在每个议题下发评论",
     "threadCommentReplyLabel": "#{number} 的回复",
     "threadCommentPlaceholder": "留空则只发布交付情况。",
-    "threadCommentHint": "由智能体起草，公开前请检查。Codeg 会在后面补一行交付情况；仓库设置里开着落款时还会附上 Codeg 落款。",
+    "threadCommentHint": "由智能体起草，公开前请检查。BeeCode 会在后面补一行交付情况；仓库设置里开着落款时还会附上 BeeCode 落款。",
     "completeSubmit": "完成",
     "settingsTitle": "任务设置",
     "settingsDescription": "{folder} 中任务的默认配置。",
@@ -7105,7 +7712,7 @@
     "deliverPrClosesFixedMr": "已在这个任务第一次交付时定下——要改的话，请到平台上编辑这个合并请求的描述。",
     "deliverPrRemoteLoading": "正在读取项目的远程仓库…",
     "deliverPrRemoteMissingDescription": "这个项目还没有 origin 远程仓库，暂时无法创建 PR。",
-    "deliverPrRemoteUnsupportedDescription": "这个项目的 origin 在 {host} 上，codeg 认不出它是 GitHub、GitLab 还是 Gitea，暂时无法创建 PR。",
+    "deliverPrRemoteUnsupportedDescription": "这个项目的 origin 在 {host} 上，BeeCode 认不出它是 GitHub、GitLab 还是 Gitea，暂时无法创建 PR。",
     "deliverPrRemoteFailedDescription": "读取项目的远程仓库失败，暂时无法创建 PR。",
     "deliverPrRemoteStepAddOrigin": "在项目目录里添加 origin：",
     "deliverPrRemoteSetUrlHint": "已有 origin 但指向别处？改用",
@@ -7122,7 +7729,7 @@
     "deliverPrTitleLabelMr": "合并请求标题",
     "deliverPrBodyLabel": "拉取请求描述",
     "deliverPrBodyLabelMr": "合并请求描述",
-    "deliverPrBodyPlaceholder": "改了什么、为什么改、怎么验证的。留空则只保留 codeg 自动添加的关联信息。",
+    "deliverPrBodyPlaceholder": "改了什么、为什么改、怎么验证的。留空则只保留 BeeCode 自动添加的关联信息。",
     "deliverPrBodyPreview": "预览完整描述",
     "deliverPrBodyPreviewMr": "预览完整描述",
     "deliverPrDraft": "创建为草稿",
@@ -7151,6 +7758,8 @@
     "deliverPrBackSubmit": "推送",
     "deliverPrBackDone": "已推回 PR",
     "deliverPrBackDoneMr": "已推回合并请求",
+    "badgePersonalAgent": "个人助手派出",
+    "badgePersonalAgentExecutor": "个人助手派出 · {executor}",
     "deliverPrUncommitted": "任务工作树里还有 {count} 个未提交的文件。会先提交到 {branch}，再和其余改动一起推送。",
     "deliverPrUncommittedFiles": "要提交的文件",
     "deliverPrCommitMessageLabel": "提交信息",
@@ -7169,9 +7778,7 @@
     "conversationSelectionReplaced": "此任务的智能体与其会话不同：下次运行会用下面的设置开启新会话。",
     "settingsAgentFrozenHint": "任务会保留创建时的智能体和选项——此处的修改只影响之后创建的任务。",
     "actionEditTaskConfig": "编辑任务配置",
-    "selectorOnlyHint": "审阅中只能修改智能体选项，任务描述和标题保持不变。",
-    "badgePersonalAgent": "个人助手派出",
-    "badgePersonalAgentExecutor": "个人助手派出 · {executor}"
+    "selectorOnlyHint": "审阅中只能修改智能体选项，任务描述和标题保持不变。"
   },
   "CustomSkillsSettings": {
     "overwrite": {
@@ -7731,6 +8338,14 @@
     "title": "仓库面板",
     "pickFolder": "选择项目文件夹",
     "noRemote": "该文件夹没有可识别的代码托管远端（origin）",
+    "noRemoteTitle": "没有代码托管远端",
+    "unsupportedHostTitle": "不支持的代码托管平台",
+    "emptyOpenIssues": "没有开启中的议题",
+    "emptyOpenPrs": "没有开启中的拉取请求",
+    "emptyOpenMrs": "没有开启中的合并请求",
+    "emptyOpenIssuesHint": "新建一个议题，或在「全部」中查看已关闭的议题",
+    "emptyOpenChangesHint": "已关闭和已合并的可在「全部」中查看",
+    "showAllStates": "查看全部",
     "errors": {
       "noAccount": "还没有为 {host} 配置 {provider} 账号。请在「设置 → 版本控制」中添加后再加载该仓库。",
       "unsupportedHost": "仓库面板目前仅支持 GitHub、GitLab、Gitea 和 CNB，而 {host} 不是其中任何一种。如果它是自建的 GitHub Enterprise、GitLab、Gitea、Forgejo 或 CNB 实例，请在「设置 → 版本控制」中为它添加账号。",
@@ -7849,6 +8464,7 @@
     "checksPassing": "{count} 项通过",
     "checksFailing": "{count} 项失败",
     "checksPending": "{count} 项进行中",
+    "checksNeutralCount": "{count} 项无结论",
     "checkAllowFailure": "允许失败",
     "checkSuccess": "通过",
     "checkFailure": "失败",
@@ -7944,6 +8560,8 @@
     "settingsPrDefaultHint": "打开 PR 或 MR 的处理弹层时预先选中的方式。",
     "settingsWritebackDefault": "默认回写评论",
     "settingsWritebackDefaultHint": "处理弹层里那个开关的初始状态，每个条目仍可单独改。",
+    "settingsCommentFooter": "评论末尾附 BeeCode 落款",
+    "settingsCommentFooterHint": "在 BeeCode 发出的每条评论末尾加上「🤖 Generated with BeeCode」，并链接到 BeeCode 仓库。",
     "settingsPromptsIntro": "常驻提示词会拼在所选场景的内置指令之后、你在处理弹层里填的补充说明之前，内置指令不用在这里重复。它只随任务的第一轮发出；每一轮都要带的内容请写在待办任务设置的提示词里。",
     "settingsPromptsLabel": "场景",
     "settingsPromptAll": "所有场景",
@@ -7963,7 +8581,8 @@
     "autoWebhook": "事件触发（Webhook）",
     "autoWebhookHint": "仓库平台通知有 Issue 或 PR 变化时立即扫描。",
     "autoWebhookUrl": "Payload URL",
-    "autoWebhookUrlUnavailable": "桌面端只有在 Web 服务运行时才能接收 Webhook——请先在 设置 → Web 服务 中启动。",
+    "autoWebhookUrlUnavailable": "桌面端只有在直接访问开启时才能接收 Webhook——请先在 设置 → 远程访问 中开启。",
+    "autoWebhookUrlRelay": "经中继访问时无法给出代码托管平台可以投递 Webhook 的地址，请在电脑上的 BeeCode 中复制。",
     "autoWebhookSecret": "密钥",
     "autoWebhookSecretPending": "保存时会自动生成密钥。",
     "autoWebhookShowSecret": "显示密钥",
@@ -8024,9 +8643,6 @@
     "autoSkipMissingLabel": "无匹配标签",
     "autoSkipAuthorNotIncluded": "作者不在名单",
     "save": "保存",
-    "checksNeutralCount": "{count} 项无结论",
-    "settingsCommentFooter": "评论末尾附 Codeg 落款",
-    "settingsCommentFooterHint": "在 codeg 发出的每条评论末尾加上「🤖 Generated with Codeg」，并链接到 Codeg 仓库。",
     "checksAwaitingApproval": "{count} 个工作流等待批准",
     "checksApprovalShort": "待批准",
     "approveUnknownTitle": "可能有工作流在等待批准",
@@ -8193,11 +8809,11 @@
         "network": "连不上 SRN Harness。",
         "rateLimited": "SRN Harness 要求稍后再试。",
         "server": "SRN Harness 返回了错误（{status}）。",
-        "other": "SRN Harness 返回的内容这个 Codeg 读不了。"
+        "other": "SRN Harness 返回的内容这个 BeeCode 读不了。"
       }
     },
     "link": {
-      "discoverOff": "这个 Codeg 上已关闭「发现」，所以无法在这里打开 {ref}。"
+      "discoverOff": "这个 BeeCode 上已关闭「发现」，所以无法在这里打开 {ref}。"
     },
     "discover": {
       "search": {
@@ -8320,7 +8936,7 @@
           "low": "没有发现需要提醒的地方。",
           "medium": "有些地方值得在安装前看一看。",
           "high": "等待人工审核。",
-          "unknown": "这个版本的 Codeg 不认识这个风险等级，更新 Codeg 也许能解决。"
+          "unknown": "这个版本的 BeeCode 不认识这个风险等级，更新 BeeCode 也许能解决。"
         },
         "reviewed": "已人工审核",
         "notReviewed": "未经人工审核",
@@ -8483,12 +9099,12 @@
         "copyFailed": "没能复制到剪贴板。",
         "copyErrors": {
           "notFound": "SRN Harness 没有保存这份定义的副本。",
-          "tooLarge": "定义文件超过了 Codeg 能复制的大小（256 KB）。",
-          "invalidResponse": "定义文件不是 Codeg 能复制的文本。",
-          "invalidRef": "Codeg 无法获取这份定义：它的文件哈希无效。",
-          "unsupported": "这个版本的 Codeg 还不能复制定义，更新后即可复制。",
-          "unsupportedRemote": "远程主机上的 Codeg 还不能复制定义，在那边更新后即可复制。",
-          "unsupportedWeb": "Codeg 服务器还不能复制定义，更新服务器后即可复制。"
+          "tooLarge": "定义文件超过了 BeeCode 能复制的大小（256 KB）。",
+          "invalidResponse": "定义文件不是 BeeCode 能复制的文本。",
+          "invalidRef": "BeeCode 无法获取这份定义：它的文件哈希无效。",
+          "unsupported": "这个版本的 BeeCode 还不能复制定义，更新后即可复制。",
+          "unsupportedRemote": "远程主机上的 BeeCode 还不能复制定义，在那边更新后即可复制。",
+          "unsupportedWeb": "BeeCode 服务器还不能复制定义，更新服务器后即可复制。"
         }
       },
       "plugin": {
@@ -8581,14 +9197,14 @@
         "notFoundHint": "它可能已被改名或移除。列表显示的是各智能体现在的配置。",
         "rename": "改名",
         "remove": "移除…",
-        "notEditable": "在配置了这个服务的智能体里，Codeg 都无法修改它；下面每个智能体都写明了原因。",
-        "definitionNotEditable": "在持有这份定义的智能体里，Codeg 都无法修改它；下面每个智能体都写明了原因。",
+        "notEditable": "在配置了这个服务的智能体里，BeeCode 都无法修改它；下面每个智能体都写明了原因。",
+        "definitionNotEditable": "在持有这份定义的智能体里，BeeCode 都无法修改它；下面每个智能体都写明了原因。",
         "definition": "定义",
         "definitions": "定义",
         "definitionLetter": "定义 {letter}",
         "edit": "编辑",
         "editLetter": "编辑 {letter}",
-        "noDefinition": "没有哪个智能体的定义是 Codeg 能读取的。下面每个智能体都写明了条目的问题。",
+        "noDefinition": "没有哪个智能体的定义是 BeeCode 能读取的。下面每个智能体都写明了条目的问题。",
         "agents": "智能体",
         "extra": "它自己的字段，保持原样：",
         "saving": "正在保存…",
@@ -8606,7 +9222,7 @@
         "reserved": "内置服务的名称，仅列出",
         "readOnly": "只读",
         "skipped": "会话里会被跳过",
-        "entryUnreadable": "Codeg 无法读取这个条目"
+        "entryUnreadable": "BeeCode 无法读取这个条目"
       },
       "agents": {
         "showAll": "显示全部智能体（{count, number} 个未安装）",
@@ -8626,18 +9242,18 @@
           "ok": "可以读取",
           "missing": "尚未创建，第一次保存时创建",
           "unreadable": "读不了",
-          "readOnly": "Codeg 不修改它",
+          "readOnly": "BeeCode 不修改它",
           "unknown": "状态未知（{status}）"
         },
-        "unknownAgent": "这个 Codeg 不认识这个智能体。更新 Codeg 后才能管理它的服务。",
+        "unknownAgent": "这个 BeeCode 不认识这个智能体。更新 BeeCode 后才能管理它的服务。",
         "symlink": "这个路径是一个链接：保存时写入它指向的文件。",
         "commentsLost": "这个文件里有注释，保存会去掉它们。",
         "pluginGate": "插件开关，会随之一起修改：",
         "sessions": "会话",
         "deliveryFile": "智能体启动时自己读取这个文件。",
-        "deliverySession": "会话开始时，Codeg 把已启用的服务发送给智能体。",
-        "deliveryUnknown": "这个 Codeg 不知道这个智能体如何接收服务。",
-        "capsUnknown": "这个 Codeg 里还没有启动过这个智能体的会话，所以还不知道它的会话会接收哪些远程服务。",
+        "deliverySession": "会话开始时，BeeCode 把已启用的服务发送给智能体。",
+        "deliveryUnknown": "这个 BeeCode 不知道这个智能体如何接收服务。",
+        "capsUnknown": "这个 BeeCode 里还没有启动过这个智能体的会话，所以还不知道它的会话会接收哪些远程服务。",
         "capsAll": "它最近一次会话（{when}）接收 HTTP 和 SSE 服务。",
         "capsSkips": "它最近一次会话（{when}）没有声明支持 {transports}：这类服务在它的会话里会被跳过。",
         "entries": "服务",
@@ -8650,12 +9266,12 @@
         "legacy": "旧位置",
         "skipped": "会话里会被跳过",
         "builtIn": "<code>codeg-mcp</code>（内置）",
-        "builtInNote": "Codeg 自己的协作服务。它不在这个文件里，在 设置 › 协作 中开启或关闭。",
+        "builtInNote": "BeeCode 自己的协作服务。它不在这个文件里，在 设置 › 协作 中开启或关闭。",
         "openCollaboration": "打开设置"
       },
       "blocks": {
-        "unknownAgent": "这个 Codeg 不认识这个智能体；更新 Codeg 后才能管理它。",
-        "listedOnly": "Codeg 只列出这个智能体的服务，不修改它的文件。"
+        "unknownAgent": "这个 BeeCode 不认识这个智能体；更新 BeeCode 后才能管理它。",
+        "listedOnly": "BeeCode 只列出这个智能体的服务，不修改它的文件。"
       },
       "secrets": {
         "show": "显示 {name}",
@@ -8670,7 +9286,7 @@
         "copyCommand": "复制命令"
       },
       "rowResult": {
-        "unsupported": "没有保存：这个 Codeg 版本太旧，请先更新。",
+        "unsupported": "没有保存：这个 BeeCode 版本太旧，请先更新。",
         "failed": "没有保存。",
         "changedElsewhere": "没有保存：读取之后文件被改过了。现在显示的是它当前的样子；如果仍然需要，请再切换一次。",
         "busy": "没有保存：另一次保存正在进行。",
@@ -8686,7 +9302,7 @@
         "manage": "管理智能体",
         "uninstall": "卸载…",
         "changedNote": "在这里改过的条目，更新时会被替换；卸载时会保留，除非你在卸载时勾选它。",
-        "catalogOff": "更新它、把它添加到更多智能体，都要询问 SRN Harness，而这个 Codeg 上已关闭 SRN Harness。卸载仍然可用。",
+        "catalogOff": "更新它、把它添加到更多智能体，都要询问 SRN Harness，而这个 BeeCode 上已关闭 SRN Harness。卸载仍然可用。",
         "states": {
           "asInstalled": "与安装时一致",
           "changedLocally": "本地改过",
@@ -8710,8 +9326,8 @@
         "createsFile": "新文件",
         "pluginGate": "插件开关",
         "backupCopy": "保存前的副本在这里：",
-        "unsupported": "这个 Codeg 版本太旧，做不了这件事。请先更新。",
-        "failed": "请求没有送达 Codeg。",
+        "unsupported": "这个 BeeCode 版本太旧，做不了这件事。请先更新。",
+        "failed": "请求没有送达 BeeCode。",
         "checking": "正在检查将要写入的内容…",
         "reread": "读取之后有文件被改过。下面是现在会写入的内容。",
         "ready": "下面是将要写入的内容。确认之前不会保存任何东西。",
@@ -8721,7 +9337,7 @@
         "saved": "已保存。",
         "busySave": "另一次保存正在进行，所以什么也没有写入。请重试。",
         "writeFailed": "保存中途失败。已经写入的文件尽可能恢复了原样；每个智能体都写明了它的情况。",
-        "unknownOutcome": "这个 Codeg 无法判断是否保存成功。请重新读取配置确认。",
+        "unknownOutcome": "这个 BeeCode 无法判断是否保存成功。请重新读取配置确认。",
         "notSaved": "什么也没有保存。每个智能体都写明了原因。"
       },
       "status": {
@@ -8755,7 +9371,7 @@
         "willReplace": "现有的定义不同，将被替换",
         "staysOff": "保持停用",
         "commentsLost": "保存会去掉文件里的注释",
-        "entryReadOnly": "已有同名条目，Codeg 不修改它"
+        "entryReadOnly": "已有同名条目，BeeCode 不修改它"
       },
       "dialog": {
         "close": "关闭",
@@ -8783,7 +9399,7 @@
         "name": "名称",
         "keyRule": "字母、数字、- 和 _，最多 64 个字符：Claude Code 等智能体会用它拼出工具名。",
         "keyEmpty": "给服务起个名字。",
-        "keyReserved": "<code>codeg-mcp</code> 是 Codeg 内置服务的名称，请换一个。",
+        "keyReserved": "<code>codeg-mcp</code> 是 BeeCode 内置服务的名称，请换一个。",
         "keyInvalid": "只能使用字母、数字、- 和 _，最多 64 个字符。",
         "renameElsewhere": "要修改名称，请在服务详情里使用「改名」。",
         "viewLabel": "编辑方式",
@@ -8820,7 +9436,7 @@
         "url": "地址",
         "urlRequired": "请输入服务的地址。",
         "urlInsecure": "这个地址不是 HTTPS，发给它的内容（包括请求头）都不加密传输。如果服务就在智能体所在的机器上，这没有问题。",
-        "urlUnreadable": "这看起来不像 Codeg 能识别的地址。保存前请检查一下。",
+        "urlUnreadable": "这看起来不像 BeeCode 能识别的地址。保存前请检查一下。",
         "applyTo": "应用到",
         "applyToCreate": "默认勾选：已安装、并支持这种传输方式的智能体。",
         "applyToEdit": "默认勾选：现在使用这份定义的智能体。",
@@ -8855,7 +9471,7 @@
         "title": "移除 <code>{key}</code>",
         "intro": "从下面勾选的每个智能体的配置文件中删除这个服务的条目。",
         "from": "从这些智能体移除",
-        "readOnly": "Codeg 无法修改这个条目",
+        "readOnly": "BeeCode 无法修改这个条目",
         "others": "没有勾选的智能体会保留它。"
       },
       "rename": {
@@ -8864,7 +9480,7 @@
         "newName": "新名称",
         "taken": "{agents} 里已经有名为 <code>{name}</code> 的服务。",
         "renamedIn": "将改名的智能体：{agents}",
-        "keptIn": "保留旧名称：{agents}（Codeg 无法在那里修改）。",
+        "keptIn": "保留旧名称：{agents}（BeeCode 无法在那里修改）。",
         "mergesWith": "{agents} 里也有名为 <code>{name}</code> 的服务；改名之后两者会列在同一个名称下。"
       },
       "confirm": {
@@ -8884,7 +9500,7 @@
       },
       "paste": {
         "title": "粘贴配置",
-        "description": "Codeg 会识别其中的服务；由你决定添加哪些、添加到哪里。",
+        "description": "BeeCode 会识别其中的服务；由你决定添加哪些、添加到哪里。",
         "textLabel": "配置",
         "textHint": "README 或其他智能体文件里的 <code>mcpServers</code> 片段、单个服务的条目，或者 Codex 的 <code>mcp_servers</code> 表。",
         "read": "识别",
@@ -8903,15 +9519,15 @@
         "addTo": "添加到",
         "getsServers": "{count, plural, =0 {一个也不会添加} other {添加 # 个服务}}",
         "secretsPlain": "这些服务里的密钥会以明文写入每个勾选的智能体的配置文件。",
-        "unsupported": "这个 Codeg 版本太旧，无法识别粘贴的配置。请先更新。",
+        "unsupported": "这个 BeeCode 版本太旧，无法识别粘贴的配置。请先更新。",
         "failed": "无法识别这段文本。"
       },
       "errors": {
-        "unsupported": "这个 Codeg 的版本太旧，用不了 MCP 分区。请先更新，再在这里管理 MCP 服务。",
-        "unsupportedRemote": "远程主机上的 Codeg 版本太旧，用不了 MCP 分区。请在那台主机上更新后，再管理 MCP 服务。",
-        "unsupportedWeb": "Codeg 服务器的版本太旧，用不了 MCP 分区。请先更新服务器，再管理 MCP 服务。",
+        "unsupported": "这个 BeeCode 的版本太旧，用不了 MCP 分区。请先更新，再在这里管理 MCP 服务。",
+        "unsupportedRemote": "远程主机上的 BeeCode 版本太旧，用不了 MCP 分区。请在那台主机上更新后，再管理 MCP 服务。",
+        "unsupportedWeb": "BeeCode 服务器的版本太旧，用不了 MCP 分区。请先更新服务器，再管理 MCP 服务。",
         "loadFailed": "无法读取智能体的配置。",
-        "invalidResponse": "无法读取这个 Codeg 返回的结果。更新 Codeg 也许能解决。",
+        "invalidResponse": "无法读取这个 BeeCode 返回的结果。更新 BeeCode 也许能解决。",
         "refreshFailed": "无法重新读取配置；下面是之前读取的内容。",
         "retry": "重试"
       },
@@ -8921,22 +9537,22 @@
         "failed": "{agent} 中的 {key} 没有修改。"
       },
       "issues": {
-        "io_permission_denied": "Codeg 没有权限读取这个文件。",
+        "io_permission_denied": "BeeCode 没有权限读取这个文件。",
         "io_error": "无法读取这个文件。",
         "not_utf8": "这个文件不是 UTF-8 文本。",
         "invalid_json": "这个文件不是有效的 JSON。",
         "invalid_toml": "这个文件不是有效的 TOML。",
         "invalid_yaml": "这个文件不是有效的 YAML。",
         "root_not_object": "这个文件的顶层不是一个对象。",
-        "duplicate_key_file": "<code>{key}</code> 在这个文件里出现了两次，Codeg 无法判断智能体用的是哪一个。请手动修正这个文件。",
-        "duplicate_key_related": "<code>{key}</code> 在 <code>{path}</code> 里出现了两次，Codeg 无法判断哪一个有效。请手动修正那个文件。",
-        "container_invalid": "这个文件里的 <code>{key}</code> 不是服务列表，所以 Codeg 不修改这个文件。",
-        "managed_by_agent": "这个文件由智能体自己管理；Codeg 只列出它的服务。",
+        "duplicate_key_file": "<code>{key}</code> 在这个文件里出现了两次，BeeCode 无法判断智能体用的是哪一个。请手动修正这个文件。",
+        "duplicate_key_related": "<code>{key}</code> 在 <code>{path}</code> 里出现了两次，BeeCode 无法判断哪一个有效。请手动修正那个文件。",
+        "container_invalid": "这个文件里的 <code>{key}</code> 不是服务列表，所以 BeeCode 不修改这个文件。",
+        "managed_by_agent": "这个文件由智能体自己管理；BeeCode 只列出它的服务。",
         "file_not_writable": "这个文件是只读的。",
         "related_file_unreadable": "<code>{path}</code> 需要一起修改，但它读不了或改不了。",
         "entry_not_an_object": "这个条目不是一个对象。",
         "missing_command_or_url": "这个条目既没有命令也没有地址。",
-        "unsupported_type": "它的类型 <code>{word}</code> 不是 Codeg 认识的。",
+        "unsupported_type": "它的类型 <code>{word}</code> 不是 BeeCode 认识的。",
         "command_and_url": "这个条目同时有命令和地址。",
         "invalid_command": "命令缺失、为空或不是文本。",
         "invalid_url": "地址缺失或为空。",
@@ -8947,16 +9563,16 @@
         "unsupported_transport": "这个智能体不能运行 {transport} 服务，所以不使用这个条目。",
         "rejected_by_agent": "智能体不接受这种形式的条目。",
         "legacy_location": "它位于智能体旧版本存放服务的位置；编辑时会移到现在的位置。",
-        "reserved_key": "<code>codeg-mcp</code> 是 Codeg 内置服务的名称。用这个名称的条目只会列出，不会发给任何会话。",
-        "duplicate_key_entry": "这个名称在文件里出现了两次。在手动修正文件之前，Codeg 不会修改它。",
-        "duplicate_key_field": "<code>{field}</code> 在这个条目里出现了两次。在手动修正文件之前，Codeg 不会修改它。",
-        "agent_read_only": "Codeg 只列出这个智能体的服务，不修改它的文件。",
+        "reserved_key": "<code>codeg-mcp</code> 是 BeeCode 内置服务的名称。用这个名称的条目只会列出，不会发给任何会话。",
+        "duplicate_key_entry": "这个名称在文件里出现了两次。在手动修正文件之前，BeeCode 不会修改它。",
+        "duplicate_key_field": "<code>{field}</code> 在这个条目里出现了两次。在手动修正文件之前，BeeCode 不会修改它。",
+        "agent_read_only": "BeeCode 只列出这个智能体的服务，不修改它的文件。",
         "file_read_only": "这个文件是只读的。",
-        "basis_required": "Codeg 保存之前没有读取过这个文件。",
-        "basis_mismatch": "Codeg 读取之后，这个文件被改过了。",
+        "basis_required": "BeeCode 保存之前没有读取过这个文件。",
+        "basis_mismatch": "BeeCode 读取之后，这个文件被改过了。",
         "key_invalid": "这个名称含有新服务名称不能使用的字符。",
         "key_invalid_rename": "新名称含有服务名称不能使用的字符。",
-        "key_reserved": "<code>codeg-mcp</code> 保留给 Codeg 的内置服务。",
+        "key_reserved": "<code>codeg-mcp</code> 保留给 BeeCode 的内置服务。",
         "key_exists": "这里已经有名为 <code>{name}</code> 的服务了。",
         "key_structural": "在这个文件里，<code>mcpServers</code> 不能用作服务名称。",
         "entry_not_found": "这个文件里没有这个服务。",
@@ -8968,25 +9584,25 @@
         "env_name_required": "有一个环境变量没有名称。",
         "header_name_required": "有一个请求头没有名称。",
         "disable_unsupported": "这个智能体没有停用服务的设置。",
-        "edit_failed": "Codeg 无法就地修改这个文件。",
+        "edit_failed": "BeeCode 无法就地修改这个文件。",
         "lock_busy": "另一次保存占用智能体配置的锁太久了。",
         "lock_held": "上一次未完成的保存留下的锁文件挡住了这次保存：<code>{path}</code>。",
         "codex_lock_busy": "Codex 的配置正在被另一次修改占用。",
         "codex_lock_held": "一次未完成的 Codex 配置修改留下的锁文件挡住了这次保存。",
         "codex_repair_needed": "一次中断的 Codex 配置修改需要先修复。",
-        "backup_failed": "Codeg 无法在写入前保留这个文件的副本，所以没有写入。",
+        "backup_failed": "BeeCode 无法在写入前保留这个文件的副本，所以没有写入。",
         "write_failed": "写入文件失败。",
-        "changed_after_write": "Codeg 写入之后，有别的程序修改了 <code>{file}</code>，所以保留了它现在的样子。",
-        "restore_failed": "Codeg 无法把 <code>{file}</code> 恢复原样。",
+        "changed_after_write": "BeeCode 写入之后，有别的程序修改了 <code>{file}</code>，所以保留了它现在的样子。",
+        "restore_failed": "BeeCode 无法把 <code>{file}</code> 恢复原样。",
         "outside_mcp_servers": "这次修改会涉及 Codex 的 MCP 服务以外的内容，所以被拒绝了。",
         "yaml_comments_lost": "保存会去掉这个文件里的注释。",
         "fields_dropped": "只有另一类服务才用的字段已被移除：<code>{fields}</code>。",
         "snippet_empty": "没有可以识别的内容。",
-        "snippet_unrecognized": "Codeg 在这段文本里没有找到 MCP 服务。",
-        "unknown": "这个 Codeg 不认识的问题：<code>{name}</code>。"
+        "snippet_unrecognized": "BeeCode 在这段文本里没有找到 MCP 服务。",
+        "unknown": "这个 BeeCode 不认识的问题：<code>{name}</code>。"
       },
       "local": {
-        "suggestedChromeNote": "把表单填成 Google 官方的 chrome-devtools-mcp——registry 里有同名的仿冒包，这里钉死的是真的那个。它驱动的是另一个 Chrome，codeg 管不到：你会拿到内置浏览器工具没有的网络与性能数据，也拿不到它们的那套防护——没有按标签页共享、没有活动条、没有逐段代码确认。<code>npx</code> 会在第一次运行时从 npm 下载这个包。"
+        "suggestedChromeNote": "把表单填成 Google 官方的 chrome-devtools-mcp——registry 里有同名的仿冒包，这里钉死的是真的那个。它驱动的是另一个 Chrome，BeeCode 管不到：你会拿到内置浏览器工具没有的网络与性能数据，也拿不到它们的那套防护——没有按标签页共享、没有活动条、没有逐段代码确认。<code>npx</code> 会在第一次运行时从 npm 下载这个包。"
       }
     },
     "install": {
@@ -9069,7 +9685,7 @@
       },
       "options": {
         "title": "运行方式",
-        "package": "由 Codeg 启动的包",
+        "package": "由 BeeCode 启动的包",
         "remote": "托管的服务",
         "notSelectable": "无法使用",
         "run": "将运行的内容",
@@ -9102,7 +9718,7 @@
         "disagree": "已安装它的智能体在这一项上的值不一致（{agents}）。输入要保留的值，或采用其中一个。",
         "useValue": "使用 {agent} 的值",
         "disagreeSettled": "各智能体在这一项上的值不一致；这里是你设定的值。",
-        "lost": "Codeg 无法读回 {agents} 原先在这里的值。如果仍然需要，请重新输入。"
+        "lost": "BeeCode 无法读回 {agents} 原先在这里的值。如果仍然需要，请重新输入。"
       },
       "key": {
         "title": "名称",
@@ -9121,8 +9737,8 @@
         "hasOther": "已有名为 <code>{key}</code> 的服务（{owner}）：在下面勾选即可替换",
         "newer": "已有来自 SRN Harness 的更新版本（{version}）",
         "unreadable": "它的配置文件读不了。",
-        "readOnly": "Codeg 不修改这个智能体的文件。",
-        "notWritten": "Codeg 只列出这个智能体的服务。",
+        "readOnly": "BeeCode 不修改这个智能体的文件。",
+        "notWritten": "BeeCode 只列出这个智能体的服务。",
         "holdsName": "已有名为 <code>{key}</code> 的服务（{owner}）",
         "owner": {
           "this_item": "来自这个条目",
@@ -9139,10 +9755,10 @@
         "ownerThisChanged": "从这个条目安装，之后在这里改过：这些改动会丢失",
         "ownerOther": "从另一个 SRN Harness 条目安装：<code>{ref}</code>",
         "ownerElsewhere": "不是来自 SRN Harness：手动添加，或由其他程序添加",
-        "ownerUnknown": "Codeg 无法判断它的来源",
+        "ownerUnknown": "BeeCode 无法判断它的来源",
         "off": "在那里已停用",
         "overwrites": "将被替换的内容：",
-        "undescribed": "Codeg 无法读取这个条目。"
+        "undescribed": "BeeCode 无法读取这个条目。"
       },
       "missing": {
         "title": "安装之前，还需要：",
@@ -9159,10 +9775,10 @@
       },
       "notices": {
         "changedElsewhere": "打开之后，有智能体的配置被改过了。下面是现在会写入的内容；请检查后再次确认。",
-        "refused": "Codeg 没有安装它，也没有写入任何内容：",
-        "unsupported": "这个 Codeg 版本太旧，无法从 SRN Harness 安装。请先更新。",
-        "unsupportedRemote": "远程主机上的 Codeg 版本太旧，无法从 SRN Harness 安装。请在那台主机上更新。",
-        "unsupportedWeb": "Codeg 服务器的版本太旧，无法从 SRN Harness 安装。请先更新服务器。"
+        "refused": "BeeCode 没有安装它，也没有写入任何内容：",
+        "unsupported": "这个 BeeCode 版本太旧，无法从 SRN Harness 安装。请先更新。",
+        "unsupportedRemote": "远程主机上的 BeeCode 版本太旧，无法从 SRN Harness 安装。请在那台主机上更新。",
+        "unsupportedWeb": "BeeCode 服务器的版本太旧，无法从 SRN Harness 安装。请先更新服务器。"
       },
       "changes": {
         "title": "打开之后，SRN Harness 对这个版本的说法有了变化",
@@ -9185,7 +9801,7 @@
         "install_script_added": "<code>{identifier}</code> 现在安装时会运行脚本。",
         "install_script_removed": "<code>{identifier}</code> 安装时不再运行脚本。",
         "state_changed": "这个版本的其他情况有了变化。下面显示的是它现在的状态。",
-        "unknown": "有这个 Codeg 无法识别的内容发生了变化（<code>{name}</code>）。"
+        "unknown": "有这个 BeeCode 无法识别的内容发生了变化（<code>{name}</code>）。"
       },
       "status": {
         "ok": "可用",
@@ -9228,13 +9844,13 @@
         "item_unavailable_removed": "SRN Harness 已下架这个条目。",
         "revision_unavailable": "SRN Harness 上没有这个条目的修订号 {revision}。",
         "version_blocked": "SRN Harness 封禁了这个版本。",
-        "version_status_unknown": "SRN Harness 给这个版本的状态是这个 Codeg 不认识的，所以没有安装。更新 Codeg 也许能解决。",
+        "version_status_unknown": "SRN Harness 给这个版本的状态是这个 BeeCode 不认识的，所以没有安装。更新 BeeCode 也许能解决。",
         "snapshot_incomplete": "SRN Harness 的答复缺少这个版本的{field}，而安装需要它。",
-        "nothing_to_install": "这个条目里没有 Codeg 能安装的内容：没有可运行的包，也没有可访问的地址。",
+        "nothing_to_install": "这个条目里没有 BeeCode 能安装的内容：没有可运行的包，也没有可访问的地址。",
         "server_unreadable": "无法读取服务的定义（server.json）。",
-        "record_unreadable": "无法读取 Codeg 从 SRN Harness 安装内容的记录。为了保持这份记录完整，什么也没有安装。",
+        "record_unreadable": "无法读取 BeeCode 从 SRN Harness 安装内容的记录。为了保持这份记录完整，什么也没有安装。",
         "registry_unsupported": "不运行来自 <code>{registry}</code> 的包：只运行 npm 和 PyPI 的包。",
-        "runtime_unsupported": "这个包要求用 <code>{runtime}</code> 启动，而 Codeg 运行 <code>{registry}</code> 的包时不用它。",
+        "runtime_unsupported": "这个包要求用 <code>{runtime}</code> 启动，而 BeeCode 运行 <code>{registry}</code> 的包时不用它。",
         "identifier_has_version": "包名 <code>{identifier}</code> 自带版本，所以无法套用 SRN Harness 核对过的版本。",
         "runtime_arguments_unsupported": "<code>{identifier}</code> 为运行它的程序声明了选项（<code>{argument}</code>）。这些选项可能让它运行的不是核对过的包，所以不提供这种方式。",
         "runner_environment_unsupported": "这个包设置了 <code>{name}</code>，会改变运行它的程序的行为，所以不提供这种方式。",
@@ -9242,7 +9858,7 @@
         "package_version_inexact": "SRN Harness 给出的 <code>{identifier}</code> 版本不是一个确切的版本（{version}）。",
         "package_version_inexact_none": "SRN Harness 没有 <code>{identifier}</code> 的确切版本。",
         "package_missing": "<code>{identifier}@{version}</code> 不在它的注册表里。",
-        "package_verification_unknown": "SRN Harness 核对 <code>{identifier}@{version}</code> 的方式是这个 Codeg 不认识的，所以不使用它。",
+        "package_verification_unknown": "SRN Harness 核对 <code>{identifier}@{version}</code> 的方式是这个 BeeCode 不认识的，所以不使用它。",
         "remote_not_public": "这个地址不是公网 HTTPS 地址。",
         "remote_not_public_host": "这个地址不是公网 HTTPS 地址（<code>{host}</code>）。",
         "secret_in_query": "密钥 <code>{name}</code> 只能放在地址里发送，所以不提供这种方式。",
@@ -9251,18 +9867,18 @@
         "secret_not_sent": "略过了可选密钥 <code>{name}</code>：它只能放在地址里发送。",
         "yanked": "作者已撤回这个版本。",
         "key_invalid": "<code>{key}</code> 不能用作服务名称。请使用字母、数字、- 和 _，最多 64 个字符。",
-        "key_reserved": "<code>{key}</code> 是 Codeg 内置服务的名称。",
+        "key_reserved": "<code>{key}</code> 是 BeeCode 内置服务的名称。",
         "no_targets": "没有勾选任何智能体。",
         "replace_not_target": "{agent} 标记为要替换，但没有勾选。",
-        "basis_required": "Codeg 之前没有读取 {agent} 的配置文件。请重新检查。",
+        "basis_required": "BeeCode 之前没有读取 {agent} 的配置文件。请重新检查。",
         "option_not_found": "这个版本没有这种运行方式（<code>{option}</code>）。",
         "parameter_required": "<code>{name}</code> 是必填的。",
         "replace_required": "{agent} 里已经有名为 <code>{key}</code> 的服务。请勾选替换它，或取消勾选 {agent}。",
         "yanked_not_accepted": "作者已撤回这个版本：请确认仍然安装。",
         "installed_under_other_key": "它已经以 <code>{key}</code> 这个名称安装。请用这个名称更新，或者先卸载它。",
-        "conversion_failed": "Codeg 无法根据这个版本生成服务的定义。",
+        "conversion_failed": "BeeCode 无法根据这个版本生成服务的定义。",
         "not_installed": "没有记录显示这个条目安装过任何内容。",
-        "unknown": "有这个 Codeg 无法识别的原因阻止了它（<code>{name}</code>）。"
+        "unknown": "有这个 BeeCode 无法识别的原因阻止了它（<code>{name}</code>）。"
       },
       "outcome": {
         "done": {
@@ -9274,19 +9890,19 @@
         "busy": "另一项对智能体文件的修改正在进行，所以什么也没有写入。请重试。",
         "invalid": "什么也没有写入：有些智能体无法接受它。每个智能体都写明了原因。",
         "writeFailed": "写入中途失败。已经写入的文件尽可能恢复了原样；每个智能体都写明了它的情况。",
-        "unknown": "这个 Codeg 无法判断安装结果。MCP 分区会显示各智能体现在的配置。"
+        "unknown": "这个 BeeCode 无法判断安装结果。MCP 分区会显示各智能体现在的配置。"
       },
       "record": {
-        "failed": "服务已经写入，但 Codeg 无法把它们记录为来自 SRN Harness，所以它们没有 SRN Harness 标记。",
-        "uninstallFailed": "服务已经移除，但 Codeg 无法更新关于它们的记录。下次读取安装情况时，它会补上。",
+        "failed": "服务已经写入，但 BeeCode 无法把它们记录为来自 SRN Harness，所以它们没有 SRN Harness 标记。",
+        "uninstallFailed": "服务已经移除，但 BeeCode 无法更新关于它们的记录。下次读取安装情况时，它会补上。",
         "record_unreadable": "无法读取这份记录。",
         "record_write_failed": "无法写入这份记录。",
         "record_conflict": "这份记录被意外改动了。",
-        "unknown": "Codeg 没有说明原因。"
+        "unknown": "BeeCode 没有说明原因。"
       },
       "uninstall": {
         "title": "卸载 <code>{key}</code>",
-        "description": "只从你勾选的智能体中移除。Codeg 会先检查每个智能体的文件。",
+        "description": "只从你勾选的智能体中移除。BeeCode 会先检查每个智能体的文件。",
         "from": "从这些智能体移除",
         "checking": "正在检查每个智能体的文件…",
         "uninstalling": "正在卸载…",
@@ -9294,18 +9910,18 @@
         "removeChanged": "仍然移除，连同在这里做的改动",
         "nothing": "什么都不会改变。请勾选一个智能体，或允许移除在这里改过的条目。",
         "done": "已卸载。",
-        "refused": "Codeg 没有卸载它：",
+        "refused": "BeeCode 没有卸载它：",
         "changedElsewhere": "检查之后，有智能体的文件被改过了。下面是现在卸载会做的事。",
         "blocked": "现在无法从其中一些智能体中移除它。每个智能体都写明了原因。",
         "busy": "另一项对智能体文件的修改正在进行，所以什么也没有移除。请重试。",
         "invalid": "什么也没有移除：有些智能体无法修改。每个智能体都写明了原因。",
         "writeFailed": "移除中途失败。已经写入的文件尽可能恢复了原样；每个智能体都写明了它的情况。",
-        "unknown": "这个 Codeg 无法判断卸载结果。MCP 分区会显示各智能体现在的配置。",
+        "unknown": "这个 BeeCode 无法判断卸载结果。MCP 分区会显示各智能体现在的配置。",
         "actions": {
           "remove": "将被移除",
           "keep_changed": "保留，除非在下面勾选它",
           "keep_unknown": "保留，并仍在记录中",
-          "forget": "已经不在了；Codeg 只删除记录",
+          "forget": "已经不在了；BeeCode 只删除记录",
           "not_requested": "未勾选，保持原样",
           "unknown": "未知"
         }
@@ -9322,7 +9938,7 @@
       "listSeparator": "、",
       "views": {
         "label": "视图",
-        "managed": "Codeg 管理的",
+        "managed": "BeeCode 管理的",
         "agent": "按智能体"
       },
       "search": {
@@ -9343,26 +9959,26 @@
       "add": {
         "label": "添加",
         "newCustom": "新建自定义技能",
-        "newCustomHint": "在 Codeg 的仓库里写一个 SKILL.md，之后可为任意智能体启用。",
+        "newCustomHint": "在 BeeCode 的仓库里写一个 SKILL.md，之后可为任意智能体启用。",
         "newForAgent": "为 {agent} 新建技能",
         "newForAgentHint": "在这个智能体自己的目录里写一个 SKILL.md。",
         "newForAgentCustomHint": "{agent} 没有自己的技能目录：将作为自定义技能创建，并为 {agent} 启用。",
         "import": "导入文件夹",
-        "importHint": "含 SKILL.md 的文件夹，复制进 Codeg 的仓库，成为自定义技能。",
+        "importHint": "含 SKILL.md 的文件夹，复制进 BeeCode 的仓库，成为自定义技能。",
         "importTitle": "选择要导入的技能文件夹",
         "importFailed": "文件夹没有导入。",
         "harness": "从 SRN Harness 发现",
         "harnessHint": "浏览 SRN Harness 上的技能。"
       },
       "list": {
-        "label": "Codeg 管理的技能",
-        "none": "Codeg 还没有管理你的任何技能。",
-        "noneHint": "可以新建自定义技能、导入文件夹，或在“按智能体”视图里把智能体自带的技能移入 Codeg。",
+        "label": "BeeCode 管理的技能",
+        "none": "BeeCode 还没有管理你的任何技能。",
+        "noneHint": "可以新建自定义技能、导入文件夹，或在“按智能体”视图里把智能体自带的技能移入 BeeCode。",
         "noMatch": "没有匹配的技能。",
         "clearFilters": "清除搜索和筛选",
         "deleteTicked": "删除…",
         "orphans": "指向已删除技能的失效链接",
-        "problems": "Codeg 在技能存储中发现了需要留意的地方",
+        "problems": "BeeCode 在技能存储中发现了需要留意的地方",
         "pluginSkills": "插件的技能"
       },
       "marks": {
@@ -9408,7 +10024,7 @@
         "off": "未启用",
         "blocked": "被同名的文件夹占用",
         "elsewhere": "被指向别处的同名链接占用",
-        "broken": "名称被 Codeg 建的失效链接占用",
+        "broken": "名称被 BeeCode 建的失效链接占用",
         "brokenOther": "被同名的失效链接占用",
         "unknown": "未知状态（{state}）"
       },
@@ -9438,15 +10054,15 @@
       },
       "issues": {
         "lock_busy": "另一项技能改动正在进行，所以什么都没做。请再试一次。",
-        "lock_held": "有一个遗留的锁文件挡着。如果没有其他 Codeg 在运行，请删掉它。",
+        "lock_held": "有一个遗留的锁文件挡着。如果没有其他 BeeCode 在运行，请删掉它。",
         "io_error": "有文件或文件夹无法读取、创建或移动。",
         "skill_invalid": "技能不能用这个名称。",
-        "skill_not_found": "Codeg 的仓库里没有这个名称的技能。",
-        "agent_unsupported": "Codeg 不知道这个智能体的技能目录。",
+        "skill_not_found": "BeeCode 的仓库里没有这个名称的技能。",
+        "agent_unsupported": "BeeCode 不知道这个智能体的技能目录。",
         "name_taken": "已有别的技能在用这个名称。",
         "id_taken": "已经有一个同名的技能。",
-        "id_reserved": "这个名称属于 Codeg 的某个技能包。",
-        "id_reserved_harness": "此技能由 SRN Harness 安装，Codeg 会保持其原样。如需修改，请复制为自定义技能。",
+        "id_reserved": "这个名称属于 BeeCode 的某个技能包。",
+        "id_reserved_harness": "此技能由 SRN Harness 安装，BeeCode 会保持其原样。如需修改，请复制为自定义技能。",
         "target_occupied": "有同名的文件夹或文件挡着。",
         "target_linked_elsewhere": "有指向别处的同名链接挡着。",
         "target_broken": "有同名的失效链接挡着。请先修复或删除它。",
@@ -9460,50 +10076,50 @@
         "link_failed": "既无法建立链接，也无法复制。",
         "copy_failed": "无法复制或核对副本。",
         "remove_failed": "有内容无法删除。",
-        "record_write_failed": "无法写入 Codeg 的链接记录，所以一切都已还原。",
+        "record_write_failed": "无法写入 BeeCode 的链接记录，所以一切都已还原。",
         "rollback_failed": "在这里还原失败。",
-        "kept": "没有删除任何内容。以下内容留在原处（Codeg 下次启动时会放回暂存的原件）：",
+        "kept": "没有删除任何内容。以下内容留在原处（BeeCode 下次启动时会放回暂存的原件）：",
         "path_outside_agent_dirs": "它不在任何智能体的技能目录里。",
-        "not_codeg_link": "这个失效链接不是 Codeg 建的。",
+        "not_codeg_link": "这个失效链接不是 BeeCode 建的。",
         "not_broken": "这个链接现在是好的。",
         "not_found": "那里已经没有东西了。",
         "already_visible": "该智能体已能看到此技能，位于：",
         "shared_directory": "链接会放进共享目录，{agents} 也会读取它。",
         "disabled_together": "{agents} 读取同一个目录，所以也会失去它。",
-        "copied": "无法建立链接，所以 Codeg 复制了一份。它不会自动同步。",
+        "copied": "无法建立链接，所以 BeeCode 复制了一份。它不会自动同步。",
         "copy_modified_kept": "在智能体那边改过的副本保持原样。",
         "name_also_elsewhere": "智能体读取的另一个目录里还有同名的东西。",
         "no_copy": "没有可以更新的副本。",
-        "store_link_read_only": "这是 Codeg 的技能，从仓库链接到这里。要修改，请先复制为自定义技能。",
+        "store_link_read_only": "这是 BeeCode 的技能，从仓库链接到这里。要修改，请先复制为自定义技能。",
         "read_only_skill": "这项技能是智能体自带的，不能修改。",
         "not_own_skill": "这是一个链接，不是智能体自己的技能。",
         "verify_failed": "副本与原件不一致，所以什么都没有移动。",
         "invalid_source": "它既不是含 SKILL.md 的文件夹，也不是 .md 文件。",
         "backup_not_found": "那个备份已经不在了。",
         "backup_linked": "仍有智能体通过链接在用这个备份：{agents}。",
-        "manifest_unreadable": "无法读取 Codeg 的某个技能记录。",
-        "ownership_unresolved": "Codeg 无法读取「{pack}」技能包的记录，因此无法判断这个文件夹是否属于该包。它原样保留了这个文件夹，作为你的自定义技能：可以保留，也可以删除它以获得技能包里的版本。",
+        "manifest_unreadable": "无法读取 BeeCode 的某个技能记录。",
+        "ownership_unresolved": "BeeCode 无法读取「{pack}」技能包的记录，因此无法判断这个文件夹是否属于该包。它原样保留了这个文件夹，作为你的自定义技能：可以保留，也可以删除它以获得技能包里的版本。",
         "officecli_not_installed": "OfficeCLI 没有安装。",
         "command_failed": "OfficeCLI 无法写出某项技能。",
-        "unknown": "这个 Codeg 报告了 <code>{name}</code>，这个页面不认识它。"
+        "unknown": "这个 BeeCode 报告了 <code>{name}</code>，这个页面不认识它。"
       },
       "errors": {
-        "unsupported": "这个 Codeg 的版本太旧，用不了技能分区。请先更新，再在这里管理技能。",
-        "unsupportedRemote": "远程主机上的 Codeg 版本太旧，用不了技能分区。请在那台主机上更新后，再管理它的技能。",
-        "unsupportedWeb": "Codeg 服务器的版本太旧，用不了技能分区。请先更新服务器，再管理它的技能。",
+        "unsupported": "这个 BeeCode 的版本太旧，用不了技能分区。请先更新，再在这里管理技能。",
+        "unsupportedRemote": "远程主机上的 BeeCode 版本太旧，用不了技能分区。请在那台主机上更新后，再管理它的技能。",
+        "unsupportedWeb": "BeeCode 服务器的版本太旧，用不了技能分区。请先更新服务器，再管理它的技能。",
         "loadFailed": "无法读取技能。",
-        "invalidResponse": "无法读取这个 Codeg 返回的结果。更新 Codeg 也许能解决。",
+        "invalidResponse": "无法读取这个 BeeCode 返回的结果。更新 BeeCode 也许能解决。",
         "refreshFailed": "无法重新读取技能；下面是之前读取的内容。",
         "retry": "重试",
-        "failed": "请求没有到达 Codeg。",
-        "commandUnsupported": "这个 Codeg 的版本太旧，做不了这件事。请更新它。"
+        "failed": "请求没有到达 BeeCode。",
+        "commandUnsupported": "这个 BeeCode 的版本太旧，做不了这件事。请更新它。"
       },
       "preview": {
         "onlyMetadata": "这项技能只有元数据。",
         "empty": "这项技能是空的。"
       },
       "grid": {
-        "noDirectory": "这个智能体没有 Codeg 可以链接进去的目录",
+        "noDirectory": "这个智能体没有 BeeCode 可以链接进去的目录",
         "notReady": "无法启用",
         "onFor": "{total, plural, =0 {没有显示任何智能体} other {已为 {count, number} / # 个智能体启用}}",
         "onIn": "已为 {agents} 启用。",
@@ -9538,9 +10154,9 @@
         "pointsTo": "指向：",
         "sharedWith": "{agents} 读取同一个目录，也能看到它。",
         "entries": {
-          "codeg_link": "这里还有 Codeg 的链接：",
-          "codeg_copy": "这里还有 Codeg 的副本：",
-          "codeg_broken": "这里还有 Codeg 建的失效链接：",
+          "codeg_link": "这里还有 BeeCode 的链接：",
+          "codeg_copy": "这里还有 BeeCode 的副本：",
+          "codeg_broken": "这里还有 BeeCode 建的失效链接：",
           "link": "这里还有指向别处的链接：",
           "broken_link": "这里还有失效的链接：",
           "folder": "这里还有同名的文件夹：",
@@ -9548,7 +10164,7 @@
           "unreadable": "这里还有无法读取的东西：",
           "other": "这里还有同名的东西："
         },
-        "copyChangedAsk": "保留智能体那边改过的副本，还是先备份再换成 Codeg 的？",
+        "copyChangedAsk": "保留智能体那边改过的副本，还是先备份再换成 BeeCode 的？",
         "keep": "保留",
         "replace": "备份并替换…",
         "kept": "已保留：这个智能体继续使用它自己改过的副本。",
@@ -9583,20 +10199,20 @@
         "pickSkill": "选择一项技能，查看它在哪些智能体里启用。"
       },
       "broken": {
-        "title": "Codeg 建的失效链接",
+        "title": "BeeCode 建的失效链接",
         "pointedAt": "原先指向：",
         "readBy": "在 {agents} 读取的目录里。",
         "repoint": "修复",
         "remove": "删除",
         "orphanTitle": "指向 <code>{skill}</code> 的失效链接",
-        "orphanBody": "这个链接是 Codeg 建的，指向的技能已不在仓库里。它哪儿也不指向，只能删除。"
+        "orphanBody": "这个链接是 BeeCode 建的，指向的技能已不在仓库里。它哪儿也不指向，只能删除。"
       },
       "backups": {
         "title": "备份",
         "kinds": {
           "update": "你的改动，在更新前留存",
           "copy": "{agent} 改过的副本，在被替换时留存",
-          "legacy": "旧版 Codeg 留下的备份",
+          "legacy": "旧版 BeeCode 留下的备份",
           "unknown": "备份（{kind}）"
         },
         "linkedBy": "{agents} 仍通过链接在用。",
@@ -9655,15 +10271,15 @@
         },
         "about": {
           "only": "链接会移进 {agent} 自己的目录。读取共享目录的智能体将不再看到这项技能。",
-          "replace": "Codeg 先把改过的副本备份到它的备份里，再换成仓库里现在的技能。",
-          "refresh": "副本会换成 Codeg 仓库里现在的技能。",
+          "replace": "BeeCode 先把改过的副本备份到它的备份里，再换成仓库里现在的技能。",
+          "refresh": "副本会换成 BeeCode 仓库里现在的技能。",
           "backupLinks": "这些智能体将不再看到这份旧备份，之后就可以删除它。"
         },
         "result": {
           "busy": "另一项技能改动正在进行，所以什么都没有改动。请再试一次。",
           "writeFailed": "改动中途失败。已做的部分尽可能还原了；每一项都写明了结果。",
           "invalid": "什么都没有改动。每一项都写明了原因。",
-          "unknown": "这个 Codeg 无法确认改动是否完成。已重新读取技能，显示现在的状态。"
+          "unknown": "这个 BeeCode 无法确认改动是否完成。已重新读取技能，显示现在的状态。"
         }
       },
       "announce": {
@@ -9684,35 +10300,35 @@
         "pickFolder": "选择文件夹",
         "noFolders": "在工作区里打开一个文件夹，才能查看它的项目技能。",
         "pickFolderHint": "选择一个项目文件夹，查看它的技能。",
-        "unsupported": "这个智能体没有 Codeg 可以管理的技能目录。",
+        "unsupported": "这个智能体没有 BeeCode 可以管理的技能目录。",
         "none": "这个智能体在这里没有技能。",
         "pickSkill": "选择一项技能，查看它属于谁、能对它做什么。",
         "listLabel": "智能体的技能",
         "copyMark": "副本",
         "systemMark": "系统",
-        "editCustom": "在 Codeg 中编辑",
+        "editCustom": "在 BeeCode 中编辑",
         "copyAsCustom": "复制为自定义技能…",
         "edit": "编辑",
-        "adopt": "移入 Codeg…",
+        "adopt": "移入 BeeCode…",
         "turnOff": "为 {agent} 停用…",
         "repair": "修复",
         "removeLink": "删除链接",
         "delete": "删除…",
         "deleteLink": "删除链接…",
-        "showManaged": "在 Codeg 管理的技能中查看",
+        "showManaged": "在 BeeCode 管理的技能中查看",
         "showPack": "在技能包中查看",
         "pointsTo": "指向：",
         "sharedFolder": "这个目录是共享的：{agents} 也读取它。",
         "nothingToShow": "失效的链接哪儿也不指向，没有可显示的内容。",
         "about": {
           "system": "这项技能是智能体自带的，在这里只能查看，不能修改。",
-          "readOnly": "这项技能是 Codeg 从它的仓库链接到这里的，在这里只读，以免改动经链接波及所有智能体；要修改，请先复制为自定义技能。",
-          "custom": "你的一项自定义技能，从 Codeg 的仓库链接到这里。在 Codeg 中编辑，所有用到它的智能体都会得到改动。",
-          "agent": "智能体自己的技能，在原处编辑；移入 Codeg 后，也可以为其他智能体启用。",
-          "linkedElsewhere": "指向 Codeg 仓库之外某个文件夹的链接。编辑它会改动它指向的文件。",
-          "brokenCodeg": "Codeg 建的链接，哪儿也不指向。可以修复或删除。",
-          "brokenOther": "不是 Codeg 建的链接，哪儿也不指向。可以删除。",
-          "unknown": "这个 Codeg 没有说明这项技能是谁的。"
+          "readOnly": "这项技能是 BeeCode 从它的仓库链接到这里的，在这里只读，以免改动经链接波及所有智能体；要修改，请先复制为自定义技能。",
+          "custom": "你的一项自定义技能，从 BeeCode 的仓库链接到这里。在 BeeCode 中编辑，所有用到它的智能体都会得到改动。",
+          "agent": "智能体自己的技能，在原处编辑；移入 BeeCode 后，也可以为其他智能体启用。",
+          "linkedElsewhere": "指向 BeeCode 仓库之外某个文件夹的链接。编辑它会改动它指向的文件。",
+          "brokenCodeg": "BeeCode 建的链接，哪儿也不指向。可以修复或删除。",
+          "brokenOther": "不是 BeeCode 建的链接，哪儿也不指向。可以删除。",
+          "unknown": "这个 BeeCode 没有说明这项技能是谁的。"
         },
         "showPlugin": "查看插件"
       },
@@ -9721,9 +10337,9 @@
         "editCustom": "编辑 <code>{id}</code>",
         "newAgent": "为 {agent} 新建技能",
         "editAgent": "编辑 <code>{id}</code> · {agent}",
-        "customAbout": "自定义技能存放在 Codeg 的仓库里，可为任意智能体启用。",
+        "customAbout": "自定义技能存放在 BeeCode 的仓库里，可为任意智能体启用。",
         "agentAbout": "这项技能存放在智能体自己的目录里。",
-        "enableFor": "保存后，Codeg 会为 {agent} 启用它，并先显示还有谁会看到它。",
+        "enableFor": "保存后，BeeCode 会为 {agent} 启用它，并先显示还有谁会看到它。",
         "loadFailed": "无法读取这项技能。",
         "drifted": "你打开之后，这项技能在别处被改过。可以载入新版本，或者保留你的版本并覆盖新版本保存。",
         "takeTheirs": "载入新版本",
@@ -9742,19 +10358,19 @@
         "preview": "预览",
         "loading": "正在读取技能…",
         "notSaved": "没有保存。",
-        "noOwnDirectory": "改为创建自定义技能：保存后，Codeg 会先显示还有谁会看到它，再为 {agent} 启用。",
+        "noOwnDirectory": "改为创建自定义技能：保存后，BeeCode 会先显示还有谁会看到它，再为 {agent} 启用。",
         "makeCustom": "改为自定义技能"
       },
       "copy": {
         "title": "把 <code>{id}</code> 复制为自定义技能",
         "titleDuplicate": "复制一份 <code>{id}</code>",
-        "about": "Codeg 会把整个技能文件夹复制成一项新的自定义技能，之后你可以修改它。在你启用之前，副本不会给任何智能体使用；原技能保持不变。",
+        "about": "BeeCode 会把整个技能文件夹复制成一项新的自定义技能，之后你可以修改它。在你启用之前，副本不会给任何智能体使用；原技能保持不变。",
         "confirm": "复制"
       },
       "delete": {
         "titleCustom": "删除 <code>{id}</code>？",
         "titleCustomMany": "删除 {count, number} 项自定义技能？",
-        "customReach": "{count, plural, other {Codeg 会为所有智能体停用，并从它的仓库中删除。}}",
+        "customReach": "{count, plural, other {BeeCode 会为所有智能体停用，并从它的仓库中删除。}}",
         "losers": "将失去它的智能体：{agents}。",
         "noLosers": "现在没有智能体启用它。",
         "changedCopiesKept": "在智能体那边改过的副本会保持原样。",
@@ -9763,7 +10379,7 @@
         "titleLink": "从 {agent} 删除链接 <code>{id}</code>？",
         "titleAgent": "从 {agent} 删除 <code>{id}</code>？",
         "checking": "正在检查会删除什么…",
-        "checkFailed": "Codeg 无法检查会删除什么，因此没有删除任何内容。",
+        "checkFailed": "BeeCode 无法检查会删除什么，因此没有删除任何内容。",
         "changed": "自显示以来，要删除的内容已经变了。下面是现在会删除的内容；还没有删除任何东西。",
         "linkReach": "只删除链接，不动它指向的内容。",
         "agentReach": "会删除这项技能的文件夹或文件：",
@@ -9775,24 +10391,24 @@
         "confirm": "删除"
       },
       "adopt": {
-        "title": "把 <code>{id}</code> 移入 Codeg？",
-        "about": "Codeg 会接管 {agent} 的这项技能，之后也可以为其他智能体启用：",
-        "step1": "复制进 Codeg 的仓库，并核对副本。",
+        "title": "把 <code>{id}</code> 移入 BeeCode？",
+        "about": "BeeCode 会接管 {agent} 的这项技能，之后也可以为其他智能体启用：",
+        "step1": "复制进 BeeCode 的仓库，并核对副本。",
         "step2": "成为你的一项自定义技能。",
         "step3": "原位置换成链接，{agent} 照常能看到它。",
         "safe": "任何一步失败，都会恢复原样。",
         "from": "从",
         "to": "到",
-        "shared": "{agents} 读取同一个目录，会继续看到它，只是改为经 Codeg 的链接。",
-        "done": "已移入。它现在是自定义技能，{agent} 经 Codeg 的链接看到它。",
+        "shared": "{agents} 读取同一个目录，会继续看到它，只是改为经 BeeCode 的链接。",
+        "done": "已移入。它现在是自定义技能，{agent} 经 BeeCode 的链接看到它。",
         "doneCopy": "已移入。它现在是自定义技能；由于无法建立链接，{agent} 看到的是一份副本。",
         "busy": "另一项技能改动正在进行，所以什么都没做。请再试一次。",
         "failedRestored": "没能移入，一切都已恢复原样。",
         "failedNotRestored": "没能移入，而且没能全部恢复。原件的位置写在下面。",
         "refused": "无法移入。",
-        "nowAt": "现在位于 Codeg 的仓库：",
+        "nowAt": "现在位于 BeeCode 的仓库：",
         "show": "查看",
-        "confirm": "移入 Codeg"
+        "confirm": "移入 BeeCode"
       },
       "restore": {
         "title": "把备份恢复为自定义技能",
@@ -9836,21 +10452,21 @@
       "empty": "这个技能包没有技能。",
       "noMatch": "这个技能包里没有匹配的技能。",
       "notFoundHint": "它已不在这个技能包里。",
-      "nameTaken": "你已有一项同名的技能，所以技能包不会动它。把你的技能改名（技能 › Codeg 管理的）后，才能使用这一项。",
-      "notInStore": "还不在 Codeg 的仓库里。",
+      "nameTaken": "你已有一项同名的技能，所以技能包不会动它。把你的技能改名（技能 › BeeCode 管理的）后，才能使用这一项。",
+      "notInStore": "还不在 BeeCode 的仓库里。",
       "userModified": "你对这项技能的改动在上次更新时被留存，在“备份”里。",
-      "readOnly": "这项技能由 Codeg 保持更新，所以是只读的。要修改，请先复制为自定义技能。",
-      "unresolved": "Codeg 无法读取这个技能包的记录，无法判断你同名的文件夹是否属于该包，因此原样保留了它。可以作为自定义技能保留，也可以删除它（技能 › Codeg 管理的）以获得技能包里的版本。",
+      "readOnly": "这项技能由 BeeCode 保持更新，所以是只读的。要修改，请先复制为自定义技能。",
+      "unresolved": "BeeCode 无法读取这个技能包的记录，无法判断你同名的文件夹是否属于该包，因此原样保留了它。可以作为自定义技能保留，也可以删除它（技能 › BeeCode 管理的）以获得技能包里的版本。",
       "copyAsCustom": "复制为自定义技能…",
       "hideNotInstalled": "隐藏未安装的智能体",
       "showAll": "显示全部智能体（{count, number} 个未安装）",
       "ui": {
-        "nameTaken": "你有一项名为 ui-render 的技能挡着。在 技能 › Codeg 管理的 中把它改名后，才能使用内置的这一项。"
+        "nameTaken": "你有一项名为 ui-render 的技能挡着。在 技能 › BeeCode 管理的 中把它改名后，才能使用内置的这一项。"
       },
       "errors": {
-        "unsupported": "这个 Codeg 的版本太旧，用不了技能包分区。请先更新，再在这里管理技能包。",
-        "unsupportedRemote": "远程主机上的 Codeg 版本太旧，用不了技能包分区。请在那台主机上更新后，再管理它的技能包。",
-        "unsupportedWeb": "Codeg 服务器的版本太旧，用不了技能包分区。请先更新服务器，再管理它的技能包。"
+        "unsupported": "这个 BeeCode 的版本太旧，用不了技能包分区。请先更新，再在这里管理技能包。",
+        "unsupportedRemote": "远程主机上的 BeeCode 版本太旧，用不了技能包分区。请在那台主机上更新后，再管理它的技能包。",
+        "unsupportedWeb": "BeeCode 服务器的版本太旧，用不了技能包分区。请先更新服务器，再管理它的技能包。"
       },
       "office": {
         "label": "OfficeCLI",
@@ -9865,7 +10481,7 @@
         "synced": "已写入 {synced, number} 项技能。",
         "syncPartial": "已写入 {synced, number} 项，{failed} 项失败。",
         "uninstallTitle": "卸载 OfficeCLI？",
-        "uninstallBody": "这会删除 OfficeCLI 程序，为所有智能体停用办公技能，并从 Codeg 的仓库中删除它们。在智能体那边改过的副本会保持原样。",
+        "uninstallBody": "这会删除 OfficeCLI 程序，为所有智能体停用办公技能，并从 BeeCode 的仓库中删除它们。在智能体那边改过的副本会保持原样。",
         "keep": "保留"
       }
     },
@@ -9886,7 +10502,7 @@
         },
         "loading": "正在向 SRN Harness 查询这个版本…",
         "updateFromTo": "从版本 <code>{from}</code> 更新到 <code>{to}</code>。",
-        "reinstallNote": "这个版本已经安装。再次安装会把它的文件恢复成发布时的样子；你改过的文件会保留在 Codeg 的备份里。",
+        "reinstallNote": "这个版本已经安装。再次安装会把它的文件恢复成发布时的样子；你改过的文件会保留在 BeeCode 的备份里。",
         "working": {
           "install": "正在下载并安装…",
           "update": "正在下载并更新…",
@@ -9907,7 +10523,7 @@
       "notices": {
         "effectsChanged": "链接的影响已经和之前显示的不同了。什么也没有写入。下面是它现在的影响；请检查后再次确认。",
         "stateMoved": "打开期间，SRN Harness 对这个版本的说法有了变化。下面显示的是它现在的说法。",
-        "refused": "Codeg 没有安装它，也没有写入任何内容："
+        "refused": "BeeCode 没有安装它，也没有写入任何内容："
       },
       "warnings": {
         "title": "值得留意"
@@ -9927,7 +10543,7 @@
       "name": {
         "title": "安装名称",
         "label": "安装名称",
-        "rule": "只能使用小写字母、数字和连字符（不能连续），最多 64 个字符，不能以连字符开头或结尾。它会用作这项技能在 Codeg 仓库和各智能体技能目录里的文件夹名称。",
+        "rule": "只能使用小写字母、数字和连字符（不能连续），最多 64 个字符，不能以连字符开头或结尾。它会用作这项技能在 BeeCode 仓库和各智能体技能目录里的文件夹名称。",
         "fixed": "它以这个名称安装。要换用其他名称，请先卸载它。",
         "renamed": "<code>{name}</code> 已被占用，所以改用 <code>{default}</code> 安装。占用它的是：",
         "takenNow": "<code>{name}</code> 已被占用，占用它的是：",
@@ -9935,22 +10551,22 @@
         "rewrite": "SKILL.md 里的名称会改为 <code>{name}</code>，智能体会用这个名称调用它。"
       },
       "taken": {
-        "reserved": "Codeg「{pack}」技能包里的技能",
-        "pack": "Codeg 仓库里「{pack}」技能包的技能",
-        "custom": "Codeg 仓库里你的自定义技能",
+        "reserved": "BeeCode「{pack}」技能包里的技能",
+        "pack": "BeeCode 仓库里「{pack}」技能包的技能",
+        "custom": "BeeCode 仓库里你的自定义技能",
         "harness": "来自 SRN Harness 的另一项技能（<code>{ref}</code>）",
-        "store": "Codeg 仓库里的一个文件夹",
-        "codeg_link": "{agents} 技能目录里 Codeg 建的链接",
-        "codeg_linkAt": "Codeg 在 <code>{path}</code> 建的链接",
+        "store": "BeeCode 仓库里的一个文件夹",
+        "codeg_link": "{agents} 技能目录里 BeeCode 建的链接",
+        "codeg_linkAt": "BeeCode 在 <code>{path}</code> 建的链接",
         "agent_dir": "{agents} 技能目录里已有的同名内容",
         "agent_dirAt": "<code>{path}</code> 处已有的内容",
-        "unknown": "这个 Codeg 无法识别的内容（<code>{name}</code>）"
+        "unknown": "这个 BeeCode 无法识别的内容（<code>{name}</code>）"
       },
       "allowedTools": {
         "title": "允许的工具",
         "body": "SKILL.md 允许智能体在使用这项技能时，不经询问就使用这些工具：",
         "keep": "保留 allowed-tools",
-        "off": "关闭：Codeg 会从 SKILL.md 中删除这一行，智能体会照常询问你。",
+        "off": "关闭：BeeCode 会从 SKILL.md 中删除这一行，智能体会照常询问你。",
         "on": "开启：智能体可以不经询问就使用这些工具。",
         "keptBefore": "上次安装时你保留了它。"
       },
@@ -9966,11 +10582,11 @@
         "cannotLink": "无法链接",
         "showAll": "显示全部智能体（{count, number} 个未安装）",
         "hideNotInstalled": "隐藏未安装的智能体",
-        "none": "没有勾选任何智能体：它只会放进 Codeg 的仓库。之后可以在「技能」里为智能体启用。",
+        "none": "没有勾选任何智能体：它只会放进 BeeCode 的仓库。之后可以在「技能」里为智能体启用。",
         "checking": "正在计算链接会改动什么…",
         "blocked": "有些智能体无法链接。技能仍会安装，这些智能体保持原样；每个智能体都写明了原因。",
         "others": "链接也会改变其他智能体看到的内容。确认时也一并确认这一点。",
-        "otherName": "以 <code>{name}</code> 链接会有什么影响，要到你确认时才计算。如果会波及其他智能体，Codeg 会先给你看，在你再次确认之前不会写入任何内容。"
+        "otherName": "以 <code>{name}</code> 链接会有什么影响，要到你确认时才计算。如果会波及其他智能体，BeeCode 会先给你看，在你再次确认之前不会写入任何内容。"
       },
       "update": {
         "title": "这次更新",
@@ -9978,8 +10594,8 @@
         "changedFiles": "本地改过：",
         "addedFiles": "本地新增：",
         "missingFiles": "本地缺失（会补回）：",
-        "backupNote": "已安装的文件夹连同这些改动，会保留在 Codeg 的备份里（<code>.user-backups</code>），不会被删除。",
-        "unreadable": "无法把已安装的文件夹与安装时的内容对比，所以会把它完整保留在 Codeg 的备份里。",
+        "backupNote": "已安装的文件夹连同这些改动，会保留在 BeeCode 的备份里（<code>.user-backups</code>），不会被删除。",
+        "unreadable": "无法把已安装的文件夹与安装时的内容对比，所以会把它完整保留在 BeeCode 的备份里。",
         "grownChecking": "正在与已安装的版本对比…",
         "grownTitle": "新版本比已安装的版本多要求了这些：",
         "grownNone": "新版本没有提出已安装版本之外的要求，风险也没有更高。",
@@ -9992,7 +10608,7 @@
         "name": "给它起一个可用的安装名称。",
         "nameTaken": "选一个没有被占用的安装名称。",
         "nameFixed": "保留它当前安装用的名称。",
-        "links": "等 Codeg 算出链接的影响。",
+        "links": "等 BeeCode 算出链接的影响。",
         "yanked": "确认安装已撤回的版本。",
         "state": "SRN Harness 没有给出这个版本可供确认的状态。"
       },
@@ -10004,9 +10620,9 @@
       },
       "reasons": {
         "not_a_skill": "这不是技能（它是：{kind}）。",
-        "manifest_unreadable": "无法读取 Codeg 从 SRN Harness 安装技能的记录（或者它是更新版本的 Codeg 写的）。为了保持这份记录完整，什么也没有安装。",
+        "manifest_unreadable": "无法读取 BeeCode 从 SRN Harness 安装技能的记录（或者它是更新版本的 BeeCode 写的）。为了保持这份记录完整，什么也没有安装。",
         "nothing_to_install": "SRN Harness 既没有提供这项技能文件的副本，也没有提供获取它们的来源。",
-        "unsafe_path": "包里列出的文件位于 Codeg 不会写入的路径：<code>{path}</code>。",
+        "unsafe_path": "包里列出的文件位于 BeeCode 不会写入的路径：<code>{path}</code>。",
         "duplicate_path": "包里把 <code>{path}</code> 列了两次（不区分大小写），或者既列为文件又列为文件夹。",
         "too_many_files": "包里有 {count, number} 个文件，最多允许 {limit} 个。",
         "file_too_large": "<code>{path}</code> 大小为 {size}，单个文件最大 {limit}。",
@@ -10031,22 +10647,22 @@
         "source_file_unavailable": "GitHub 上这个提交里没有 <code>{path}</code>。",
         "skill_md_invalid": "无法读取 SKILL.md，或无法安全地修改它。",
         "name_invalid": "<code>{name}</code> 不能用作技能的安装名称。",
-        "name_reserved": "<code>{name}</code> 属于 Codeg 的「{pack}」技能包。",
+        "name_reserved": "<code>{name}</code> 属于 BeeCode 的「{pack}」技能包。",
         "name_taken": "<code>{name}</code> 已被占用：",
         "installed_under_other_name": "它已经以 <code>{name}</code> 这个名称安装。请用这个名称更新，或者先卸载它。",
-        "agent_unsupported": "Codeg 不知道 {agent} 的技能目录。",
+        "agent_unsupported": "BeeCode 不知道 {agent} 的技能目录。",
         "acknowledgement_required": "链接到 {agent} 会改变其他智能体看到的内容，需要你确认。",
         "effects_changed": "链接到 {agent} 的影响已经和显示时不同了。",
-        "allowed_tools": "SKILL.md 允许智能体不经询问就使用工具（<code>{tools}</code>）。除非你选择保留，Codeg 会删除这一项。",
+        "allowed_tools": "SKILL.md 允许智能体不经询问就使用工具（<code>{tools}</code>）。除非你选择保留，BeeCode 会删除这一项。",
         "fetched_from_source": "SRN Harness 没有它的文件副本：文件从 GitHub 获取（<code>{repository}</code>，提交 <code>{commit}</code>），每个都按它的 SHA-256 核对。",
-        "files_changed_locally": "{count, plural, other {本地有 # 个文件被改过或新增}}；已安装的文件夹会保留在 Codeg 的备份里。",
-        "files_unreadable": "无法把已安装的文件夹与安装时的内容对比；更新时会把它完整保留在 Codeg 的备份里。",
+        "files_changed_locally": "{count, plural, other {本地有 # 个文件被改过或新增}}；已安装的文件夹会保留在 BeeCode 的备份里。",
+        "files_unreadable": "无法把已安装的文件夹与安装时的内容对比；更新时会把它完整保留在 BeeCode 的备份里。",
         "io_error": "有文件或文件夹无法读取、写入或移动。",
-        "manifest_write_failed": "无法写入 Codeg 的 SRN Harness 技能记录，所以一切都已还原。",
-        "rollback_failed": "还原失败。没有删除任何内容；Codeg 下次启动时会完成还原。",
+        "manifest_write_failed": "无法写入 BeeCode 的 SRN Harness 技能记录，所以一切都已还原。",
+        "rollback_failed": "还原失败。没有删除任何内容；BeeCode 下次启动时会完成还原。",
         "unlink_failed": "有一个链接无法删除（<code>{path}</code>）：",
         "lock_busy": "另一项技能改动正在进行。",
-        "lock_held": "有一个遗留的锁文件挡着。如果没有其他 Codeg 在运行，请删掉它。"
+        "lock_held": "有一个遗留的锁文件挡着。如果没有其他 BeeCode 在运行，请删掉它。"
       },
       "phases": {
         "download": "下载",
@@ -10076,26 +10692,26 @@
           "reinstall": "已重新安装。"
         },
         "aborted": "现在已经无法安装。什么也没有写入。",
-        "invalidPackage": "包与 SRN Harness 列出的不符，所以什么也没有安装；Codeg 的仓库保持原样。",
+        "invalidPackage": "包与 SRN Harness 列出的不符，所以什么也没有安装；BeeCode 的仓库保持原样。",
         "busy": "另一项技能改动正在进行，所以什么也没有写入。请重试。",
         "writeFailed": "安装中途失败。已做的部分已经还原；每一步都写明了结果。",
-        "unknown": "这个 Codeg 无法判断安装结果。技能分区会显示现在的情况。",
+        "unknown": "这个 BeeCode 无法判断安装结果。技能分区会显示现在的情况。",
         "nameRewritten": "SKILL.md 里的名称已改为 <code>{to}</code>。",
         "allowedToolsRemoved": "已从 SKILL.md 中删除 allowed-tools。",
         "allowedToolsKept": "SKILL.md 中保留了 allowed-tools：智能体可以不经询问就使用这些工具。",
         "linksPartial": "有些智能体没有链接。技能已安装；可以在「技能」里为它们启用。",
         "skipped": "没有链接，因为有东西挡着（那里的内容没有被覆盖）：",
         "notLinked": "没有链接到任何智能体。可以在「技能」里为智能体启用。",
-        "copiesRefreshed": "已更新的 Codeg 副本：",
+        "copiesRefreshed": "已更新的 BeeCode 副本：",
         "copiesKept": "在智能体那边改过的副本仍是旧版本：",
         "copiesProblems": "有些副本无法更新：",
         "backup": "旧文件夹连同你的改动，保留在：",
-        "kept": "留在原处（Codeg 下次启动时会完成后续处理）：",
+        "kept": "留在原处（BeeCode 下次启动时会完成后续处理）：",
         "steps": "步骤"
       },
       "uninstall": {
         "title": "卸载 <code>{name}</code>",
-        "description": "Codeg 会先从每个智能体取消链接，再把它从仓库中移除。",
+        "description": "BeeCode 会先从每个智能体取消链接，再把它从仓库中移除。",
         "checking": "正在计算卸载会改动什么…",
         "uninstalling": "正在卸载…",
         "confirm": "卸载",
@@ -10107,17 +10723,17 @@
         "changedFiles": "本地改过：",
         "addedFiles": "本地新增：",
         "missingFiles": "已经缺失：",
-        "keepsFolder": "它的文件夹连同你的改动，会保留在 Codeg 的备份里（<code>.user-backups</code>）。",
+        "keepsFolder": "它的文件夹连同你的改动，会保留在 BeeCode 的备份里（<code>.user-backups</code>）。",
         "deletesFolder": "它的文件夹会被删除：里面没有在这里改过的内容。",
-        "unreadable": "无法把它的文件夹与安装时的内容对比，所以会把它完整保留在 Codeg 的备份里。",
+        "unreadable": "无法把它的文件夹与安装时的内容对比，所以会把它完整保留在 BeeCode 的备份里。",
         "done": "已卸载。",
         "backup": "它的文件夹保留在：",
-        "kept": "留在原处（Codeg 下次启动时会完成后续处理）：",
-        "refused": "Codeg 没有卸载它：",
+        "kept": "留在原处（BeeCode 下次启动时会完成后续处理）：",
+        "refused": "BeeCode 没有卸载它：",
         "changed": "自显示以来，卸载的影响已经变了。什么也没有移除。下面是它现在的影响。",
         "busy": "另一项技能改动正在进行，所以什么也没有移除。请重试。",
         "writeFailed": "卸载中途失败。每一步都写明了结果。",
-        "unknown": "这个 Codeg 无法判断卸载结果。技能分区会显示现在的情况。",
+        "unknown": "这个 BeeCode 无法判断卸载结果。技能分区会显示现在的情况。",
         "kinds": {
           "link": "链接",
           "copy": "副本",
@@ -10137,16 +10753,16 @@
         "changedFiles": "本地改过：",
         "addedFiles": "本地新增：",
         "missingFiles": "缺失：",
-        "changedNote": "更新或卸载时，你的改动会保留在 Codeg 的备份里。",
+        "changedNote": "更新或卸载时，你的改动会保留在 BeeCode 的备份里。",
         "missingNote": "更新（或重新安装）会补回缺失的文件。",
         "allowedToolsKept": "保留了 allowed-tools：智能体可以不经询问就使用它的工具。",
-        "folderGone": "它的文件夹已不在 Codeg 的仓库里。更新即可补回，也可以卸载它。",
+        "folderGone": "它的文件夹已不在 BeeCode 的仓库里。更新即可补回，也可以卸载它。",
         "update": "更新…",
         "uninstall": "卸载…",
         "catalogOff": "这台主机上已关闭 SRN Harness：可以卸载，但无法更新。",
         "missingList": "来自 SRN Harness，文件夹缺失"
       },
-      "ownershipUnresolved": "Codeg 无法读取它从 SRN Harness 安装技能的记录，因此无法判断这项技能是否来自 SRN Harness。在能读取这份记录之前，会原样保留它。"
+      "ownershipUnresolved": "BeeCode 无法读取它从 SRN Harness 安装技能的记录，因此无法判断这项技能是否来自 SRN Harness。在能读取这份记录之前，会原样保留它。"
     },
     "pluginInstall": {
       "actions": {
@@ -10224,7 +10840,7 @@
         "installed": "已安装。",
         "busy": "另一项改动正在进行，未写入任何内容。",
         "failed": "安装失败。",
-        "unknown": "这个 Codeg 无法判断安装结果。",
+        "unknown": "这个 BeeCode 无法判断安装结果。",
         "needsRepair": "需修复：{agents}",
         "problems": "未完成的清理：",
         "status": {
@@ -10257,11 +10873,11 @@
         "plugin_host_step_failed": "{agent}：「{step}」失败。",
         "plugin_needs_repair": "需修复：{agents}。",
         "plugin_up_to_date": "已是修订 #{revision}。",
-        "plugin_record_changed": "Codeg 的插件记录已有变化。",
+        "plugin_record_changed": "BeeCode 的插件记录已有变化。",
         "plugin_not_on_agent": "{agent} 没有这个插件。",
         "plugin_last_host": "{agent} 是唯一装了它的智能体。",
         "plugin_unchanged": "{agent} 已经是这样。",
-        "plugin_suspended": "Codeg 已为 {agent} 停用它。",
+        "plugin_suspended": "BeeCode 已为 {agent} 停用它。",
         "plugin_no_repair_needed": "{agent} 不需要修复。",
         "plugin_reinstall_required": "{agent}：需要卸载后重新安装。",
         "plugin_revision_modified": "修订 #{revision} 的文件已被改动。",
@@ -10276,7 +10892,7 @@
         "plugin_host_command_failed": "<code>{command}</code> 失败（{status}）。",
         "plugin_host_command_timed_out": "<code>{command}</code> 超过 {seconds, number} 秒没有完成。",
         "plugin_host_command_not_started": "无法启动 <code>{command}</code>。",
-        "plugin_marketplace_unreadable": "无法读取 Codeg 的插件市场文件。",
+        "plugin_marketplace_unreadable": "无法读取 BeeCode 的插件市场文件。",
         "plugin_host_name_taken": "宿主里已有名为 <code>{name}</code> 的插件（<code>{plugin}</code>）。",
         "plugin_host_name_changed": "它在宿主里的名称从 <code>{from}</code> 改成了 <code>{to}</code>。",
         "plugin_revision_missing": "插件仓库里没有修订 #{revision}。",
@@ -10285,10 +10901,10 @@
         "plugin_entry_missing": "插件里没有这个宿主能加载的代码。",
         "plugin_host_settings_unreadable": "无法读取宿主的设置。",
         "plugin_host_not_installed": "宿主里没有安装 <code>{name}</code>。",
-        "plugin_marketplace_not_added": "宿主里没有 Codeg 的插件市场。",
+        "plugin_marketplace_not_added": "宿主里没有 BeeCode 的插件市场。",
         "plugin_marketplace_elsewhere": "宿主里同名的插件市场在别处：<code>{path}</code>。",
         "plugin_marketplace_elsewhere_unknown": "宿主里同名的插件市场在别处。",
-        "plugin_marketplace_entry_missing": "Codeg 的插件市场里没有它。",
+        "plugin_marketplace_entry_missing": "BeeCode 的插件市场里没有它。",
         "plugin_marketplace_source_mismatch": "插件市场指向 <code>{found}</code>，而不是 <code>{expected}</code>。",
         "plugin_host_entry_mismatch": "宿主配置列出的是 <code>{found}</code>，而不是 <code>{expected}</code>。",
         "plugin_host_cache_missing": "宿主里没有这个插件的副本。",
@@ -10384,24 +11000,24 @@
       }
     },
     "record": {
-      "mcp": "Codeg 无法读取它从 SRN Harness 安装 MCP 服务的记录，所以这里没有任何服务标记为来自 SRN Harness。在能读取这份记录之前，不会从 SRN Harness 安装或卸载任何内容。",
-      "skills": "Codeg 无法读取它从 SRN Harness 安装技能的记录，所以这里没有任何技能标记为来自 SRN Harness。在能读取这份记录之前，不会从 SRN Harness 安装或卸载任何内容，可能来自 SRN Harness 的技能也会原样保留。",
+      "mcp": "BeeCode 无法读取它从 SRN Harness 安装 MCP 服务的记录，所以这里没有任何服务标记为来自 SRN Harness。在能读取这份记录之前，不会从 SRN Harness 安装或卸载任何内容。",
+      "skills": "BeeCode 无法读取它从 SRN Harness 安装技能的记录，所以这里没有任何技能标记为来自 SRN Harness。在能读取这份记录之前，不会从 SRN Harness 安装或卸载任何内容，可能来自 SRN Harness 的技能也会原样保留。",
       "plugins": "无法读取插件的记录。"
     },
     "errors": {
-      "disabled": "这个 Codeg 上已关闭「发现」。",
+      "disabled": "这个 BeeCode 上已关闭「发现」。",
       "network": "连不上 SRN Harness。请检查网络后重试。",
       "rateLimited": "请求太频繁了，请在 {seconds, number} 秒后再试。",
       "notFound": "SRN Harness 里没有这个地址的条目，它可能已改名或被移除。",
       "invalidRef": "这不是 SRN Harness 的地址。地址的写法是「发布者/名称」。",
       "server": "SRN Harness 返回了错误（{status}），请稍后再试。",
-      "tooLarge": "SRN Harness 返回的内容超过了 Codeg 接受的大小。",
-      "invalidResponse": "这个版本的 Codeg 读不懂 SRN Harness 返回的内容，更新 Codeg 也许能解决。",
-      "recordUnreadable": "无法读取 Codeg 从 SRN Harness 安装内容的记录。",
-      "resolveUnavailable": "Codeg 暂时无法向 SRN Harness 确认这个条目的当前状态，因此没有安装任何内容。请稍后再试。",
-      "unsupported": "这个 Codeg 的版本太旧，用不了 SRN Harness。请先更新，再浏览目录。",
-      "unsupportedRemote": "远程主机上的 Codeg 版本太旧，用不了 SRN Harness。请先在那台主机上更新，再浏览目录。",
-      "unsupportedWeb": "Codeg 服务器的版本太旧，用不了 SRN Harness。请先更新服务器，再浏览目录。",
+      "tooLarge": "SRN Harness 返回的内容超过了 BeeCode 接受的大小。",
+      "invalidResponse": "这个版本的 BeeCode 读不懂 SRN Harness 返回的内容，更新 BeeCode 也许能解决。",
+      "recordUnreadable": "无法读取 BeeCode 从 SRN Harness 安装内容的记录。",
+      "resolveUnavailable": "BeeCode 暂时无法向 SRN Harness 确认这个条目的当前状态，因此没有安装任何内容。请稍后再试。",
+      "unsupported": "这个 BeeCode 的版本太旧，用不了 SRN Harness。请先更新，再浏览目录。",
+      "unsupportedRemote": "远程主机上的 BeeCode 版本太旧，用不了 SRN Harness。请先在那台主机上更新，再浏览目录。",
+      "unsupportedWeb": "BeeCode 服务器的版本太旧，用不了 SRN Harness。请先更新服务器，再浏览目录。",
       "unknown": "SRN Harness 没能加载。",
       "retry": "重试"
     }
@@ -10807,106 +11423,14 @@
     "emptyTree": "没有子目录",
     "missingResult": "后端未返回该目录的授权结果"
   },
-  "SrnAccount": {
-    "name": "SRN",
-    "trigger": {
-      "account": "SRN 账号",
-      "signedOut": "SRN 账号：未登录",
-      "pending": "SRN 账号：等待浏览器授权",
-      "completing": "SRN 账号：正在完成登录",
-      "signedIn": "SRN 账号：{name}",
-      "unreadable": "SRN 账号：无法读取已保存的登录",
-      "unavailable": "SRN 账号：服务暂时无法确认"
-    },
-    "loading": "正在读取登录信息…",
-    "notEnabled": "此服务未开启 SRN 登录",
-    "thisComputer": "这是本机的账号，不是远端工作区的。",
-    "details": "详情",
-    "unknownError": "出错了：{message}",
-    "actions": {
-      "signIn": "登录 SRN",
-      "signingIn": "正在打开浏览器…",
-      "signInAgain": "重新登录",
-      "copyLink": "复制登录链接",
-      "copied": "已复制",
-      "cancel": "取消登录",
-      "checkAgain": "重新确认",
-      "checking": "正在确认…",
-      "tryAgain": "重试",
-      "manageConnections": "管理连接",
-      "openConsole": "打开 SRN 控制台",
-      "signOut": "退出登录",
-      "signingOut": "正在退出…",
-      "goingToSrn": "正在前往 SRN…",
-      "startOver": "重新开始"
-    },
-    "signedOut": {
-      "badge": "未登录"
-    },
-    "pending": {
-      "line": "请在浏览器中继续",
-      "webLine": "登录尚未完成",
-      "completingLine": "正在完成登录…",
-      "openBrowserFailed": "没能打开浏览器。"
-    },
-    "signedIn": {
-      "srn": "SRN {srn}",
-      "unconfirmed": "未能在线确认，仍保持登录。"
-    },
-    "unreadable": {
-      "badge": "无法读取"
-    },
-    "unavailable": {
-      "badge": "暂不可用"
-    },
-    "signOut": {
-      "accountChanged": "登录的账号已经变了，所以没有退出任何账号。",
-      "webSignedOutLocally": "已在这个浏览器中退出，SRN 未确认。"
-    },
-    "errors": {
-      "network": "无法连接 SRN。",
-      "rateLimited": "SRN 要求 Codeg 等 {seconds} 秒后再试。",
-      "server": "SRN 返回了错误（HTTP {status}）。",
-      "invalidResponse": "SRN 的响应无法使用。",
-      "clientRejected": "SRN 没有登记这个 Codeg 客户端，或已将它停用。",
-      "exchangeFailed": "登录没能完成，请重新发起。",
-      "accessDenied": "已在浏览器中拒绝连接。",
-      "expired": "浏览器返回前登录已过期，请重新发起。",
-      "accountChanged": "SRN 确认的不是登录的账号，所以没有保存。",
-      "keychainRead": "无法读取钥匙串中保存的登录。",
-      "keychainWrite": "钥匙串没能保存登录，所以登录没有完成。",
-      "keychainDelete": "钥匙串没能删除登录，所以没有退出任何账号。",
-      "keychainCleanup": "一个已结束的登录仍保存在钥匙串中。退出登录即可删除它。",
-      "credentialInvalid": "钥匙串中保存的登录不是这个 Codeg 能读取的格式。",
-      "revoked": "SRN 已结束这次登录，请重新登录。",
-      "signedOutLocally": "已在本机退出，SRN 未确认。",
-      "alreadySignedIn": "已经登录了，请先退出登录。",
-      "noPendingSignIn": "没有等待浏览器授权的登录。",
-      "openBrowser": "没能打开浏览器。",
-      "loopback": "Codeg 无法在本机监听浏览器的返回。",
-      "internal": "登录无法开始。",
-      "notEnabled": "这个服务没有开启 SRN 登录。",
-      "originRefused": "登录必须从这个服务自己的地址发起。",
-      "invalidRequest": "无法识别这个请求。",
-      "flowMissing": "浏览器返回时没有带上这次登录的 cookie。请在这个浏览器里重新开始。",
-      "invalidCallback": "登录返回的信息不完整，请重新开始。",
-      "sessionUnreadable": "这个服务读不出你保存的登录，请重新登录。",
-      "keyUnavailable": "服务无法打开它的登录密钥。",
-      "storage": "服务的数据库没有响应。"
-    },
-    "errorsPlain": {
-      "rateLimited": "SRN 要求 Codeg 稍后再试。",
-      "server": "SRN 返回了错误。"
-    }
-  },
   "PersonalAgent": {
     "title": "个人助手",
-    "readOnly": "个人助手在同一数据目录的另一个 codeg 进程里运行，本页在这里只读。",
+    "readOnly": "个人助手在同一数据目录的另一个 BeeCode 进程里运行，本页在这里只读。",
     "viewSession": "查看底层会话",
     "viewSessionHint": "当前会话段的完整记录，实时更新。",
     "sessionTitle": "第 {seq} 段 · 完整记录",
     "errors": {
-      "engineElsewhere": "个人助手在同一数据目录的另一个 codeg 进程里运行，本页在这里只读。"
+      "engineElsewhere": "个人助手在同一数据目录的另一个 BeeCode 进程里运行，本页在这里只读。"
     },
     "state": {
       "queued": "排队中",
@@ -10991,7 +11515,7 @@
     },
     "status": {
       "thresholdMark": "{percent}% 自动压缩",
-      "elsewhere": "个人助手在另一个 codeg 进程里运行，这里显示的是数据库里的状态。",
+      "elsewhere": "个人助手在另一个 BeeCode 进程里运行，这里显示的是数据库里的状态。",
       "model": "模型",
       "mode": "模式",
       "session": "会话段",
@@ -11015,7 +11539,7 @@
       "thresholdOff": "自动压缩已关闭",
       "noCommand": "不知道这个 agent 的压缩命令",
       "compactions": "压缩次数",
-      "compactionCounts": "codeg {auto} · 你 {manual} · agent {agent}",
+      "compactionCounts": "BeeCode {auto} · 你 {manual} · agent {agent}",
       "lastCheck": "最近一次检查",
       "check": {
         "below": "低于阈值",
@@ -11035,7 +11559,7 @@
       "slotsUnlimited": "运行 {running} · 排队 {queued}",
       "engine": "运行在",
       "engineHere": "本进程",
-      "engineElsewhere": "另一个 codeg 进程",
+      "engineElsewhere": "另一个 BeeCode 进程",
       "workdir": "工作目录",
       "lastError": "最近错误",
       "compactionStatus": {
@@ -11116,9 +11640,9 @@
       "namePlaceholder": "个人助手",
       "agentHint": "和你聊天、帮你想事情时用的智能体。",
       "agentOptions": "模型和配置",
-      "switchNote": "换成另一个 agent 后，下一条消息会新起一个会话。不会续接旧会话，codeg 把时间线交接给新会话。",
+      "switchNote": "换成另一个 agent 后，下一条消息会新起一个会话。不会续接旧会话，BeeCode 把时间线交接给新会话。",
       "autoCompact": "自动压缩阈值",
-      "autoCompactHint": "上下文占用达到这个比例时，codeg 在下一条消息前先发压缩命令。0 表示关闭。应低于 agent 自己的自动压缩触发点。",
+      "autoCompactHint": "上下文占用达到这个比例时，BeeCode 在下一条消息前先发压缩命令。0 表示关闭。应低于 agent 自己的自动压缩触发点。",
       "compactCommand": "压缩命令",
       "compactCommandHint": "按原样发送；留空时自动选用 agent 自己的命令（/compact、/compress…）。切换到别的 agent 时清空。",
       "compactionNote": "压缩后还是同一个会话：下一条消息会附上状态卡，带上人设、规则和在途事项。连续两次压缩都没起作用，本段会暂停自动压缩。",
@@ -11160,7 +11684,7 @@
       "restoreDefaults": "恢复本页默认",
       "back": "返回对话",
       "viewTitle": "助手偏好设置",
-      "readOnly": "助手在另一个 codeg 进程里运行，这里的设置只读。",
+      "readOnly": "助手在另一个 BeeCode 进程里运行，这里的设置只读。",
       "setUpFirst": "请先设置主助手。",
       "nav": {
         "identity": "身份与大脑",
@@ -11175,7 +11699,7 @@
       },
       "pages": {
         "communicationNote": "语气与称呼不在这一页：写在各助手的 SOUL.md 和主助手的 USER.md 里。",
-        "proactiveNote": "每个助手自己的开关（通知我、静音、隐藏）在它的「通知」页。codeg 常规设置里的通知总开关和「隐藏通知内容」（设置 → 通知）对助手同样有效。",
+        "proactiveNote": "每个助手自己的开关（通知我、静音、隐藏）在它的「通知」页。BeeCode 常规设置里的通知总开关和「隐藏通知内容」（设置 → 通知）对助手同样有效。",
         "byKind": "按类别调整",
         "byKindHint": "每类消息能打扰你到什么程度。紧急：立刻送到；一般：挑合适的时候送；低：只进「今日」。",
         "automationNote": "要你确认的，出一张卡，卡上就是要执行的完整内容，点了才执行。"
@@ -11245,13 +11769,13 @@
         },
         "interrupt_retry": {
           "title": "中断后自动重试",
-          "hint": "codeg 重启打断了助手派出的活时。",
+          "hint": "BeeCode 重启打断了助手派出的活时。",
           "auto": "自动重试",
           "ask": "先问我"
         },
         "retry_rounds": {
           "title": "同一件活最多自动重试",
-          "hint": "同一件活 codeg 自己重试几次，之后交给你决定。0 是不自动重试。"
+          "hint": "同一件活 BeeCode 自己重试几次，之后交给你决定。0 是不自动重试。"
         },
         "exec_questions": {
           "title": "执行会话的提问",
@@ -11272,7 +11796,7 @@
         },
         "presence": {
           "title": "记录在场与作息",
-          "hint": "记下你在 codeg 里有操作的分钟（保留 60 天），学你一天通常几点开始、几点结束。关掉后不再记录，作息用默认值。",
+          "hint": "记下你在 BeeCode 里有操作的分钟（保留 60 天），学你一天通常几点开始、几点结束。关掉后不再记录，作息用默认值。",
           "on": "开",
           "off": "关"
         },
@@ -11306,13 +11830,13 @@
           "hint": "你设的提醒、助手转给你的提问、助手在等你批准、会话等你超过 10 分钟。",
           "system_attention": "系统通知，加程序坞 / 任务栏提醒",
           "system": "只发系统通知",
-          "in_page": "只在 codeg 里"
+          "in_page": "只在 BeeCode 里"
         },
         "normal_via": {
           "title": "一般消息",
           "hint": "派出的活做完了、它回你结论了、有卡片等你处理。",
           "system": "系统通知",
-          "in_page": "只在 codeg 里",
+          "in_page": "只在 BeeCode 里",
           "today": "只进「今日」"
         },
         "low_via": {
@@ -11455,14 +11979,14 @@
         },
         "ci_failure": {
           "title": "看护的 PR 检查没过",
-          "hint": "由它的任务去修：交付它的任务还在待验收时续作，否则在这个 PR 上开一个新任务。验收通过后 codeg 把修复推上去，最多修下面设的次数。",
+          "hint": "由它的任务去修：交付它的任务还在待验收时续作，否则在这个 PR 上开一个新任务。验收通过后 BeeCode 把修复推上去，最多修下面设的次数。",
           "fix": "自动修",
           "ask": "先问我（卡片上确认）",
           "tell": "只告诉我"
         },
         "pr_conflict": {
           "title": "看护的 PR 有冲突",
-          "hint": "由它的任务把目标分支合进来并解决冲突（不是 rebase：codeg 从不往 PR 上强推）。",
+          "hint": "由它的任务把目标分支合进来并解决冲突（不是 rebase：BeeCode 从不往 PR 上强推）。",
           "auto": "自动解决",
           "ask": "先问我（卡片上确认）"
         },
@@ -11488,7 +12012,7 @@
         },
         "level_pr_ready": {
           "title": "PR 可以合并",
-          "hint": "看护的 PR 检查全绿、平台也能合了，或者 codeg 已经自动合并了。"
+          "hint": "看护的 PR 检查全绿、平台也能合了，或者 BeeCode 已经自动合并了。"
         },
         "level_pr": {
           "title": "PR 的其他动态",
@@ -11536,7 +12060,7 @@
         },
         "rule_pr_review": {
           "title": "PR 等你评审",
-          "hint": "在你盯着的项目里；从 codeg 第一次看到这个请求时算起。",
+          "hint": "在你盯着的项目里；从 BeeCode 第一次看到这个请求时算起。",
           "on": "开",
           "off": "关"
         },
@@ -11693,13 +12217,13 @@
         },
         "dock_badge": {
           "title": "程序坞角标",
-          "hint": "codeg 程序坞或任务栏图标上的数字：有未读的助手个数，不算隐藏的和静音的。",
+          "hint": "BeeCode 程序坞或任务栏图标上的数字：有未读的助手个数，不算隐藏的和静音的。",
           "on": "有未读的助手个数",
           "off": "关"
         },
         "history_sessions": {
           "title": "检索全部会话",
-          "hint": "codeg 里的每个会话也能搜到：你的输入和每回合最后的回答。关掉后从索引里删掉。",
+          "hint": "BeeCode 里的每个会话也能搜到：你的输入和每回合最后的回答。关掉后从索引里删掉。",
           "on": "开",
           "off": "关"
         },
@@ -11711,13 +12235,13 @@
         },
         "reactions": {
           "title": "记录你对卡片的反应",
-          "hint": "codeg 记下你对每类卡片的处理方式。同一条提议卡你连续关掉 3 次，就降一级，周回顾里会告诉你。关掉后不再降级，已降的恢复原级。",
+          "hint": "BeeCode 记下你对每类卡片的处理方式。同一条提议卡你连续关掉 3 次，就降一级，周回顾里会告诉你。关掉后不再降级，已降的恢复原级。",
           "on": "开",
           "off": "关"
         },
         "weekly_review": {
           "title": "周回顾",
-          "hint": "用数字回顾一周：派出的活、替你代答的、按天和按助手的用量，以及 codeg 调整了什么。",
+          "hint": "用数字回顾一周：派出的活、替你代答的、按天和按助手的用量，以及 BeeCode 调整了什么。",
           "brief": "每周第一个工作日的晨报",
           "wrap": "周五的收尾",
           "off": "关"
@@ -11728,7 +12252,7 @@
         },
         "flush": {
           "title": "压缩前记要点",
-          "hint": "codeg 压缩助手的上下文之前，先让它把今天到现在的要点记进日志，值得留下的不会丢。最多两分钟，之后照常压缩。",
+          "hint": "BeeCode 压缩助手的上下文之前，先让它把今天到现在的要点记进日志，值得留下的不会丢。最多两分钟，之后照常压缩。",
           "on": "开",
           "off": "关"
         },
@@ -11787,7 +12311,7 @@
         "zoneSearch": "搜索时区",
         "zoneNoMatch": "没有匹配的时区。",
         "zoneNow": "那里现在是 {time}。",
-        "hoursTitle": "codeg 看到的作息（最近 {days} 天）",
+        "hoursTitle": "BeeCode 看到的作息（最近 {days} 天）",
         "workday": "工作日",
         "restday": "周末",
         "span": "{start}–{end}",
@@ -11795,9 +12319,9 @@
         "learnedFrom": "根据 {count} 天",
         "stillLearning": "还在学，先用默认值",
         "recordOff": "记录已关：作息用默认值。",
-        "presentNow": "你现在在 codeg 里。",
+        "presentNow": "你现在在 BeeCode 里。",
         "lastActive": "最近一次操作：{time}。",
-        "notSeen": "codeg 启动以来还没看到你的操作。",
+        "notSeen": "BeeCode 启动以来还没看到你的操作。",
         "note": "你此刻在不在仍会实时判断（有焦点的窗口、最近两分钟有操作），用来决定什么时候通知你；这个不会被记下。提醒上的「明天上午」按你一天通常开始的时间。",
         "history": {
           "title": "时光机",
@@ -11817,8 +12341,8 @@
         "save": "保存",
         "cancel": "取消",
         "seen": {
-          "title": "codeg 看到的",
-          "hint": "来自 codeg 里的会话（不含助手自己的），不读会话内容。设为不关注的项目，不会告诉助手，在「需要你」里排在后面。",
+          "title": "BeeCode 看到的",
+          "hint": "来自 BeeCode 里的会话（不含助手自己的），不读会话内容。设为不关注的项目，不会告诉助手，在「需要你」里排在后面。",
           "projects": "项目（最近 7 / 30 天）",
           "noProjects": "还没有项目。",
           "projectCounts": "{recent} / {all} 个会话",
@@ -11858,8 +12382,8 @@
           "hint": "忘掉记下的在场时间和自动降级；项目、agent 和卡片反应从现在起重新算。你自己设的保留。",
           "clearedAt": "上次清空：{when}。",
           "button": "清空…",
-          "confirmTitle": "清空 codeg 学到的？",
-          "confirmBody": "作息回到默认值，等 codeg 重新学（你设的作息保留）；自动降级的提议卡恢复原级。清空后无法恢复。",
+          "confirmTitle": "清空 BeeCode 学到的？",
+          "confirmBody": "作息回到默认值，等 BeeCode 重新学（你设的作息保留）；自动降级的提议卡恢复原级。清空后无法恢复。",
           "cancel": "取消",
           "confirm": "清空"
         }
@@ -11900,7 +12424,7 @@
         "only": "只盯选中的项目",
         "onlyHint": "新加的项目不会自动加入，要盯就在这里勾上。",
         "loading": "正在读你的项目…",
-        "empty": "codeg 里还没有项目。",
+        "empty": "BeeCode 里还没有项目。",
         "openFolder": "打开一个项目文件夹",
         "onForge": "在 {forge} 上",
         "noAccount": "在 {forge} 上，还没连账号",
@@ -12042,7 +12566,7 @@
         "overflow": "上下文满了",
         "rejected": "agent 拒绝了",
         "error": "出错了",
-        "restart": "codeg 重启了",
+        "restart": "BeeCode 重启了",
         "unknown": "意外停止了"
       },
       "requestInputs": "这一回合同时在处理几件事：{list}"
@@ -12076,7 +12600,7 @@
       "fold": "收起",
       "makeRoutine": "设成例程…",
       "note": {
-        "boot": "codeg 重启了",
+        "boot": "BeeCode 重启了",
         "lost": "会话连接断开了",
         "gone": "看板上的任务被删除了"
       },
@@ -12138,7 +12662,7 @@
       "dismissed": "没有采用这个提议",
       "acting": "正在执行…",
       "unknown": "不知道执行了没有",
-      "unknownHint": "执行到一半被打断了，codeg 不知道做成没有；没有自动再做。",
+      "unknownHint": "执行到一半被打断了，BeeCode 不知道做成没有；没有自动再做。",
       "followupOf": "继续「{title}」",
       "intent": {
         "revise": "退回修改",
@@ -12152,7 +12676,7 @@
       "failed": "没能执行：{error}",
       "uncertain": {
         "open": "这一步不知道做成没有",
-        "hint": "发送这条续作时被打断了，codeg 不知道执行者收到没有；没有自动重发。",
+        "hint": "发送这条续作时被打断了，BeeCode 不知道执行者收到没有；没有自动重发。",
         "look": "查看",
         "again": "再发一次",
         "dismiss": "不用",
@@ -12163,8 +12687,8 @@
       },
       "loop": {
         "open": "往来已停下 · 等你处理",
-        "noProgress": "{a} 和 {b} 来回 {count} 条都没有进展，codeg 让它们停下了。",
-        "cycle": "{a} 发给了 {b}，而 {b} 自己也在这条往来上等回信：绕成了一圈，codeg 让它停下了。",
+        "noProgress": "{a} 和 {b} 来回 {count} 条都没有进展，BeeCode 让它们停下了。",
+        "cycle": "{a} 发给了 {b}，而 {b} 自己也在这条往来上等回信：绕成了一圈，BeeCode 让它停下了。",
         "refused": "没发出去的：“{text}”",
         "look": "查看往来",
         "goOn": "让它们继续",
@@ -12377,7 +12901,8 @@
         "hiddenMark": "已隐藏",
         "setUpPrimary": "初始化主助手",
         "filter": "筛选",
-        "showHidden": "显示已隐藏的助手（{count}）"
+        "showHidden": "显示已隐藏的助手（{count}）",
+        "primary": "主助手"
       },
       "choice": {
         "other": "其他",
@@ -12385,7 +12910,7 @@
         "send": "发送",
         "answered": "你选了：{choice}",
         "answeredOwn": "你写了：{text}",
-        "noProjects": "codeg 里还没有打开的项目。",
+        "noProjects": "BeeCode 里还没有打开的项目。",
         "from": {
           "given": "照你说的",
           "other_config": "沿用别的助手干活的配置",
@@ -12433,7 +12958,7 @@
         "messages": "发给它的 {count} 条消息还没回：退回给发信的助手。",
         "listJoiner": "、",
         "dropWorkdir": "一起删掉它的工作目录",
-        "workdirCustom": "这个目录是你选的，codeg 不动它。",
+        "workdirCustom": "这个目录是你选的，BeeCode 不动它。",
         "primaryWorkdirKept": "不勾的话目录留着（记忆和 USER.md 都在里面），重新初始化主助手时接着用。",
         "cancel": "取消",
         "confirm": "删除",
@@ -12640,7 +13165,7 @@
       "openSession": "查看执行会话",
       "stop": "停止",
       "prOpened": "已提 PR",
-      "prNotTracked": "codeg 没在看护它",
+      "prNotTracked": "BeeCode 没在看护它",
       "pastStopping": "已经做完或正在合并，停不了了",
       "alreadyStopped": "已经停了——{who}",
       "changed": "这一项刚有变化，已为你刷新",
@@ -12846,7 +13371,7 @@
         "unfinished": "没处理完",
         "checks": "检查没过 · 没人在修",
         "conflict": "有冲突 · 没人在修",
-        "fix_pending": "codeg 准备修",
+        "fix_pending": "BeeCode 准备修",
         "fixing": "修复中",
         "platform_blocked": "平台还不让合并",
         "merge_queued": "排队合并",
@@ -13032,7 +13557,7 @@
         "heading": "马上帮你做一件事",
         "about": "你的项目我都会帮你留意，有 PR 等你评审会告诉你。",
         "aboutOnly": "你选的项目我都会帮你留意，有 PR 等你评审会告诉你。",
-        "noProjects": "codeg 里还没有项目，打开一个之后我就能帮你留意。",
+        "noProjects": "BeeCode 里还没有项目，打开一个之后我就能帮你留意。",
         "ask": "要不要我现在就去找一件能帮你做的事？",
         "settingsHint": "盯哪些项目，随时可以在设置里改。",
         "settings": "设置",
@@ -13107,11 +13632,11 @@
           },
           "interrupt_retry": {
             "title": "重启打断的活自动重试",
-            "hint": "codeg 停下时正在跑的活，回来后重新开始。"
+            "hint": "BeeCode 停下时正在跑的活，回来后重新开始。"
           },
           "presence": {
             "title": "学你的作息",
-            "hint": "按你在 codeg 里的时间，在合适的时候找你。"
+            "hint": "按你在 BeeCode 里的时间，在合适的时候找你。"
           },
           "auto_accept": {
             "title": "检查并验收派出去的改代码的活",
@@ -13227,15 +13752,15 @@
         "after_acceptance": "PR 有验收之后的新提交",
         "not_accepted": "验收还没有通过",
         "requirement_updated": "验收通过后需求又更新了",
-        "not_delivered": "验收通过的版本不是 codeg 交付到这个 PR 的",
-        "checks_unreadable": "codeg 读不到它的检查",
+        "not_delivered": "验收通过的版本不是 BeeCode 交付到这个 PR 的",
+        "checks_unreadable": "BeeCode 读不到它的检查",
         "checks_partial": "有些检查读不到",
         "checks_running": "检查还在跑",
         "checks_failing": "有检查没通过"
       },
       "notRun": "没有执行：{error}",
       "failed": "平台拒绝了：{error}",
-      "unknown": "平台没有回应：{error}。codeg 不会自己再做一次；再做之前会先去平台上核对。",
+      "unknown": "平台没有回应：{error}。BeeCode 不会自己再做一次；再做之前会先去平台上核对。",
       "reason": "理由：{reason}",
       "approve": "批准",
       "decline": "拒绝",
@@ -13264,7 +13789,7 @@
         "partial": "有些读不到"
       },
       "more": "……还有 {n} 个",
-      "noConflictNote": "这个平台读不到检查，所以 codeg 不说它「可以合并」。",
+      "noConflictNote": "这个平台读不到检查，所以 BeeCode 不说它「可以合并」。",
       "mergeState": "平台的说法：{state}",
       "state": {
         "later": "之后有了变化。",
@@ -13282,17 +13807,17 @@
           "checks": "在这个 PR 上开了新任务去修 —— 第 {n} 次。",
           "conflict": "在这个 PR 上开了新任务把目标分支合进来 —— 第 {n} 次。"
         },
-        "failed": "codeg 没能开始修：{error}",
-        "none": "codeg 没法自己修：{why}",
-        "busy": "这个 PR 上已经有一轮在进行，结束后 codeg 再看。",
+        "failed": "BeeCode 没能开始修：{error}",
+        "none": "BeeCode 没法自己修：{why}",
+        "busy": "这个 PR 上已经有一轮在进行，结束后 BeeCode 再看。",
         "ask": {
           "checks": "要让它的任务去修吗？",
           "conflict": "要让它的任务把目标分支合进来吗？"
         },
         "told": "按你的设置，只告诉你。",
-        "off": "codeg 不自动修（设置里是 0 次）。",
+        "off": "BeeCode 不自动修（设置里是 0 次）。",
         "gaveUpHeading": "修到上限了，还是没过",
-        "gaveUp": "codeg 已经修了 {n} 次，接下来交给你。每次改了什么：",
+        "gaveUp": "BeeCode 已经修了 {n} 次，接下来交给你。每次改了什么：",
         "round": "第 {n} 次",
         "cause": {
           "checks": "检查没过",
@@ -13323,8 +13848,8 @@
         "feedback": "处理评审意见"
       },
       "merge": {
-        "refused": "codeg 没有自动合并：{why}",
-        "unread": "codeg 读不到平台，没能合并：{why}"
+        "refused": "BeeCode 没有自动合并：{why}",
+        "unread": "BeeCode 读不到平台，没能合并：{why}"
       }
     },
     "routines": {
@@ -13394,7 +13919,7 @@
       "editor": {
         "titleNew": "新建例程",
         "titleEdit": "编辑例程",
-        "trialNote": "保存后会立刻试跑一次，之后由 codeg 按时运行。",
+        "trialNote": "保存后会立刻试跑一次，之后由 BeeCode 按时运行。",
         "editNote": "改动从下一次运行起生效。",
         "name": "名称",
         "what": "要做什么",
@@ -13403,7 +13928,7 @@
         "kindBrain": "叫醒助手",
         "kindDispatch": "直接派活",
         "kindBrainHint": "它看完会告诉你；没有值得说的就不出声。",
-        "kindDispatchHint": "codeg 直接按下面的设置派活，不叫醒助手；结果照常回来。",
+        "kindDispatchHint": "BeeCode 直接按下面的设置派活，不叫醒助手；结果照常回来。",
         "mode": "方式",
         "modeTask": "看板任务",
         "modeSession": "项目里的工作会话",
@@ -13574,7 +14099,7 @@
       },
       "prefs": {
         "title": "提议卡",
-        "hint": "codeg 自己留意这些情况（不调模型），发现了就出一张卡，写明依据和下一步。每条都可以单独关掉、改时间。",
+        "hint": "BeeCode 自己留意这些情况（不调模型），发现了就出一张卡，写明依据和下一步。每条都可以单独关掉、改时间。",
         "mutedMark": "在卡上点了「这类别再提」，已关掉。",
         "loweredMark": "你连续 3 次都没用，已不再发通知。",
         "putBack": "改回",
@@ -13599,7 +14124,7 @@
         },
         "pr_review": {
           "title": "PR 等你评审",
-          "hint": "在你盯着的项目里；从 codeg 第一次看到这个请求时算起。"
+          "hint": "在你盯着的项目里；从 BeeCode 第一次看到这个请求时算起。"
         },
         "uncommitted": {
           "title": "改动没提交",
@@ -13642,7 +14167,7 @@
     },
     "brief": {
       "title": "晨报",
-      "byCodeg": "这份由 codeg 按记录写成——助手没能写。",
+      "byCodeg": "这份由 BeeCode 按记录写成——助手没能写。",
       "part": {
         "needs": "需要你",
         "tonight": "昨晚做的",
@@ -13692,7 +14217,7 @@
         "proposals": "提议：{count} 张 · 接受 {taken} · 不用 {dismissed}",
         "undone": "撤销：改动 {changesUndone}/{changes} · 记忆 {memoryUndone}/{memory}",
         "reminders": "提醒：到点 {count} · 完成 {done} · 推迟 {snoozed}",
-        "lowered": "codeg 降了级：{rules}",
+        "lowered": "BeeCode 降了级：{rules}",
         "tokens": "用量：{total} tokens",
         "botTokens": "{total}（自己 {own}，派出的活 {handed}）"
       }
@@ -13783,7 +14308,7 @@
         "stopped": "没开始"
       },
       "hint": {
-        "draft": "点「开始」之前什么都不派；开始后，codeg 按依赖一步步派出。",
+        "draft": "点「开始」之前什么都不派；开始后，BeeCode 按依赖一步步派出。",
         "stopped": "已停止：不再派新的步骤，在跑的照常跑完。",
         "stuck": "卡在第 {seq} 步「{title}」：它失败了，助手也没能接着做下去。不依赖它的步骤照常推进。",
         "stuckCanceled": "第 {seq} 步「{title}」已取消：依赖它的步骤不会开始。"
@@ -14070,7 +14595,7 @@
     "note": {
       "no_verdict": "核查没给出结论。",
       "no_evidence": "核查给了结论却没给证据，按无法判断算。",
-      "restarted": "codeg 重启时打断了它。",
+      "restarted": "BeeCode 重启时打断了它。",
       "stopped": "它被停掉了。",
       "taken_over": "你接手了它的会话。",
       "failed": "它失败了：{error}"
@@ -14092,6 +14617,169 @@
     "untitled": "一个会话",
     "expand": "展开",
     "collapse": "收起"
+  },
+  "SrnAccount": {
+    "name": "SRN",
+    "trigger": {
+      "account": "SRN 账号",
+      "signedOut": "SRN 账号：未登录",
+      "pending": "SRN 账号：等待浏览器授权",
+      "completing": "SRN 账号：正在完成登录",
+      "signedIn": "SRN 账号：{name}",
+      "unreadable": "SRN 账号：无法读取已保存的登录",
+      "unavailable": "SRN 账号：服务暂时无法确认"
+    },
+    "loading": "正在读取登录信息…",
+    "notEnabled": "此服务未开启 SRN 登录",
+    "thisComputer": "这是本机的账号，不是远端工作区的。",
+    "details": "详情",
+    "unknownError": "出错了：{message}",
+    "actions": {
+      "signIn": "登录 SRN",
+      "signingIn": "正在打开浏览器…",
+      "signInAgain": "重新登录",
+      "copyLink": "复制登录链接",
+      "copied": "已复制",
+      "cancel": "取消登录",
+      "checkAgain": "重新确认",
+      "checking": "正在确认…",
+      "tryAgain": "重试",
+      "manageConnections": "管理连接",
+      "openConsole": "打开 SRN 控制台",
+      "signOut": "退出登录",
+      "signingOut": "正在退出…",
+      "goingToSrn": "正在前往 SRN…",
+      "startOver": "重新开始"
+    },
+    "signedOut": {
+      "badge": "未登录"
+    },
+    "pending": {
+      "line": "请在浏览器中继续",
+      "webLine": "登录尚未完成",
+      "completingLine": "正在完成登录…",
+      "openBrowserFailed": "没能打开浏览器。"
+    },
+    "signedIn": {
+      "srn": "SRN {srn}",
+      "unconfirmed": "未能在线确认，仍保持登录。"
+    },
+    "unreadable": {
+      "badge": "无法读取"
+    },
+    "unavailable": {
+      "badge": "暂不可用"
+    },
+    "signOut": {
+      "accountChanged": "登录的账号已经变了，所以没有退出任何账号。",
+      "webSignedOutLocally": "已在这个浏览器中退出，SRN 未确认。"
+    },
+    "errors": {
+      "network": "无法连接 SRN。",
+      "rateLimited": "SRN 要求 BeeCode 等 {seconds} 秒后再试。",
+      "server": "SRN 返回了错误（HTTP {status}）。",
+      "invalidResponse": "SRN 的响应无法使用。",
+      "clientRejected": "SRN 没有登记这个 BeeCode 客户端，或已将它停用。",
+      "exchangeFailed": "登录没能完成，请重新发起。",
+      "accessDenied": "已在浏览器中拒绝连接。",
+      "expired": "浏览器返回前登录已过期，请重新发起。",
+      "accountChanged": "SRN 确认的不是登录的账号，所以没有保存。",
+      "keychainRead": "无法读取钥匙串中保存的登录。",
+      "keychainWrite": "钥匙串没能保存登录，所以登录没有完成。",
+      "keychainDelete": "钥匙串没能删除登录，所以没有退出任何账号。",
+      "keychainCleanup": "一个已结束的登录仍保存在钥匙串中。退出登录即可删除它。",
+      "credentialInvalid": "钥匙串中保存的登录不是这个 BeeCode 能读取的格式。",
+      "revoked": "SRN 已结束这次登录，请重新登录。",
+      "signedOutLocally": "已在本机退出，SRN 未确认。",
+      "alreadySignedIn": "已经登录了，请先退出登录。",
+      "noPendingSignIn": "没有等待浏览器授权的登录。",
+      "openBrowser": "没能打开浏览器。",
+      "loopback": "BeeCode 无法在本机监听浏览器的返回。",
+      "internal": "登录无法开始。",
+      "notEnabled": "这个服务没有开启 SRN 登录。",
+      "originRefused": "登录必须从这个服务自己的地址发起。",
+      "invalidRequest": "无法识别这个请求。",
+      "flowMissing": "浏览器返回时没有带上这次登录的 cookie。请在这个浏览器里重新开始。",
+      "invalidCallback": "登录返回的信息不完整，请重新开始。",
+      "sessionUnreadable": "这个服务读不出你保存的登录，请重新登录。",
+      "keyUnavailable": "服务无法打开它的登录密钥。",
+      "storage": "服务的数据库没有响应。",
+      "signInOnComputer": "请在运行这台 BeeCode 的电脑上登录 SRN。"
+    },
+    "errorsPlain": {
+      "rateLimited": "SRN 要求 BeeCode 稍后再试。",
+      "server": "SRN 返回了错误。"
+    }
+  },
+  "SrnInstanceAccount": {
+    "title": "SpaceRing 账号",
+    "loading": "正在读取登录信息…",
+    "unreadable": "无法读取已保存的登录",
+    "signedOutText": "登录后，这台电脑可以使用 SpaceRing 提供的服务。",
+    "srn": "SRN {srn}",
+    "online": {
+      "confirmed": "已在线确认",
+      "unconfirmed": "未能在线确认（{reason}），仍保持登录",
+      "unconfirmedPlain": "未能在线确认，仍保持登录",
+      "checking": "正在确认…"
+    },
+    "pending": {
+      "desktop": {
+        "title": "请在浏览器中完成登录",
+        "text": "已在系统浏览器打开 SpaceRing 登录页，完成后会自动回到这里。"
+      },
+      "browser": {
+        "title": "请在 SpaceRing 标签页中完成登录",
+        "text": "已在新标签页打开 SpaceRing 登录页，完成后这里会自动更新。"
+      },
+      "completing": "正在完成登录…",
+      "waiting": "等待中"
+    },
+    "features": {
+      "relay": {
+        "title": "托管中继",
+        "text": "在任何网络用手机访问这台电脑，不用公网 IP、不开端口"
+      },
+      "encrypted": {
+        "title": "端到端加密",
+        "text": "连接端到端加密，中继只转发密文"
+      },
+      "regions": {
+        "title": "多地域",
+        "text": "选离你最近的地域，换地域时设备自动跟随"
+      }
+    },
+    "actions": {
+      "signIn": "登录 SpaceRing",
+      "openAgain": "重新打开登录页",
+      "cancel": "取消",
+      "checkAgain": "重新确认",
+      "signOut": "退出登录",
+      "tryAgain": "重试",
+      "console": "SpaceRing 控制台",
+      "more": "账号操作"
+    },
+    "manageOnComputer": {
+      "title": "SpaceRing 账号请在电脑上管理",
+      "text": "登录、退出 SpaceRing 只能在直接打开的 BeeCode 里操作（在运行它的电脑上，或通过直接访问），经中继或远程窗口访问时不可用。"
+    },
+    "readOnly": {
+      "signedOut": "这台电脑未登录 SRN",
+      "pending": "电脑上正在登录",
+      "unreadable": "请在电脑上重新登录",
+      "manageOnComputer": "在电脑上登录或管理"
+    }
+  },
+  "SrnCallback": {
+    "documentTitle": "SpaceRing 登录",
+    "working": "正在完成登录…",
+    "success": "已登录为 {name}",
+    "successHint": "可以关闭这个标签页了。",
+    "declined": "登录已被拒绝。",
+    "invalid": "这个登录链接不完整或已被使用，请从设置中重新开始。",
+    "failed": "登录未能完成。",
+    "backToSettings": "返回设置",
+    "needsAccessToken": "在这个浏览器上完成登录需要这个 BeeCode 的访问令牌。请回到设置重新登录。"
   },
   "UsageLimits": {
     "tabLimits": "额度",
@@ -14216,7 +14904,7 @@
         "description": "仍在开发中的功能，以后的版本可能会调整或移除。",
         "extensions": {
           "title": "扩展",
-          "description": "安装扩展，为 Codeg 增加面板、命令、钩子和智能体工具。默认开启；关闭后所有扩展都会停止。"
+          "description": "安装扩展，为 BeeCode 增加面板、命令、钩子和智能体工具。默认开启；关闭后所有扩展都会停止。"
         },
         "saveFailed": "设置没有保存"
       },
@@ -14225,7 +14913,7 @@
       },
       "panel": {
         "unavailable": "这个面板现在不可用。",
-        "needsNewerCodeg": "这个面板需要更新版本的 Codeg。"
+        "needsNewerCodeg": "这个面板需要更新版本的 BeeCode。"
       }
     },
     "FR": {
@@ -14238,14 +14926,14 @@
         "description": "在 Windows 上，桌面窗口暂时无法为远端工作区显示这个扩展面板。请在浏览器里打开此工作区来使用它。"
       },
       "stalled": {
-        "title": "此面板还没有连上 Codeg",
-        "description": "它的页面在 {seconds} 秒内没有打开与 Codeg 的连接。不使用这个连接的面板可以忽略此提示。",
-        "proxyHint": "如果 Codeg 前面有认证代理（例如 Cloudflare Access），代理可能拦下了面板的文件。请让代理对 {path} 的 GET 请求免登录放行：每个请求都带着自己的短期访问令牌，响应也是沙箱化的。",
+        "title": "此面板还没有连上 BeeCode",
+        "description": "它的页面在 {seconds} 秒内没有打开与 BeeCode 的连接。不使用这个连接的面板可以忽略此提示。",
+        "proxyHint": "如果 BeeCode 前面有认证代理（例如 Cloudflare Access），代理可能拦下了面板的文件。请让代理对 {path} 的 GET 请求免登录放行：每个请求都带着自己的短期访问令牌，响应也是沙箱化的。",
         "dismiss": "关闭提示"
       },
       "openUrl": {
         "title": "打开这个链接？",
-        "description": "{name} 想在 Codeg 之外打开这个地址：",
+        "description": "{name} 想在 BeeCode 之外打开这个地址：",
         "always": "总是允许打开 {origin}",
         "open": "打开",
         "cancel": "取消",
@@ -14285,7 +14973,7 @@
         "pick": "选一个扩展查看详情",
         "loadFailed": "读取扩展列表失败。",
         "refreshFailed": "重新读取扩展列表失败：{message}",
-        "unsupported": "这个 Codeg 后端还不支持扩展，更新后才能使用。",
+        "unsupported": "这个 BeeCode 后端还不支持扩展，更新后才能使用。",
         "retry": "重试"
       },
       "row": {
@@ -14323,14 +15011,14 @@
         "approvalWithdrawn": "官方已撤回批准",
         "consentMismatch": "权限与官方登记的不一致",
         "advisory": "官方建议停用此修订（公告 {id}）",
-        "shownOnly": "仅作提示：Codeg 不会因此停用它"
+        "shownOnly": "仅作提示：BeeCode 不会因此停用它"
       },
       "status": {
         "pendingCleanup": "正在清理…",
         "switching": "正在切换…",
         "switchingTo": "正在更新到 {version}…",
         "stopping": "正在停止…",
-        "needsNewerCodeg": "需要 Codeg {required}",
+        "needsNewerCodeg": "需要 BeeCode {required}",
         "unsupportedPlatform": "不支持这个平台",
         "pausedForDevLink": "已暂停 · 本地开发链接中",
         "disabled": "已停用",
@@ -14396,7 +15084,7 @@
         "sessionOpen": "会话打开之前：可以启用、停用它的 MCP，追加指令",
         "prompt": "提示词发出之前：可以改写、追加或拦下提示词，包括你亲手输入的",
         "permission": "权限请求：可以替你允许或拒绝 agent 的操作",
-        "hostTool": "写文件、开终端之前：可以拦下 Codeg 代 agent 执行的操作",
+        "hostTool": "写文件、开终端之前：可以拦下 BeeCode 代 agent 执行的操作",
         "worktreeCreate": "创建工作树之前：可以换个位置或拦下",
         "workspaceOpen": "打开文件夹之前：可以换个路径或拦下",
         "conversationCreate": "新建会话之前：可以给它起标题"
@@ -14540,7 +15228,7 @@
           "title": "支持的写法",
           "npm": "npm:@scope/pkg、npm:@scope/pkg@1.2.3、npm:pkg@next，不带前缀的包名也认",
           "github": "github:owner/repo[/子目录][#ref]，或粘贴 https://github.com/owner/repo/tree/…",
-          "dir": "Codeg 后端那台机器上的绝对路径，会复制成快照",
+          "dir": "BeeCode 后端那台机器上的绝对路径，会复制成快照",
           "archive": "https://…/x.zip 或 .tgz（http 也可以），可带 #sha256=…"
         }
       },
@@ -14570,7 +15258,7 @@
         "agreeAgain": "需要你重新同意：权限或代码有变化。不同意就保持现在的版本。",
         "runsCode": {
           "title": "会运行代码。",
-          "body": "它在 Codeg 后端那台机器上以你的身份运行进程。Codeg 只按下面的范围响应它的调用，但这不是隔离：它的进程能访问你能访问的文件。请只安装你信任的来源。"
+          "body": "它在 BeeCode 后端那台机器上以你的身份运行进程。BeeCode 只按下面的范围响应它的调用，但这不是隔离：它的进程能访问你能访问的文件。请只安装你信任的来源。"
         },
         "attention": "需要留意",
         "changes": "权限变化",
@@ -14601,10 +15289,13 @@
       },
       "settings": {
         "autoAnswer": "自动应答权限",
-        "autoAnswerHint": "允许这个扩展替你应答 agent 的权限请求（钩子和 permissions/respond 都算）。关掉后它的决定一律不生效，请求照常交给你。由 Codeg 提供。",
+        "autoAnswerHint": "允许这个扩展替你应答 agent 的权限请求（钩子和 permissions/respond 都算）。关掉后它的决定一律不生效，请求照常交给你。由 BeeCode 提供。",
         "autoAnswerFailed": "更改自动应答权限失败",
+        "keepPages": "允许页面后台挂起",
+        "keepPagesHint": "切换到其他页面后，这个扩展的页面仍保持打开，回来时和离开时一样；它们会继续运行并占用内存。关掉后，离开页面就立即关闭，回来时重新加载。",
+        "keepPagesFailed": "更改页面后台挂起失败",
         "noOtherSettings": "没有其他设置项。",
-        "fromCodeg": "由 Codeg 提供"
+        "fromCodeg": "由 BeeCode 提供"
       },
       "logs": {
         "runtimeWithPid": "{runtime} · pid {pid}",
@@ -14620,7 +15311,7 @@
         "empty": "还没有日志。",
         "gap": "这些行之前有一部分被丢弃了：只保留最近的行。",
         "failed": "读取日志失败。",
-        "retention": "内存里保留最近 500 行（256 KB），同时写进 Codeg 日志。"
+        "retention": "内存里保留最近 500 行（256 KB），同时写进 BeeCode 日志。"
       },
       "sources": {
         "title": "扩展来源",
@@ -14657,7 +15348,7 @@
           "clearToken": "清除",
           "saveToken": "保存",
           "tokenFailed": "更改令牌失败",
-          "hint": "换成镜像时可能缺版本，取不到请换回官方源。令牌存在 Codeg 自己的密钥库，不放进扩展的密钥空间。"
+          "hint": "换成镜像时可能缺版本，取不到请换回官方源。令牌存在 BeeCode 自己的密钥库，不放进扩展的密钥空间。"
         },
         "github": {
           "title": "GitHub",
@@ -14676,7 +15367,7 @@
         "placeholder": "/path/to/my-extension",
         "browse": "选择文件夹",
         "localHint": "这台电脑上的文件夹。",
-        "serverHint": "Codeg 后端那台机器上的路径。",
+        "serverHint": "BeeCode 后端那台机器上的路径。",
         "explain": "加载文件夹就会运行里面的代码。文件一变就重启进程、刷新面板，改代码不用重新确认；权限有变化会再问你。",
         "next": "继续",
         "reading": "正在读取这个文件夹要求的权限…",
@@ -14709,13 +15400,13 @@
         "noMatch": "这个索引里没有扩展匹配搜索。",
         "loadFailed": "读取这个索引失败。",
         "switchOff": "在 设置 › 通用 里打开「实验性：扩展」后才能安装扩展。",
-        "catalogOff": "这个 Codeg 上只关闭了官方扩展中心。索引、npm、GitHub、链接或本机目录里的扩展仍可安装。",
+        "catalogOff": "这个 BeeCode 上只关闭了官方扩展中心。索引、npm、GitHub、链接或本机目录里的扩展仍可安装。",
         "searchLabel": "在这个索引里搜索",
         "searchPlaceholder": "搜索这个索引里的扩展",
         "manage": "管理"
       },
       "channel": {
-        "official": "Codeg 官方扩展中心",
+        "official": "BeeCode 官方扩展中心",
         "npm": "npm",
         "github": "GitHub",
         "directory": "本机文件夹",
@@ -14736,7 +15427,7 @@
         "unknown": "未知",
         "disabled": "已停用",
         "needsSettings": "待设置",
-        "needsNewerCodeg": "需更新 Codeg",
+        "needsNewerCodeg": "需更新 BeeCode",
         "unsupported": "不支持",
         "paused": "已暂停",
         "cleaning": "清理中",
@@ -14874,14 +15565,14 @@
       "empty": "暂时没有内容。",
       "problem": {
         "title": "这个面板无法显示",
-        "invalid": "它的布局不是 Codeg 能绘制的格式。",
-        "invalidElement": "它的布局不是 Codeg 能绘制的格式：元素“{element}”格式不对，或引用了不存在的元素。",
+        "invalid": "它的布局不是 BeeCode 能绘制的格式。",
+        "invalidElement": "它的布局不是 BeeCode 能绘制的格式：元素“{element}”格式不对，或引用了不存在的元素。",
         "forbidden": "它触及了受保护的属性：{path}",
         "cycle": "它的元素互相包含，形成了循环。",
         "tooManyElements": "它的元素超过了 {max} 个。",
         "overBudget": "绘制它的工作量太大（上限为 {max} 步）。",
         "crashed": "它运行出错，已停止。",
-        "loadFailed": "面板的代码没能加载。如果 Codeg 刚刚更新过，请重新加载窗口。",
+        "loadFailed": "面板的代码没能加载。如果 BeeCode 刚刚更新过，请重新加载窗口。",
         "retry": "重试",
         "reload": "重新加载窗口"
       },
@@ -14917,8 +15608,8 @@
       },
       "darkOnly": "仅深色",
       "lightOnly": "仅浅色",
-      "darkOnlyHint": "「{title}」只有深色样式，浅色模式下使用 Codeg 默认配色。",
-      "lightOnlyHint": "「{title}」只有浅色样式，深色模式下使用 Codeg 默认配色。",
+      "darkOnlyHint": "「{title}」只有深色样式，浅色模式下使用 BeeCode 默认配色。",
+      "lightOnlyHint": "「{title}」只有浅色样式，深色模式下使用 BeeCode 默认配色。",
       "switchToDark": "切换到深色模式",
       "switchToLight": "切换到浅色模式"
     },
@@ -14979,11 +15670,11 @@
     "B5": {
       "openWith": "打开方式",
       "openedWith": "打开方式：{viewer}",
-      "codegView": "Codeg 编辑器",
+      "codegView": "BeeCode 编辑器",
       "fromExtension": "来自扩展 {name}",
       "loading": "正在加载文件…",
-      "unavailable": "此查看器暂时不可用。选择 Codeg 编辑器可以继续编辑这个文件。",
-      "loadFailed": "Codeg 无法读取或保存这个文件，查看器无法显示它。选择 Codeg 编辑器查看原因。"
+      "unavailable": "此查看器暂时不可用。选择 BeeCode 编辑器可以继续编辑这个文件。",
+      "loadFailed": "BeeCode 无法读取或保存这个文件，查看器无法显示它。选择 BeeCode 编辑器查看原因。"
     },
     "B6": {
       "fromExtension": "来自扩展 {name}",
@@ -15006,11 +15697,368 @@
     "SK": {
       "authoringSkill": {
         "name": "编写扩展",
-        "description": "教智能体用 SDK 编写 Codeg 扩展，再用 codeg-cli 检查和加载。",
+        "description": "教智能体用 SDK 编写 BeeCode 扩展，再用 codeg-cli 检查和加载。",
         "usage": "输入 /codeg-extension-authoring 加上扩展要做的事，例如 /codeg-extension-authoring 在状态栏显示今天拦截了几条命令；Codex 用 $codeg-extension-authoring。智能体会用 codeg-cli extension validate 检查，用 codeg-cli extension dev 加载，后者需要打开「命令行访问」。启用后新建的会话里才有这个技能。",
-        "nameTaken": "你有一项名为 codeg-extension-authoring 的技能挡着。在 技能 › Codeg 管理的 中把它改名后，才能使用内置的这一项。"
+        "nameTaken": "你有一项名为 codeg-extension-authoring 的技能挡着。在 技能 › BeeCode 管理的 中把它改名后，才能使用内置的这一项。"
       }
     },
     "W1": {}
+  },
+  "NativeShell": {
+    "saveFailed": "无法保存文件：{message}"
+  },
+  "Mobile": {
+    "tabs": {
+      "conversations": "会话",
+      "assistant": "助手",
+      "tasks": "任务",
+      "settings": "设置"
+    },
+    "tabBar": "主导航",
+    "back": "返回",
+    "linkNotFound": "未找到链接指向的会话",
+    "offer": {
+      "text": "在触屏设备上？移动版界面更顺手。",
+      "switch": "切换",
+      "dismiss": "关闭"
+    },
+    "conversations": {
+      "groups": {
+        "needs_you": "需要你处理",
+        "running": "运行中",
+        "pinned": "置顶",
+        "unread": "有新结果",
+        "recent": "最近"
+      },
+      "empty": "这里还没有会话",
+      "loadFailed": "会话加载失败",
+      "retry": "重试",
+      "untitled": "未命名会话",
+      "unread": "未读",
+      "open": "打开",
+      "markRead": "标为已读",
+      "markReadFailed": "标为已读失败",
+      "delete": "删除",
+      "deleteTitle": "删除这个会话？",
+      "deleteText": "会话及其消息将被删除。",
+      "deleteFailed": "删除会话失败",
+      "cancel": "取消",
+      "emptyFiltered": "这个筛选下没有会话",
+      "markAllRead": "全部已读"
+    },
+    "conversation": {
+      "newTitle": "新会话",
+      "untitled": "未命名会话",
+      "chat": "对话",
+      "files": "文件与改动",
+      "more": "更多操作",
+      "newConversation": "新建会话",
+      "rename": "重命名",
+      "renameTitle": "重命名会话",
+      "renameFailed": "重命名会话失败",
+      "save": "保存",
+      "cancel": "取消",
+      "pin": "置顶",
+      "unpin": "取消置顶",
+      "delete": "删除",
+      "deleteTitle": "删除这个会话？",
+      "deleteText": "会话及其消息将被删除。",
+      "deleteFailed": "删除会话失败",
+      "notFound": "这个会话已经不存在了",
+      "folderNotFound": "工作区里没有这个文件夹",
+      "terminal": "终端"
+    },
+    "files": {
+      "title": "文件与改动",
+      "close": "关闭"
+    },
+    "me": {
+      "machine": "电脑",
+      "thisMachine": "这台机器",
+      "current": "当前",
+      "addMachine": "添加其它机器",
+      "addMachineHint": "在这里切换你的多台电脑",
+      "switchMachine": "切换电脑",
+      "switchMachineHint": "打开你的其它电脑，或添加一台",
+      "comingSoon": "即将推出",
+      "workbench": "工作台",
+      "extensions": "扩展",
+      "status": "服务状态",
+      "projects": "项目",
+      "system": "系统",
+      "agentsModels": "智能体与模型",
+      "preferences": "偏好"
+    },
+    "newConversation": "新会话",
+    "row": {
+      "needs": {
+        "permission": "待批准",
+        "question": "待回答",
+        "plan": "待确认计划",
+        "other": "待处理"
+      },
+      "cancelled": "已取消"
+    },
+    "filter": {
+      "title": "筛选",
+      "tags": "标签",
+      "scope": "范围",
+      "all": "全部会话",
+      "chatHint": "不绑定项目",
+      "count": "{count} 个",
+      "branchWithWorktrees": "{branch} +{count} 工作树",
+      "ungrouped": "未分组"
+    },
+    "tasks": {
+      "modes": {
+        "todo": "待办",
+        "prs": "Pull Request",
+        "issues": "Issues"
+      },
+      "switchTo": "显示",
+      "closeMenu": "关闭菜单"
+    },
+    "split": {
+      "showList": "显示列表",
+      "hideList": "隐藏列表",
+      "emptyConversations": "选择一个会话",
+      "emptyConversationsHint": "从列表中选一个，或者新建会话。",
+      "emptyAssistant": "选择一个助手",
+      "emptyAssistantHint": "从列表中选一个助手开始对话。",
+      "emptySettings": "选择一个页面",
+      "emptySettingsHint": "从列表中选一个页面，在这里打开。"
+    }
+  },
+  "MobileAgentSettings": {
+    "editOrder": "编辑顺序",
+    "done": "完成",
+    "chooseAgent": "选择一个智能体查看详情。"
+  },
+  "Voice": {
+    "button": {
+      "start": "语音输入",
+      "startWithShortcut": "语音输入（{shortcut}）",
+      "unavailable": "语音输入不可用：{reason}"
+    },
+    "bar": {
+      "label": "语音输入",
+      "discard": "放弃",
+      "finish": "完成",
+      "starting": "正在打开麦克风…",
+      "listening": "正在听…",
+      "transcribing": "正在识别…",
+      "polishing": "正在润色…",
+      "skipPolish": "跳过",
+      "cancel": "取消",
+      "retry": "重试",
+      "dismiss": "关闭",
+      "elapsed": "已录 {time}",
+      "sendPending": "转成文字后自动发送",
+      "liveText": "目前听到的内容"
+    },
+    "announce": {
+      "recording": "正在录音",
+      "transcribing": "正在识别",
+      "polishing": "正在润色",
+      "inserted": "文字已插入",
+      "discarded": "录音已放弃"
+    },
+    "setup": {
+      "title": "设置语音输入",
+      "description": "选择用什么把语音转成文字，之后可以在设置中更改。",
+      "local": "本机",
+      "localServer": "服务器",
+      "localHint": "录音只留在本机。{model}，需下载 {size}。",
+      "localServerHint": "录音只会发送到你的 BeeCode 服务器。{model}，需下载 {size}。",
+      "localReady": "{model} 已就绪。",
+      "localMissing": "当前安装的 BeeCode 不带语音引擎。",
+      "recommended": "推荐",
+      "download": "下载",
+      "downloading": "正在下载 {received} / {total}",
+      "verifying": "正在校验下载的文件…",
+      "cancelDownload": "取消",
+      "retryDownload": "重试",
+      "useIt": "使用",
+      "cloud": "云端",
+      "cloudHint": "录音会发送给你选择的模型供应商。",
+      "cloudSetUp": "去设置",
+      "ready": "语音输入已就绪，按麦克风按钮即可开始。",
+      "openSettings": "语音设置"
+    },
+    "toasts": {
+      "silent": "没有听到声音，请检查是否选对了麦克风。",
+      "micFellBack": "「{name}」未连接，正在使用「{current}」。",
+      "interrupted": "麦克风被中断，已录下的内容已转成文字插入。",
+      "cutShort": "有一部分录音没能识别，请核对文字。",
+      "maxLength": "录音满 10 分钟，已停止。",
+      "silenceStopped": "一段时间没有听到声音，已停止录音。",
+      "notSent": "文字已插入，但没有发送。",
+      "polishTimedOut": "润色用时过长，已插入识别出的原文。",
+      "polishFailed": "润色失败，已插入识别出的原文。",
+      "savedToDraft": "语音输入的文字已加入原输入框的草稿。",
+      "composerGone": "输入框已不在，这是你刚才说的内容：",
+      "copy": "复制",
+      "copied": "已复制",
+      "openSettings": "设置",
+      "openMicSettings": "打开系统设置"
+    },
+    "errors": {
+      "not_configured": "还没有设置语音输入。",
+      "engine_missing": "当前安装的 BeeCode 不带语音引擎。请改用云端服务，或更新 BeeCode。",
+      "engine_missing_dev": "这个开发版没有语音引擎。",
+      "model_missing": "还没有下载语音模型。",
+      "model_in_use": "模型正在使用中，请稍后重试。",
+      "out_of_memory": "空闲内存不够运行这个模型，请换一个更小的模型或改用云端服务。",
+      "engine_failed": "语音引擎停止工作了。请重试，或换一个模型。",
+      "timed_out": "识别用时过长。",
+      "session_gone": "服务器上的这段录音已丢失，请重试。",
+      "now_cloud": "语音识别已改为云端，这段录音没有发送。重试会把它发送到云端。",
+      "audio_incomplete": "有一部分录音没有传到，请重试。",
+      "audio_too_long": "录音太长。",
+      "unauthorized": "供应商不接受这个 API Key。",
+      "forbidden": "供应商拒绝了请求：额度已用完，或这个 Key 无权使用该模型。",
+      "cloud_not_found": "供应商没有这个地址或模型。",
+      "rate_limited": "供应商收到的请求过多，请稍后重试。",
+      "audio_too_large": "录音太大，超出了供应商的限制。",
+      "cloud_rejected": "供应商无法处理这个请求。",
+      "network": "无法连接，请检查网络后重试。",
+      "disk_full": "磁盘空间不足。",
+      "checksum_mismatch": "下载的文件已损坏，请重试。",
+      "cancelled": "已取消。",
+      "polish_not_configured": "请先选择用于润色的智能体。",
+      "polish_failed": "润色失败。",
+      "internal": "语音输入失败，详情请查看日志。",
+      "mic_insecure": "浏览器不允许普通 http 页面使用麦克风。请通过 HTTPS、中继或手机 App 打开 BeeCode。",
+      "mic_unsupported": "这个浏览器不支持录音。",
+      "mic_app_outdated": "请更新 BeeCode App 后再使用麦克风。",
+      "mic_denied": "BeeCode 没有麦克风权限，请在系统设置或浏览器设置中允许。",
+      "mic_missing": "没有找到麦克风。",
+      "mic_busy": "无法打开麦克风，可能正被其他程序占用。",
+      "mic_silent": "没有听到声音。"
+    }
+  },
+  "VoiceSettings": {
+    "sectionTitle": "语音输入",
+    "sectionDescription": "在会话、助手、任务和自动化的输入框里用说话代替打字。",
+    "loadFailed": "无法读取语音设置。",
+    "saveFailed": "无法保存语音设置。",
+    "retry": "重试",
+    "remoteWindow": "语音输入在这台电脑上运行，不在远端工作区。这里是这台电脑的设置。",
+    "remoteLimited": "云端供应商和润色用的智能体，请在这台电脑自己的工作区的设置窗口中选择。",
+    "engine": {
+      "enable": "启用语音输入",
+      "enableHint": "在输入框里显示麦克风按钮，用说话代替打字。",
+      "title": "识别方式",
+      "description": "用什么把语音转成文字。",
+      "local": "本机",
+      "localServer": "服务器",
+      "localHint": "录音不会离开本机。",
+      "localServerHint": "录音只会发送到你的 BeeCode 服务器。",
+      "cloud": "云端",
+      "cloudHint": "录音会发送给模型供应商。"
+    },
+    "local": {
+      "title": "语音模型",
+      "engineMissing": "当前安装的 BeeCode 不带语音引擎。",
+      "engineMissingDev": "这个开发版没有语音引擎，请用「pnpm tauri:prepare-sidecars --speech」构建。",
+      "recommended": "推荐",
+      "nanoHint": "综合首选：准确、快速，BeeCode 支持的界面语言都能识别。",
+      "qwenHint": "识别中文和中英混说更准，听写时就能用上你的词表。有显卡时效果最好。",
+      "senseHint": "体积最小、最省内存，适合中文、英文和日文。",
+      "size": "{size}",
+      "languages": "{count, plural, other {# 种语言}}",
+      "knowsTerms": "支持词表",
+      "license": "许可证：{license}",
+      "source": "来源",
+      "download": "下载",
+      "downloading": "{received} / {total}",
+      "verifying": "正在校验…",
+      "cancel": "取消",
+      "retry": "重试",
+      "use": "使用",
+      "inUse": "使用中",
+      "delete": "删除",
+      "deleteTitle": "删除 {model}？",
+      "deleteDescription": "将释放 {size} 空间，之后随时可以重新下载。",
+      "gpu": "显卡加速",
+      "gpuHint": "有显卡时用显卡识别。如果识别失败或出现乱码，请关闭。",
+      "runningOn": "运行于：{backend}",
+      "idle": "闲置多久后释放内存",
+      "idleHint": "下次录音时会重新加载模型。",
+      "idleMinutes": "{count, plural, other {# 分钟}}",
+      "idleNever": "从不"
+    },
+    "cloud": {
+      "title": "云端服务",
+      "provider": "模型供应商",
+      "providerPlaceholder": "选择供应商",
+      "providerHint": "使用它的 OpenAI 兼容地址和密钥。",
+      "noProviders": "目前没有带 OpenAI 兼容地址的模型供应商。",
+      "manageProviders": "管理供应商",
+      "model": "模型",
+      "modelPlaceholder": "gpt-4o-mini-transcribe",
+      "sentTo": "录音会发送到 {host}。",
+      "test": "测试",
+      "testing": "正在测试…",
+      "testOk": "可以使用。识别结果：「{text}」",
+      "testEmpty": "服务有响应，但没有识别出内容。"
+    },
+    "text": {
+      "title": "文字",
+      "language": "你说的语言",
+      "languageHint": "一般用自动即可。如果经常判断错，再指定一种。",
+      "languageAuto": "自动",
+      "removeFillers": "去掉语气词",
+      "removeFillersHint": "去掉「嗯」「呃」之类的词。",
+      "terms": "词表",
+      "termsHint": "每行一个词。可在「=」后面写上它常被听错成什么，用逗号分隔：worktree = word tree, work tree",
+      "termsPlaceholder": "worktree = word tree",
+      "termsTooMany": "最多保留 {count} 个词。",
+      "termsTooLong": "「{word}」超过 {count} 个字符，会被截断。",
+      "termsTooManyHeard": "「{word}」最多保留 {count} 种误听写法。"
+    },
+    "polish": {
+      "title": "用智能体润色",
+      "description": "插入文字前，由智能体修正标点、数字和口头改口的地方。会多花几秒，并消耗该智能体的额度。",
+      "enabled": "润色语音输入的文字",
+      "agent": "智能体和模型",
+      "agentHint": "建议选小而快的模型。",
+      "instructions": "补充要求",
+      "instructionsPlaceholder": "版本号用数字书写。",
+      "consentTitle": "把语音输入的文字发送给 {agent}？",
+      "consentDescription": "识别出的文字，以及输入框中它前后各最多 500 个字符，会发送给 {agent}（{model}）。录音不会发送。",
+      "consentDefaultModel": "默认模型",
+      "consentAccept": "开启",
+      "consentCancel": "取消"
+    },
+    "microphone": {
+      "title": "麦克风和快捷键",
+      "deviceNote": "只对当前设备生效。",
+      "device": "麦克风",
+      "deviceDefault": "系统默认",
+      "deviceMissing": "{name}（未连接）",
+      "allow": "允许使用麦克风",
+      "openSystemSettings": "打开系统设置",
+      "shortcutMode": "快捷键",
+      "shortcutModeAuto": "自动",
+      "shortcutModeAutoHint": "按住说话，或按一下开始、再按一下结束。",
+      "shortcutModeHold": "按住说话",
+      "shortcutModeToggle": "按一下开始，再按结束",
+      "changeShortcut": "更改快捷键"
+    },
+    "tryIt": {
+      "title": "试一试",
+      "description": "录一段不超过 10 秒的话，看看每一步的结果。",
+      "record": "录音",
+      "stop": "停止",
+      "recording": "正在录音… {seconds} 秒",
+      "playback": "录音",
+      "recognized": "识别结果",
+      "cleaned": "文字规则处理后",
+      "polished": "润色后",
+      "polishOff": "未开启润色。",
+      "took": "{seconds} 秒",
+      "nothing": "没有识别出内容。"
+    }
   }
 }

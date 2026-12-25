@@ -26,7 +26,7 @@ const spies = vi.hoisted(() => ({
   openChatModeTab: vi.fn(),
   setRoute: vi.fn(),
   openConversations: vi.fn(),
-  // The list's imperative handle, driven by the header buttons.
+  // The list's imperative handle, driven by the list tools.
   scrollToActive: vi.fn(),
   expandAll: vi.fn(),
   collapseAll: vi.fn(),
@@ -56,13 +56,16 @@ const mockState = vi.hoisted(() => ({
   personalAgentNeedsOwner: false as boolean,
   personalAgentUnseen: 0 as number,
   roster: null as unknown[] | null,
+  // The narrow layout, where the sidebar is a Drawer.
+  isMobile: false,
 }))
 
 // The conversation list is irrelevant here — stub it so the test exercises only
-// the sidebar's header + fixed nav region. The stub still fulfils the imperative
-// handle (React 19 hands `ref` to a function component as a plain prop, which is
-// how the real component takes it), so the header buttons that drive the list
-// are asserted against real calls instead of clicking into a null ref.
+// the sidebar's header + fixed nav region + list tools. The stub still fulfils
+// the imperative handle (React 19 hands `ref` to a function component as a
+// plain prop, which is how the real component takes it), so the tool buttons
+// that drive the list are asserted against real calls instead of clicking into
+// a null ref.
 vi.mock("@/components/conversations/sidebar-conversation-list", async () => {
   const { useImperativeHandle } = await import("react")
   return {
@@ -162,21 +165,8 @@ vi.mock("@/hooks/use-shortcut-settings", () => ({
     shortcuts: { toggle_search: "mod+k", new_conversation: "mod+t" },
   }),
 }))
-vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }))
-vi.mock("@/hooks/use-remote-workspace-connections", () => ({
-  useRemoteWorkspaceConnections: () => ({
-    desktop: mockState.remoteDesktop,
-    connections: mockState.remoteConnections,
-    refresh: spies.refreshRemote,
-    open: spies.openRemote,
-  }),
-}))
-vi.mock("@/lib/browser/use-browser-capabilities", () => ({
-  useBrowserCapabilities: () => ({ available: mockState.browserAvailable }),
-}))
-vi.mock("./remote-workspace-manage-dialog", () => ({
-  RemoteWorkspaceManageDialog: ({ open }: { open: boolean }) =>
-    open ? <div>REMOTE-MANAGE-DIALOG</div> : null,
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => mockState.isMobile,
 }))
 vi.mock("@/hooks/use-appearance", () => ({
   useZoomLevel: () => ({ zoomLevel: 100, setZoomLevel: () => {} }),
@@ -726,7 +716,7 @@ describe("Sidebar — Expand / collapse all groups", () => {
     mockState.activeFolder = { id: 7, path: "/x" }
   })
 
-  it("is an icon-only header button on desktop, no longer a menu row", async () => {
+  it("is an icon-only list tool, no longer a menu row", async () => {
     const user = userEvent.setup()
     renderSidebar()
 
@@ -742,11 +732,11 @@ describe("Sidebar — Expand / collapse all groups", () => {
     await user.keyboard("{Escape}")
   })
 
-  it("drives the list from the header in one click, and flips direction", async () => {
+  it("drives the list in one click, and flips direction", async () => {
     const user = userEvent.setup()
     renderSidebar()
 
-    // One click, from the header — it used to cost a trip through the menu.
+    // One click — it used to cost a trip through the menu.
     await user.click(
       screen.getByRole("button", { name: "Collapse All Groups" })
     )
@@ -759,6 +749,72 @@ describe("Sidebar — Expand / collapse all groups", () => {
     expect(
       screen.getByRole("button", { name: "Collapse All Groups" })
     ).toBeTruthy()
+  })
+})
+
+describe("Sidebar — List tools placement", () => {
+  const TOOL_NAMES = [
+    "Locate Active Conversation",
+    "Collapse All Groups",
+    "View options",
+  ]
+  // The aside's first child: the h-10 header row.
+  const headerOf = (container: HTMLElement) =>
+    container.querySelector("aside")!.firstElementChild as HTMLElement
+
+  beforeEach(() => {
+    localStorage.clear()
+    spies.scrollToActive.mockClear()
+    mockState.activeFolder = { id: 7, path: "/x" }
+    mockState.isMobile = false
+  })
+  afterEach(() => {
+    mockState.isMobile = false
+  })
+
+  it("sits in the header on desktop, after the window-chrome reserve", () => {
+    const { container } = renderSidebar()
+    const header = headerOf(container)
+    for (const name of TOOL_NAMES) {
+      expect(within(header).getByRole("button", { name })).toBeTruthy()
+    }
+  })
+
+  it("sits in a tab seated on the island on desktop, always shown", () => {
+    const { container } = renderSidebar()
+    const tools = container.querySelector("[data-sidebar-list-tools]")!
+    expect(tools.className).not.toContain("opacity-0")
+    // A tab, like the conversation tabs beside it, on the canvas strip that
+    // overlaps the sidebar's island.
+    const tab = tools.closest("[data-island-tab]")
+    expect(tab).not.toBeNull()
+    expect(tab!.closest(".island-strip")).toBe(headerOf(container))
+    expect(tab!.closest("[data-island]")).toBeNull()
+  })
+
+  it("locates the active conversation in the list", async () => {
+    renderSidebar()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Locate Active Conversation" })
+    )
+    expect(spies.scrollToActive).toHaveBeenCalledTimes(1)
+  })
+
+  it("sits in the drawer's header on narrow screens, beside the title", () => {
+    mockState.isMobile = true
+    const { container } = renderSidebar()
+    // The drawer has no islands: the tools sit in its header as they are.
+    expect(
+      container
+        .querySelector("[data-sidebar-list-tools]")!
+        .closest("[data-island-tab]")
+    ).toBeNull()
+
+    const header = headerOf(container)
+    expect(within(header).getByText("Conversations")).toBeTruthy()
+    for (const name of TOOL_NAMES) {
+      expect(within(header).getByRole("button", { name })).toBeTruthy()
+    }
   })
 })
 

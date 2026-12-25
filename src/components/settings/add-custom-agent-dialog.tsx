@@ -220,7 +220,7 @@ function RegistryEntryIcon({ iconUrl }: { iconUrl: string | null }) {
       alt=""
       aria-hidden
       onError={() => setFailed(true)}
-      className="h-4 w-4 mt-0.5 shrink-0 rounded-[3px] object-contain dark:invert"
+      className="h-4 w-4 mt-0.5 shrink-0 rounded-[calc(var(--radius)*0.3)] object-contain dark:invert"
     />
   )
 }

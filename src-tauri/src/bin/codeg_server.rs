@@ -428,6 +428,7 @@ async fn async_main(
         )
     };
     let state = Arc::new(AppState {
+        voice: codeg_lib::voice::VoiceService::new(db.conn.clone(), emitter.clone()),
         db,
         connection_manager,
         terminal_manager,
@@ -457,7 +458,16 @@ async fn async_main(
         cli_access,
         extensions_switch: extensions_switch.clone(),
         extensions,
+        direct_pairing: codeg_lib::web::direct_pairing::DirectPairing::global().clone(),
+        relay_runtime: std::sync::OnceLock::new(),
     });
+
+    // Broadcast every turn's end, so each client sees the conversation turn
+    // unread (mirrors lib.rs setup).
+    codeg_lib::commands::conversations::install_turn_end_broadcast(
+        state.emitter.clone(),
+        state.db.conn.clone(),
+    );
     state
         .connection_manager
         .install_chat_channel(state.chat_channel_manager.clone_ref());
@@ -465,6 +475,11 @@ async fn async_main(
     // Logging phase 3: wire the emitter so the Logs viewer's live tail
     // (`logs://appended`) reaches WS clients.
     codeg_lib::logging::attach_event_emitter(state.emitter.clone());
+    // An upgrade by a version older than voice input leaves its engine out.
+    codeg_lib::update::speech::restore_in_background(
+        state.data_dir.clone(),
+        state.system_op_lock.clone(),
+    );
 
     // Apply persisted delegation settings (depth, enabled) before
     // the listener starts accepting so even the first companion request
@@ -674,6 +689,19 @@ async fn async_main(
         pet_state_handle,
     ));
 
+    // The inbox's aggregator: every client's phone UI hears `inbox://changed`.
+    tokio::spawn(codeg_lib::inbox_sessions::inbox_subscriber_task(
+        state.acp_event_bus.clone(),
+        state.event_broadcaster.clone(),
+        state.emitter.clone(),
+        state.connection_manager.clone_ref(),
+        state.db.conn.clone(),
+    ));
+
+    // Spawn the idle sweep so connections abandoned without an explicit
+    // disconnect (e.g. browser tab closed, panic survivors) are reaped.
+    // Override the 60-second default via `CODEG_ACP_IDLE_TIMEOUT_SECS`
+    // (set to `0` to disable).
     if let Some(idle_timeout) = codeg_lib::idle_timeout_from_env() {
         tokio::spawn(codeg_lib::idle_sweep_task(
             state.connection_manager.clone_ref(),
@@ -807,12 +835,35 @@ async fn async_main(
     // disk; no second log line here.
     codeg_lib::web::handlers::files::purge_upload_staging().await;
 
+    // The port-independent half of the web API, for the relay runtime: the
+    // same state and static pages this listener serves, the upload checks
+    // already done above.
+    codeg_lib::web::runtime::install_shared_web_runtime(Arc::new(
+        codeg_lib::web::runtime::SharedWebRuntime {
+            state: state.clone(),
+            static_dir: static_dir.clone(),
+        },
+    ));
+
     // Codeg Web's SRN sign-in: its settings (CODEG_PUBLIC_URL,
     // CODEG_SRN_CLIENT_ID, CODEG_SRN_CLIENT_SECRET_FILE) checked and logged
     // once, its key in the data directory, its hourly cleanup. Anything
     // missing or invalid only turns SRN sign-in off; instance access does
     // not depend on it.
     codeg_lib::srn::web::start_for_server(&state.db.conn, &state.data_dir);
+
+    // The SpaceRing account of this server: its token read and checked
+    // online in the background, its changes on the web event stream.
+    codeg_lib::srn::instance::start_server(state.emitter.clone());
+
+    // Relay access: connects to the relays when it is switched on. After the
+    // shared web runtime (the router tunnels feed) and the SpaceRing account
+    // (whose changes it follows).
+    codeg_lib::relay::start(
+        state.db.conn.clone(),
+        state.emitter.clone(),
+        state.event_broadcaster.clone(),
+    );
 
     // Build router
     let proxy_auth = match proxy_auth_config {
@@ -943,7 +994,12 @@ async fn async_main(
     // standalone parent going away. Not `with_graceful_shutdown`: an open
     // WebSocket would keep it waiting.
     let failed = tokio::select! {
-        served = axum::serve(listener, router) => match served {
+        // The peer address reaches the handlers (`ConnectInfo`): direct
+        // pairing shows it and limits failed attempts by it.
+        served = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        ) => match served {
             Ok(()) => false,
             Err(e) => {
                 tracing::error!("[SERVER] Server error: {}", e);
@@ -971,6 +1027,9 @@ async fn finish_server(state: &Arc<AppState>) {
     // closing, so a CLI can no longer find this process the moment the
     // signal arrives (`cli_access.stop()` below is idempotent after this).
     state.cli_access.unpublish_now();
+    // Relay tunnels told and closed and the relays left, while the state
+    // their requests run on still stands.
+    codeg_lib::relay::shut_down();
     // Open WebSocket handlers end with the server.
     state.web_server_state.shutdown_signal().trigger();
     // BeeCode: release the port bridge's listener promptly.
@@ -996,6 +1055,7 @@ async fn finish_server(state: &Arc<AppState>) {
     // Release any live office watch preview servers (kill_on_drop is the
     // backstop, but this frees their ports promptly).
     codeg_lib::office_watch::stop_all_office_watches();
+    state.voice.shut_down();
     // BeeCode: after the agents and terminals are gone, stop the background
     // jobs this instance still owns.
     #[cfg(target_os = "linux")]

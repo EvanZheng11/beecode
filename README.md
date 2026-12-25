@@ -19,6 +19,8 @@ BeeCode 是一个多智能体编码工作台，把 Claude Code、Codex CLI、Ope
 
 桌面安装包与服务器包见 [BeeCode Releases](https://github.com/EvanZheng11/beecode/releases/latest)。服务器安装脚本：[Linux / macOS](https://github.com/EvanZheng11/beecode/blob/main/install.sh)、[Windows](https://github.com/EvanZheng11/beecode/blob/main/install.ps1)。
 
+**上游 Codeg 移动客户端**支持连接 BeeCode 桌面端的 Web 服务或自建 `codeg-server`。安装后，输入服务地址和访问令牌即可连接。[iOS 应用](https://apps.apple.com/app/codeg-client/id6785199071) · [Android APK](https://github.com/spacering-net/codeg/releases?q=mobile-v2&expanded=true) · [配对说明](https://docs.codeg.app/zh/getting-started/installation#mobile-apps)
+
 BeeCode 支持 macOS、Windows 和 Linux 桌面端，也支持独立服务器与 Docker 部署。桌面端适合本机开发；服务器模式可以让其他设备通过浏览器连接工作区。需要系统权限的桌面功能以实际运行平台为准。
 
 打开项目目录后，选择并配置智能体，再创建会话或导入已有记录。智能体仍使用各自的运行时和登录配置；模型服务、账号与 API 密钥由你自行配置。涉及文件写入、命令执行或桌面操作时，可以在工作台查看请求并决定是否授权。

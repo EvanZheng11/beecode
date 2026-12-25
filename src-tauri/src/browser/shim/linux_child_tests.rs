@@ -308,6 +308,7 @@ fn open_tab(
                 y: 150.0,
                 width: 300.0,
                 height: 300.0,
+                ..Bounds::default()
             },
             background: false,
             surface,
@@ -702,12 +703,14 @@ fn browser_layer_preserves_workspace_layout_and_updated_bounds() {
             y: 80.0,
             width: 360.0,
             height: 500.0,
+            ..Bounds::default()
         },
         Bounds {
             x: 400.0,
             y: 90.0,
             width: 240.0,
             height: 300.0,
+            ..Bounds::default()
         },
     ] {
         position_widget(&fixed, page.upcast_ref(), bounds);

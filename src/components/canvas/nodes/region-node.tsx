@@ -134,7 +134,7 @@ export const RegionNode = memo(function RegionNode({
           capsule shape a collapsed region takes. */}
       <ColorWash
         color={dbNode.color}
-        className={collapsed ? "rounded-full" : "rounded-2xl"}
+        className={collapsed ? "rounded-4xl" : "rounded-2xl"}
       />
       <NodeResizer
         isVisible={Boolean(selected) && !collapsed}

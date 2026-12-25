@@ -61,13 +61,17 @@ import { StaticDelegationProvider } from "@/contexts/delegation-context"
 import { collectLiveRuns } from "@/lib/live-runs"
 import type { AsyncTaskRecord } from "@/lib/types"
 import { OverlayHostHiddenProvider } from "@/components/ui/overlay-host-hidden"
+import type { AdaptedToolCallPart } from "@/lib/adapters/ai-elements-adapter"
+import { COLLAB_OP_KEY } from "@/lib/collab-tool"
+import type { AgentType } from "@/lib/types"
+import { SessionViewerHostContext } from "./session-viewer-host-context"
+import { TurnAgentProvider } from "./turn-agent-context"
 import {
   LiveRunsChip,
   LiveRunsGroups,
   type LiveRunsList,
 } from "./live-runs-chip"
 import { SessionViewerHost } from "./session-viewer-host"
-import { SessionViewerHostContext } from "./session-viewer-host-context"
 
 const m = enMessages.Folder.chat
 
@@ -864,5 +868,101 @@ describe("LiveRunsChip", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe("LiveRunsGroups: collab sub-agent ops", () => {
+  const CHILD = "019a1cf0-5aaa-7bbb-8ccc-0123456789ab"
+  // A running codex / TRAE CLI `wait` on one child, as the live stream
+  // classifies it (`isCodexCollabInput`).
+  const waitPart: AdaptedToolCallPart = {
+    type: "tool-call",
+    toolCallId: "call-wait",
+    toolName: "collab_agent",
+    input: JSON.stringify({
+      prompt: "",
+      senderThreadId: "t-main",
+      receiverThreadIds: [CHILD],
+      agentsStates: { [CHILD]: { status: "running", message: null } },
+      status: "inProgress",
+      [COLLAB_OP_KEY]: "wait_agent",
+    }),
+    state: "input-available",
+  }
+
+  function renderGroups(agentType: AgentType, part = waitPart) {
+    const open = vi.fn()
+    const onNavigate = vi.fn()
+    renderChip(
+      <TurnAgentProvider value={{ agentType, conversationId: 1 }}>
+        <SessionViewerHostContext.Provider value={{ open }}>
+          <LiveRunsGroups
+            runs={runs({
+              tasks: [],
+              delegations: [],
+              subagents: [
+                {
+                  key: `fg:${part.toolCallId}`,
+                  part,
+                  background: false,
+                  description: null,
+                  startedAt: null,
+                },
+              ],
+            })}
+            stopping={new Set()}
+            onNavigate={onNavigate}
+          />
+        </SessionViewerHostContext.Provider>
+      </TurnAgentProvider>
+    )
+    return { open, onNavigate }
+  }
+
+  it("says what the op is, not that a sub-agent is starting", () => {
+    renderGroups("trae")
+    expect(screen.getByText(`${m.collabAgent.opWait} #019a1cf0`)).toBeVisible()
+    expect(screen.queryByText(m.contentParts.agentFallbackTitle)).toBeNull()
+    // TRAE CLI's child thread is no session codeg can read: nothing to open.
+    expect(screen.queryByRole("button")).toBeNull()
+  })
+
+  it("Codex 未返回子会话编号时按发起调用打开实时抽屉", async () => {
+    const part = {
+      ...waitPart,
+      toolCallId: "call-spawn",
+      input: JSON.stringify({
+        prompt: "检查构建",
+        senderThreadId: "t-main",
+        receiverThreadIds: [],
+        agentsStates: {},
+        status: "inProgress",
+        [COLLAB_OP_KEY]: "spawn_agent",
+      }),
+    }
+    const { open, onNavigate } = renderGroups("codex", part)
+    await userEvent.click(screen.getByRole("button", { name: /检查构建/ }))
+    expect(onNavigate).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledWith({
+      kind: "agentCall",
+      toolCallId: "call-spawn",
+      part,
+    })
+  })
+
+  it("opens a codex child's session from its row", async () => {
+    const { open, onNavigate } = renderGroups("codex")
+    await userEvent.click(
+      screen.getByRole("button", { name: `${m.collabAgent.opWait} #019a1cf0` })
+    )
+    expect(onNavigate).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "agentSession",
+        sessionId: CHILD,
+        agentType: "codex",
+        live: true,
+      })
+    )
   })
 })

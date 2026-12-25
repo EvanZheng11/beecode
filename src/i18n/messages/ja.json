@@ -59,6 +59,7 @@
       "system": "システム",
       "chat_channels": "チャットチャンネル",
       "web_service": "Webサービス",
+      "remote_access": "リモートアクセス",
       "model_providers": "モデルプロバイダー",
       "experts": "エキスパート",
       "science": "科学研究",
@@ -68,6 +69,7 @@
       "browser": "ブラウザ操作",
       "computer_use": "コンピューター操作",
       "quick_messages": "クイックメッセージ",
+      "voice": "音声入力",
       "logs": "実行ログ",
       "monitoring": "Monitoring"
     }
@@ -190,6 +192,15 @@
       "sectionDescription": "新しい会話ページで入力欄の上に表示される「コード開発 / 日常業務」のショートカットカードです。",
       "showQuickActions": "新しい会話ページに表示する"
     },
+    "islandGap": {
+      "sectionTitle": "アイランドの間隔",
+      "sectionDescription": "ワークスペース内の会話・ファイル・ターミナルなどのパネル同士の間隔です。",
+      "options": {
+        "compact": "コンパクト",
+        "medium": "標準",
+        "roomy": "ゆったり"
+      }
+    },
     "chatAnimations": {
       "sectionTitle": "チャットのアニメーション",
       "sectionDescription": "会話エリア内の折りたたみ/展開、ツール呼び出し、作業状態などのアニメーションとスムーズスクロールを制御します。オフにすると即時に更新されます。スピナーは回転し続けます。",
@@ -258,7 +269,7 @@
   "SystemSettings": {
     "loading": "読み込み中...",
     "sectionTitle": "システム管理",
-    "sectionDescription": "アプリ更新、ログイン時の起動、ネットワークプロキシ、言語設定を管理します。",
+    "sectionDescription": "SpaceRing アカウント、アプリ更新、ログイン時の起動、ネットワークプロキシ、言語設定を管理します。",
     "autostartTitle": "ログイン時に起動",
     "autostartDescription": "このコンピューターにサインインすると自動的に起動します。",
     "autostartSaveFailed": "ログイン時に起動する設定の保存に失敗しました: {message}",
@@ -551,6 +562,10 @@
       "newline_in_message": {
         "title": "メッセージ内で改行",
         "description": "入力欄で改行を挿入する"
+      },
+      "voice_input": {
+        "title": "音声入力",
+        "description": "メッセージの入力欄に音声で入力します。押している間だけ話すか、1 回押して開始し、もう 1 回押して終了します"
       },
       "toggle_custom_style": {
         "title": "カスタムスタイルの停止/再開",
@@ -1138,7 +1153,7 @@
       "saveRawConfig": "ファイルを保存"
     },
     "antigravity": {
-      "configDescription": "サインインは Antigravity CLI 自身が管理します。codeg は `agy acp` を直接起動し、この設定は認証方式の選択のみを行います。Google アカウント方式は CLI にキャッシュされたログインを再利用し（このマシンにブラウザがない場合は下のブラウザなしサインインを使用してください）、API キー方式はここに入力した認証情報を読み込みます。モデルとセッションモードは ACP 経由で通知されるため、入力欄のセレクターでセッションごとに管理されます。",
+      "configDescription": "サインインは Antigravity CLI 自身が管理します。BeeCode は `agy acp` を直接起動し、この設定は認証方式の選択のみを行います。Google アカウント方式は CLI にキャッシュされたログインを再利用し（このマシンにブラウザがない場合は下のブラウザなしサインインを使用してください）、API キー方式はここに入力した認証情報を読み込みます。モデルとセッションモードは ACP 経由で通知されるため、入力欄のセレクターでセッションごとに管理されます。",
       "methodLabel": "Authentication method",
       "sourceLabel": "モデルの取得元",
       "sourceGoogle": "Google ログインまたは Google API キー",
@@ -1177,7 +1192,9 @@
       "gcpLocationLabel": "GCP location",
       "missingGeminiApiKey": "Enter a Gemini API key, or pick a different authentication method — sessions will fail to start without it.",
       "missingAgentPlatformConfig": "Enter an API key, or both a project and a location — sessions will fail to start without one of the two.",
-      "settingsFileHint": "Antigravity CLI 自身の設定ファイル（参照用・BeeCode はこのファイルを上書きしません）。",
+      "settingsFileHint": "Antigravity CLI 自身の設定ファイルです。BeeCode が書き込むのは AI クレジットの設定だけです。",
+      "aiCreditsLabel": "AI クレジットを使用",
+      "aiCreditsHint": "プランの割り当てを使い切ったら、アカウントにある AI クレジットで続行します。クレジットを消費します。Google AI Pro・Ultra の個人プランが対象です。ターミナルの `agy` にも同じ設定が使われます。",
       "save": "Save",
       "account": {
         "title": "現在のアカウント",
@@ -1191,6 +1208,16 @@
         "quotaUnknown": "利用枠を取得できません",
         "reset": "リセット日時：{time}"
       },
+      "permissionsTitle": "権限",
+      "permissionModeLabel": "権限モード",
+      "permissionModeDefault": "セッションモードに従う（デフォルト）",
+      "permissionModeTurbo": "Turbo（--dangerously-skip-permissions）",
+      "permissionModeDefaultHint": "通常の `agy acp` で起動し、入力欄のセッションモード（default / accept-edits / auto / plan）と権限ルールに従ってツール承認を行います。",
+      "permissionModeTurboHint": "`agy acp --dangerously-skip-permissions` で起動します。確認なしで全ツールの権限リクエストを自動承認します（明示的な deny ルールとシステム拒否リストは引き続き有効）。新しいセッションから反映されます。",
+      "sandboxLabel": "ターミナルサンドボックス",
+      "sandboxHint": "`agy acp --sandbox` で起動します。エージェントが実行するターミナルコマンドに CLI のサンドボックス制限がかかります。新しいセッションから有効です。",
+      "telemetryTitle": "テレメトリを無効化",
+      "telemetryHint": "`agy acp --disable-telemetry` で起動し、CLI は利用状況のテレメトリを送信しません。新しいセッションから有効です。",
       "headless": {
         "title": "ブラウザのないマシンでサインイン",
         "description": "Antigravity CLI は Google サインイン用リンクを表示し、認可コードの入力を待ちます。このマシンにブラウザがなくても利用できます。任意の端末でリンクを開いてアクセスを承認し、認可コード（または移動先の完全な URL）をここに貼り付けてください。ここでサインインできるのは個人の Google アカウントです。Gemini Enterprise のプランを使う場合は、このマシンのターミナルで agy login --no-browser を実行し、そこでプランを選択してください。",
@@ -1228,17 +1255,7 @@
       "tempReclaimConfirmTitle": "選択した {count} 件を削除しますか？",
       "tempReclaimConfirmBody": "{size} を完全に削除します。システムの一時フォルダーは他のアプリと共有されるため、確認する前に各パスをご確認ください。使用中のものはスキップされます。",
       "tempReclaimConfirmAction": "削除",
-      "tempReclaimCancel": "キャンセル",
-      "permissionsTitle": "権限",
-      "permissionModeLabel": "権限モード",
-      "permissionModeDefault": "セッションモードに従う（デフォルト）",
-      "permissionModeTurbo": "Turbo（--dangerously-skip-permissions）",
-      "permissionModeDefaultHint": "通常の `agy acp` で起動し、入力欄のセッションモード（default / accept-edits / auto / plan）と権限ルールに従ってツール承認を行います。",
-      "permissionModeTurboHint": "`agy acp --dangerously-skip-permissions` で起動します。確認なしで全ツールの権限リクエストを自動承認します（明示的な deny ルールとシステム拒否リストは引き続き有効）。新しいセッションから反映されます。",
-      "sandboxLabel": "ターミナルサンドボックス",
-      "sandboxHint": "`agy acp --sandbox` で起動します。エージェントが実行するターミナルコマンドに CLI のサンドボックス制限がかかります。新しいセッションから有効です。",
-      "telemetryTitle": "テレメトリを無効化",
-      "telemetryHint": "`agy acp --disable-telemetry` で起動し、CLI は利用状況のテレメトリを送信しません。新しいセッションから有効です。"
+      "tempReclaimCancel": "キャンセル"
     },
     "kiro": {
       "configManagement": "設定管理",
@@ -1301,8 +1318,11 @@
       "enableDefaultModeRequestUserInput": "デフォルトモードでの質問を許可",
       "enableDefaultModeRequestUserInputAria": "デフォルトモードで Codex が質問できるようにする",
       "enableDefaultModeRequestUserInputHint": "開発中：Plan モード以外でも codex が質問できます。",
+      "suppressUnstableFeaturesWarning": "開発中機能の警告を非表示",
+      "suppressUnstableFeaturesWarningAria": "Codex の開発中機能の警告を非表示にする",
+      "suppressUnstableFeaturesWarningHint": "接続時の「Under-development features enabled」通知を隠します。",
       "sandboxGroupTitle": "サンドボックスと承認",
-      "sandboxGroupHint": "グローバルな ~/.codex/config.toml のスレッド既定値で、codex CLI・IDE と共有されます。codex が自ら始めるターン（/goal・/review・/compact）にのみ適用され、通常のプロンプトは入力欄のプリセットに従います。セッションを再起動すると反映。",
+      "sandboxGroupHint": "グローバルな ~/.codex/config.toml のスレッド既定値で、codex CLI・IDE と共有されます。通常のプロンプト（codex-acp 2.17.0 以降は /goal も）は入力欄のプリセットに従い、2.16.1 以降はその「Workspace access」と「Auto review」がここで設定した追加の書き込み可能フォルダーとネットワークアクセスを引き継ぎます。セッションを再起動すると反映。",
       "sandboxShadowedWarning": "config.toml に default_permissions があるため、codex はその権限プロファイルを使い sandbox_mode を無視します。下の設定を使うには default_permissions を削除してください。",
       "sandboxPermissionsTableWarning": "config.toml に [permissions] プロファイルがあるのに default_permissions がなく、codex が起動しません。下の生エディタで default_permissions を設定してください。",
       "approvalPolicyLabel": "承認ポリシー",
@@ -1325,7 +1345,7 @@
       "sandboxMode_danger-full-access": "フルアクセス（サンドボックスなし）",
       "sandboxModeReadOnlyAcpWarning": "codex-acp 1.7〜1.13 には読み取り専用のサンドボックスがありません。これらのアダプタでは、ここでの選択にかかわらず BeeCode のセッションはワークスペース書き込み可で動きます（権限昇格は引き続きすべてあなたの承認を求めます）。codex-acp 2.0 で復活したので、古いアダプタが入っている場合は更新してください。codex CLI と IDE のセッションは常に読み取り専用に従います。",
       "sandboxModeHint": "Windows では、codex の実験的 Windows サンドボックスが無効な場合、ワークスペース書き込みは読み取り専用に降格されます。",
-      "sandboxModeSeedsPresetHint": "BeeCode はこれをセッション開始時の承認プリセットにも対応づけるため、承認ポリシーとは違って通常のプロンプトにも効きます。読み取り専用は「Read-only」で始まります。承認ポリシーが never のとき、フルアクセスは「Full access」、ワークスペース書き込み可は「Auto review」で始まります（モデルが権限昇格を先に選別し、危険と判断したものだけを転送します）。それ以外の承認ポリシーでは、ワークスペース書き込み可とフルアクセスは codex-acp 2.0 以降なら「Workspace access」で始まり、権限昇格をすべてあなたの承認に回します。それより古いアダプタでは「Auto review」で始まります。未設定ならアダプタ既定の「Auto review」のままです。入力欄のプリセットが常に優先されます。",
+      "sandboxModeSeedsPresetHint": "セッション開始時の承認プリセットも決めるため、通常のプロンプトにも効きます：読み取り専用 →「Read-only」。承認ポリシーが never なら、フルアクセス →「Full access」、ワークスペース書き込み可 →「Auto review」（モデルが危険と判断した権限昇格だけを転送）。それ以外では両方 →「Workspace access」（権限昇格はすべてあなたへ。codex-acp 2.0 より前は「Auto review」）。sandbox_mode 未設定 →「Auto review」。codex-acp 2.16.1 以降は codex がワークスペースについて解決した権限（プロジェクトの .codex/config.toml でも設定可）、どこにもなければ「Auto review」。入力欄のプリセットが常に優先されます。",
       "writableRootsLabel": "追加の書き込み可能フォルダ",
       "writableRootsHint": "作業ディレクトリに加えて許可する絶対パスを 1 行に 1 つ。",
       "sandboxRootsRelativeError": "絶対パスである必要があります — codex は相対パスを ~/.codex 基準で解決します: {path}",
@@ -1350,10 +1370,7 @@
       "loginSaveFailed": "ログインは成功しましたが、設定の保存に失敗しました",
       "apiUrlLabel": "API URL",
       "apiKeyLabel": "API キー",
-      "managedKeysHint": "BeeCode がモデル一覧を公開している間は、ここの model_catalog_json とルートの model を BeeCode が管理します。上のモデル一覧で変更してください。",
-      "suppressUnstableFeaturesWarning": "開発中機能の警告を非表示",
-      "suppressUnstableFeaturesWarningAria": "Codex の開発中機能の警告を非表示にする",
-      "suppressUnstableFeaturesWarningHint": "接続時の「Under-development features enabled」通知を隠します。"
+      "managedKeysHint": "BeeCode がモデル一覧を公開している間は、ここの model_catalog_json とルートの model を BeeCode が管理します。上のモデル一覧で変更してください。"
     },
     "gemini": {
       "authConfig": "Gemini 認証設定",
@@ -2110,7 +2127,7 @@
     "tokenPlaceholder": "アクセストークン",
     "connect": "接続",
     "connecting": "接続中...",
-    "helpText": "トークンはデスクトップアプリの 設定 → Web サービス で取得できます",
+    "helpText": "トークンはデスクトップアプリの 設定 → リモートアクセス → 直接アクセス で取得できます",
     "invalidToken": "トークンが無効です。確認して再度お試しください",
     "connectionFailed": "接続失敗 (HTTP {status})",
     "networkError": "サーバーに接続できません"
@@ -2386,6 +2403,7 @@
       "showArchived": "アーカイブした会話を表示",
       "autoArchiveHint": "3 日以上更新のない会話は自動的にアーカイブされます。実行中または固定した会話は除きます。履歴は保持されます。",
       "archivedConversationsHint": "古い会話はアーカイブされています。表示オプションから表示できます。",
+      "showAssistant": "アシスタントの会話を表示",
       "showWorktrees": "ワークツリーブランチを表示",
       "showRecent": "「最近」グループを表示",
       "tabsFollowFolder": "タブをフォルダーに追従",
@@ -2404,6 +2422,14 @@
       "runningCountBadge": "{count} 件の会話が実行中",
       "statusCancelledBadge": "キャンセル済み",
       "worktreeRemovedBadge": "元の worktree は削除済み",
+      "unread": "未読",
+      "awaitingCountBadge": "{count, plural, other {# 件があなたの対応待ち}}",
+      "statusAwaiting": {
+        "permission": "許可待ち",
+        "question": "回答待ち",
+        "plan": "承認待ち"
+      },
+      "originalWorkingDir": "元の作業ディレクトリ",
       "cliBadge": "コマンドラインから開始",
       "conversationCountUnit": "{count} 件",
       "emptyFolderHint": "会話がありません",
@@ -2501,21 +2527,13 @@
       "noRecentFolders": "最近のフォルダー会話はありません",
       "noRecentCli": "コマンドラインからの最近の会話はありません",
       "recentFilterMenuLabel": "最近の表示",
-      "originalWorkingDir": "元の作業ディレクトリ",
-      "timeGroupPrioritiesTooltip": "現在実行中のセッションが含まれます",
-      "recentGroupingModeTime": "時間グループ表示に切り替え",
-      "recentGroupingModeFlat": "フラットリストに切り替え",
-      "showAssistant": "アシスタントの会話を表示",
-      "awaitingCountBadge": "{count, plural, other {# 件があなたの対応待ち}}",
-      "statusAwaiting": {
-        "permission": "許可待ち",
-        "question": "回答待ち",
-        "plan": "承認待ち"
-      },
       "personalAgent": "パーソナルエージェント",
       "personalAgentUnreadBots": "未読のあるアシスタント {count} 人",
       "personalAgentBadge": "パーソナルエージェントが依頼",
-      "sectionAssistants": "アシスタント"
+      "sectionAssistants": "アシスタント",
+      "timeGroupPrioritiesTooltip": "現在実行中のセッションが含まれます",
+      "recentGroupingModeTime": "時間グループ表示に切り替え",
+      "recentGroupingModeFlat": "フラットリストに切り替え"
     },
     "conversation": {
       "reloadFailed": "会話の再読み込みに失敗しました: {message}",
@@ -2530,6 +2548,11 @@
       "forkSessionSuccess": "セッションのフォークに成功しました",
       "forkSessionFailed": "セッションのフォークに失敗しました：{error}",
       "forkSessionBusy": "分岐に失敗しました: ターンの実行中です",
+      "editMessageRefused": "メッセージを編集できません：{reason, select, busy {エージェントがまだ作業中です} backgroundWork {バックグラウンド処理が実行中です} beforeCompaction {会話の圧縮より前のメッセージです} clearedContext {このメッセージの後に会話がクリアされています} unavailable {エージェントはこのメッセージに戻れません} other {エージェントが拒否しました}}",
+      "editMessageBusy": "メッセージを編集できません：ターンが実行中です",
+      "editMessageFailed": "メッセージを編集できません：{error}",
+      "editMessageQueued": "メッセージを編集できません：先にキュー内のメッセージを送信または削除してください",
+      "editMessageUnrecorded": "編集したメッセージは、エージェントが記録する前に停止されました。内容は入力欄に戻しました。",
       "exportConversation": "会話をエクスポート",
       "exportImage": "画像",
       "exportMarkdown": "Markdown",
@@ -2557,11 +2580,7 @@
         "toolError": "エラー",
         "turnFailed": "ターン失敗"
       },
-      "moreActions": "その他の操作",
-      "editMessageRefused": "メッセージを編集できません：{reason, select, busy {エージェントがまだ作業中です} backgroundWork {バックグラウンド処理が実行中です} beforeCompaction {会話の圧縮より前のメッセージです} clearedContext {このメッセージの後に会話がクリアされています} unavailable {エージェントはこのメッセージに戻れません} other {エージェントが拒否しました}}",
-      "editMessageBusy": "メッセージを編集できません：ターンが実行中です",
-      "editMessageFailed": "メッセージを編集できません：{error}",
-      "editMessageQueued": "メッセージを編集できません：先にキュー内のメッセージを送信または削除してください"
+      "moreActions": "その他の操作"
     },
     "sessionDetails": {
       "menuLabel": "セッション詳細",
@@ -2647,6 +2666,33 @@
       "reopen": "再開する",
       "expandSubsessions": "サブ会話を展開",
       "collapseSubsessions": "サブ会話を折りたたむ"
+    },
+    "moveConversation": {
+      "menuLabel": "移動先",
+      "title": "会話を移動",
+      "titleMany": "{count} 件の会話を移動",
+      "intro": "「{title}」を次のフォルダへ移動します：",
+      "introMany": "選択した {count} 件の会話を次のフォルダへ移動します：",
+      "untitledConversation": "無題の会話",
+      "explain": "次のメッセージから、エージェントはこのフォルダで作業します。履歴はそのまま残ります。エージェントが新しいディレクトリでセッションを再開できない場合は、再読み込みするか新しいセッションを開始するよう案内されます。",
+      "chatFilesNote": "チャット中に作成されたファイルは一時ディレクトリ {path} に残り、フォルダには移動されません。",
+      "chatFilesNoteMany": "これらのチャット中に作成されたファイルはそれぞれの一時ディレクトリに残り、フォルダには移動されません。",
+      "noTargets": "開いている他のフォルダがありません",
+      "targetUnavailable": "このフォルダは閉じられたか削除されました。別のフォルダを選んでください。",
+      "cancel": "キャンセル",
+      "move": "移動",
+      "toastMoved": "{count} 件の会話を {folder} に移動しました",
+      "toastSkipped": "{count} 件の会話は移動されませんでした",
+      "toastFailed": "移動できませんでした：{message}",
+      "skipReason": {
+        "not_found": "会話が存在しません",
+        "not_movable": "サブ会話は親と一緒に移動します",
+        "already_there": "すでにこのフォルダにあります",
+        "task_owned": "ToDo タスクに属しています",
+        "busy": "エージェントが作業中です。完了してから再試行してください",
+        "conflict": "移動中に変更されました。再試行してください",
+        "target_unavailable": "移動先のフォルダが閉じられたか削除されました"
+      }
     },
     "search": {
       "dialogTitle": "検索",
@@ -2767,17 +2813,78 @@
         "stop": "Web サービスを停止",
         "cancel": "キャンセル",
         "confirmStart": "開始",
-        "confirmTitle": "Codeg をネットワークに公開しますか？",
-        "confirmDescription": "Web サービスは {address} で待ち受けます。同じネットワーク上のどのデバイスからも、アクセストークンがあればターミナルやエージェントを含む Codeg にアクセスできます。",
+        "confirmTitle": "BeeCode をネットワークに公開しますか？",
+        "confirmDescription": "Web サービスは {address} で待ち受けます。同じネットワーク上のどのデバイスからも、アクセストークンがあればターミナルやエージェントを含む BeeCode にアクセスできます。",
         "tooltipNetwork": "Web サービス · {address} で待ち受け中（ネットワークからアクセス可能）",
         "tooltipLocal": "Web サービス · {address} で待ち受け中（このコンピューターのみ）",
         "tooltipStopped": "Web サービス · 停止中",
-        "hintNetwork": "{address} で待ち受け中。ネットワーク上のデバイスがアクセストークンで Codeg を開けます。",
+        "hintNetwork": "{address} で待ち受け中。ネットワーク上のデバイスがアクセストークンで BeeCode を開けます。",
         "hintLocal": "{address} で待ち受け中。このコンピューターからのみアクセスできます。",
         "hintStoppedNetwork": "停止中。開始すると {address} で待ち受け、ネットワークからアクセスできます。",
         "hintStoppedLocal": "停止中。開始すると {address} で待ち受け、このコンピューターからのみアクセスできます。",
         "copyAddress": "アドレスをコピー",
         "openSettings": "Web サービス設定を開く"
+      },
+      "remoteAccess": {
+        "title": "リモートアクセス",
+        "tooltipDevices": "{count} 台のデバイスが使用中",
+        "tooltipProblem": "対応が必要",
+        "direct": "直接アクセス",
+        "directServer": "現在これを使ってアクセスしています",
+        "off": "オフ",
+        "localOnly": "（このコンピューターのみ）",
+        "portInUse": "ポート {port} は使用中です",
+        "startFailed": "起動に失敗しました",
+        "inUse": "使用中",
+        "viaRelay": "{relay} 経由",
+        "browsers": "{count} 個のブラウザー",
+        "settings": "リモートアクセスの設定",
+        "confirmDescription": "直接アクセスは {address} で待ち受けます。同じネットワーク上のどのデバイスからも、アクセストークンがあればターミナルやエージェントを含む BeeCode にアクセスできます。",
+        "stopFailed": "直接アクセスを停止できませんでした",
+        "cancel": "キャンセル",
+        "confirmStart": "開始",
+        "confirmTitle": "BeeCode をネットワークに公開しますか？",
+        "copyAddress": "アドレスをコピー",
+        "status": {
+          "anyNetwork": "どのネットワークからでもアクセスできます",
+          "directOnly": "直接アクセスでのみ接続できます",
+          "unreachable": "現在ほかのデバイスからはアクセスできません",
+          "off": "リモートアクセスはオフです"
+        },
+        "offHint": "オンにすると、スマートフォンから進捗の確認、エージェントへの返信、権限リクエストの承認ができます。",
+        "attention": "{name}の対応が必要です",
+        "connecting": "接続中…",
+        "spaceRing": "SpaceRing",
+        "srnWithRegion": "SpaceRing（{region}）",
+        "srnRelay": "SpaceRing リレー",
+        "relays": "リレー",
+        "recommended": "おすすめ",
+        "problem": {
+          "srnSignedOut": "SpaceRing からサインアウトしているため、SpaceRing 経由のデバイスは接続できません。",
+          "srnScope": "SpaceRing の再認証が必要なため、SpaceRing 経由のデバイスは接続できません。",
+          "relay": "{name}：{reason}",
+          "noRelay": "接続できるリレーがないため、リレー経由のデバイスは接続できません。",
+          "portInUse": "ポート {port} が使用中のため、直接アクセスを開始できませんでした。",
+          "startFailed": "直接アクセスを開始できませんでした。"
+        },
+        "fix": {
+          "signInAgain": "再サインイン",
+          "reauthorize": "再認証",
+          "changePort": "ポートを変更",
+          "openSettings": "設定を開く"
+        },
+        "methods": "接続方法",
+        "thisDevice": "このデバイス",
+        "srnSignedOut": "サインアウト中",
+        "srnSignInAgain": "再サインインが必要",
+        "srnNeedsScope": "再認証が必要",
+        "srnHint": "どのネットワークでも · エンドツーエンド暗号化",
+        "directHint": "同じネットワークまたは独自ドメインでブラウザから開きます",
+        "online": "オンライン",
+        "onlineIn": "オンライン · {region}",
+        "signIn": "サインイン",
+        "addDevice": "デバイスを追加",
+        "enableWithSrn": "SpaceRing リレーでオンにする"
       }
     },
     "auxPanel": {
@@ -2861,6 +2968,14 @@
       "processExited": "プロセスが終了しました",
       "processExitedWithCode": "プロセスが終了しました（コード {code}）",
       "unavailable": "ターミナルセッションを利用できません。終了したか、バックエンドが再起動した可能性があります。",
+      "clipboard": {
+        "copy": "コピー",
+        "paste": "ペースト",
+        "copyTitle": "ターミナルの出力をコピー",
+        "pasteTitle": "ターミナルにペースト",
+        "copyHint": "必要なテキストを選択するか、「コピー」をタップして表示されたテキストをすべてコピーします。長押ししてシステムのコピーメニューを使うこともできます。",
+        "pasteHint": "入力欄を長押しして、クリップボードからテキストをペーストします。"
+      },
       "keybar": {
         "label": "仮想ターミナルキー",
         "show": "仮想キーを表示",
@@ -3338,6 +3453,7 @@
     "gitChangesTab": {
       "workspace": "ワークスペース",
       "noChanges": "ローカルの変更はありません",
+      "noChangesHint": "作業ツリーはクリーンです。変更されたファイルはここに表示されます",
       "notAGitRepoTitle": "Git リポジトリではありません",
       "notAGitRepoHint": "上のブランチメニューから Git を初期化するか、既存のリポジトリを開いてください。",
       "trackedChanges": "追跡中の変更 ({count})",
@@ -3651,14 +3767,18 @@
           "sessionLoadUnavailable": "{agent} はこのセッションを復元できませんでした。セッションが終了したか、エージェントが停止した可能性があります。再読み込みして再試行するか、新しい会話を開始してください。",
           "sessionLoadBusy": "このセッションは別の場所で開かれています。別の {agent} クライアント（デスクトップアプリ、CLI、IDE 拡張機能）で開いている場合は、そちらで閉じるかそのクライアントを終了してから再読み込みしてください。ここから分岐した直後なら、1 分ほどしてから再読み込みしてください。",
           "sessionLoadProviderMismatch": "この会話は、{agent} が現在使っているものとは別のモデルプロバイダーで始められました。{agent} は会話を元のプロバイダーでしか続けません。{agent} の設定でそのプロバイダーに戻してから再読み込みするか、新しい会話を始めてください。（{detail}）",
+          "sessionLoadPermissionsMismatch": "{agent} はこの会話を再び開けません。保存時の権限が、{agent} が現在提供しているどのモードにも一致しません（管理ポリシーでそのモードが削除された場合など）。{agent} の設定でサンドボックスモードを選んでから再読み込みするか、新しい会話を始めてください。",
           "sessionArchived": "以前のセッションは {agent} 側でアーカイブされています。ターミナルで {command} を実行して復元してから再読み込みするか、新しい会話を開始してください。",
           "turnFailedRefusal": "{agent} がこのターンの続行を拒否しました。バックエンドまたはゲートウェイのエラーが原因の可能性があります。エージェントのログを確認してください。",
-          "turnFailedMaxTokens": "{agent} がこのターンの最大トークン数に達しました。",
+          "turnFailedMaxTokens": "{agent} の返信はモデルの出力トークン上限に達したため、途中で切れました。メッセージを送信すると続行できます。繰り返し発生する場合は、モデルの最大出力トークン数を引き上げてください。",
+          "turnFailedContextFull": "この会話がモデルのコンテキストウィンドウに収まらなくなったため、{agent} は停止しました。新しい会話を始めるか、コンテキストウィンドウの大きいモデルに切り替えてください。",
           "turnFailedMaxTurnRequests": "{agent} がこのターンで許可された最大リクエスト数に達しました。",
           "turnFailedUnknown": "{agent} が不明な停止理由でターンを終了しました。",
           "turnFailedAuthRequired": "{agent} はこのターンを実行する前に再度のサインインを必要としています。設定からサインインしてから、メッセージを送り直してください。",
           "agentAuthRequired": "{agent} はセッションを開始できませんでした。使用可能な認証情報がありません。設定 → エージェント → {agent} で再度サインインしてから、この会話を開き直してください。",
           "agentRuntimeOutdated": "{agent} はこのバージョンの BeeCode には古すぎます。更新してから、この会話を開き直してください。",
+          "cursorWorkspaceTrustRequired": "{agent} は信頼されていないフォルダーを開きません。先に信頼してください: {path}",
+          "cursorWorkspaceTrustRequiredDetail": "信頼すると、{agent} はこのフォルダー独自の .cursor 設定（ルール、MCP サーバー、CLI 設定）を読み込みます。内容を信頼できるフォルダーだけを信頼してください。Run Everything モードでは、{agent} はこの確認を省略します。",
           "grokModelSwitchIncompatibleAgent": "{agent} は既存の会話ではこのモデルに切り替えられません。新しいセッションを開始して使用してください。",
           "setModeFailed": "{agent} はモードを切り替えられませんでした。",
           "setConfigOptionFailed": "{agent} はその設定を適用できませんでした。",
@@ -3668,9 +3788,13 @@
           "turnFailedEmpty": "{agent} は応答を生成せずにターンを終了しました。",
           "turnFailedEmptyProtocol": "{agent} の出力を BeeCode が解析できませんでした。エージェントのバージョンがプロトコルと一致していない可能性があります。",
           "turnFailedEmptyMetadata": "{agent} はこのターンでステータス更新（計画 / モード / 使用量）のみを送信し、応答はありませんでした。",
-          "turnFailedEmptyHook": "フックにより {agent} は応答する前に停止されました。",
-          "cursorWorkspaceTrustRequired": "{agent} は信頼されていないフォルダーを開きません。先に信頼してください: {path}",
-          "cursorWorkspaceTrustRequiredDetail": "信頼すると、{agent} はこのフォルダー独自の .cursor 設定（ルール、MCP サーバー、CLI 設定）を読み込みます。内容を信頼できるフォルダーだけを信頼してください。Run Everything モードでは、{agent} はこの確認を省略します。"
+          "turnFailedEmptyHook": "フックにより {agent} は応答する前に停止されました。"
+        },
+        "cursorTrust": {
+          "trusted": "{agent} は {path} を信頼しました",
+          "reconnecting": "{agent} に再接続しています。メッセージが送信されていない場合は、もう一度送信してください。",
+          "sendAgain": "続けるには、メッセージをもう一度送信してください。",
+          "failed": "{path} を信頼できませんでした"
         },
         "unableReadAgentConfig": "エージェント設定を読み取れません: {message}",
         "connectFailedTitle": "{agent} の接続に失敗しました",
@@ -3694,13 +3818,7 @@
         },
         "configOptionAdjusted": "{agent} は{option}を {requested} ではなく {actual} にしました",
         "noticeTitle": "{agent}：{title}",
-        "pluginLoadFailedTitle": "{agent} で {count} 個のプラグインを読み込めませんでした",
-        "cursorTrust": {
-          "trusted": "{agent} は {path} を信頼しました",
-          "reconnecting": "{agent} に再接続しています。メッセージが送信されていない場合は、もう一度送信してください。",
-          "sendAgain": "続けるには、メッセージをもう一度送信してください。",
-          "failed": "{path} を信頼できませんでした"
-        }
+        "pluginLoadFailedTitle": "{agent} で {count} 個のプラグインを読み込めませんでした"
       },
       "connectionLifecycle": {
         "tasks": {
@@ -3730,10 +3848,11 @@
       "chatInput": {
         "connecting": "接続中...",
         "agentResponding": "{agent} が応答中...",
-        "sendMessage": "/ を入力してコマンドやスキル · @ でファイルやエージェントなどをメンション"
+        "sendMessage": "/ でコマンド、@ でエージェントやファイルなどをメンション",
+        "askAnything": "何でも聞いてください"
       },
       "messageInput": {
-        "askAnything": "/ を入力してコマンドやスキル · @ でファイルやエージェントなどをメンション",
+        "askAnything": "/ でコマンド、@ でエージェントやファイルなどをメンション",
         "promptSuggestion": "{suggestion}（Tab で入力）",
         "usePromptSuggestion": "提案された返信を入力",
         "removeAttachmentAria": "{name} を削除",
@@ -3762,6 +3881,9 @@
         "toggleOn": "オン",
         "toggleOff": "オフ",
         "agentSettings": "エージェント設定",
+        "agentList": "エージェント一覧",
+        "agentLocked": "既存の会話ではエージェントを切り替えられません",
+        "noAgentSettings": "変更できる設定はありません",
         "searchModel": "モデルを検索...",
         "searchModelAria": "モデルを検索",
         "modelListLabel": "モデル",
@@ -3809,7 +3931,9 @@
         "mentionGroupRemote": "リモート",
         "remoteSnapshotPreparing": "リモートファイルを取得中（{count}）…",
         "remoteSnapshotDegraded": "一部のリモートファイルを取得できませんでした：{reason}",
-        "mentionManageAssistants": "アシスタントを管理…"
+        "mentionManageAssistants": "アシスタントを管理…",
+        "promptSuggestionHint": "スペースで入力",
+        "writeWhileOffline": "先に入力できます。接続後に送信してください"
       },
       "messageQueue": {
         "addToQueue": "キューに追加",
@@ -3832,7 +3956,7 @@
         "agentAdapterNotInstalled": "{agent} の ACP アダプターが未インストールです（お使いの CLI とは別物）· クリックして Agents 設定でインストール"
       },
       "welcomePanel": {
-        "greeting": "今日は<highlight>何を</highlight>しましょうか？",
+        "greeting": "<highlight>何を</highlight>しましょうか？",
         "tips": {
           "tileTabs": "会話タブを右クリックして「タイル表示」を選ぶと、複数のセッションを並べて比較できます",
           "pinTab": "会話タブをダブルクリックすると固定でき、新しい会話に自動で置き換えられなくなります",
@@ -3848,6 +3972,7 @@
           "shortcutsTerminalSidebar": "<shortcut>{toggleTerminal}</shortcut> で内蔵ターミナル、<shortcut>{toggleSidebar}</shortcut> でサイドバーを切り替えできます",
           "customShortcuts": "すべてのショートカットは「設定 → ショートカット」で自由に変更できます",
           "webService": "「設定 → Web サービス」を有効にすると、チームメンバーが同じ BeeCode にブラウザでアクセスできます",
+          "remoteAccess": "「設定 → リモートアクセス」をオンにすると、スマホや別のコンピューターからこのコンピューターの BeeCode を使えます",
           "fusionMode": "ファイルや差分を開くと、会話の横に自動で表示されます。",
           "quickMessages": "入力欄横の + ボタンから「クイックメッセージ」を選ぶと、保存済みのスニペットを一発で挿入できます（「設定 → クイックメッセージ」で管理）",
           "experts": "+ ボタンの「エキスパートスキル」メニューから、デバッグや計画などのプリセットロールをワンクリックで読み込めます",
@@ -3944,6 +4069,8 @@
       },
       "agentSelector": {
         "noEnabledAgents": "有効なエージェントがありません",
+        "noEnabledAgentsHint": "エージェントを有効にすると会話を始められます。",
+        "noAgent": "エージェントなし",
         "openAgentsSettings": "エージェント設定を開く",
         "notInstalled": "未インストール",
         "moreAgents": "他のエージェント（{count}）"
@@ -3991,13 +4118,15 @@
         "changeScopeUser": "ユーザー設定に保存",
         "changeScopeProject": "プロジェクト設定に保存",
         "changeScopeProjectLocal": "ローカルプロジェクト設定に保存",
-        "changeScopePersistent": "永続的に保存"
+        "changeScopePersistent": "永続的に保存",
+        "respondFailed": "応答できませんでした。もう一度お試しください。"
       },
       "questionDialog": {
         "recoveredHint": "元の質問の呼び出しは終了しました。回答は新しいメッセージとして送信されます。",
         "title": "エージェントが質問しています",
         "placeholder": "回答を入力...",
-        "send": "送信"
+        "send": "送信",
+        "sendFailed": "回答を送信できませんでした。内容は残してあります。もう一度お試しください。"
       },
       "messageBranch": {
         "previousBranchAria": "前のブランチ",
@@ -4033,6 +4162,7 @@
         "errorUnsupportedLinkProtocol": "このリンクプロトコルはサポートされていません。"
       },
       "fileActions": {
+        "openWithDefaultApp": "既定のアプリで開く",
         "openInFinder": "Finderで開く",
         "openInExplorer": "エクスプローラーで開く",
         "openInFileManager": "ファイルマネージャーで開く",
@@ -4043,8 +4173,7 @@
         "copyPathFailed": "パスのコピーに失敗しました",
         "openFailed": "ローカルファイルを開けませんでした",
         "downloadSaved": "{name} をダウンロードしました",
-        "downloadFailed": "{name} のダウンロードに失敗しました",
-        "openWithDefaultApp": "既定のアプリで開く"
+        "downloadFailed": "{name} のダウンロードに失敗しました"
       },
       "messageList": {
         "searchOpen": "メッセージを検索",
@@ -4069,6 +4198,11 @@
         "systemMessage": "システムメッセージ",
         "turnFailed": "このターンは失敗しました：{message}",
         "copyMessage": "コピー",
+        "editMessage": "メッセージを編集",
+        "editMessageBusy": "返信が終わってから編集してください",
+        "editMessageHint": "このメッセージ以降の内容は置き換えられます",
+        "editMessageCancel": "キャンセル",
+        "editMessageSend": "送信",
         "forkFromHere": "ここから分岐",
         "forkBusy": "ターンの実行中は分岐できません",
         "forkNotReady": "この返信はまだエージェントが保存した会話記録と照合できていないため、ここで分岐すると位置がずれる可能性があります。会話を開き直すと分岐できます。",
@@ -4083,6 +4217,7 @@
         "selectionAsk": "質問",
         "selectionAskPlaceholder": "選択範囲について質問…",
         "selectionAskSubmit": "新規会話で質問する",
+        "selectionAskClose": "閉じる",
         "downloadImage": "画像をダウンロード",
         "copyImage": "画像をコピー",
         "copiedImage": "画像をコピーしました",
@@ -4102,13 +4237,7 @@
         "jumpToPreviousUserMessage": "前のユーザーメッセージへ",
         "showMore": "もっと見る",
         "showLess": "折りたたむ",
-        "resizeWidth": "ドラッグでチャット幅を調整 · ダブルクリックで元に戻す",
-        "editMessage": "メッセージを編集",
-        "editMessageBusy": "返信が終わってから編集してください",
-        "editMessageHint": "このメッセージ以降の内容は置き換えられます",
-        "editMessageCancel": "キャンセル",
-        "editMessageSend": "送信",
-        "selectionAskClose": "閉じる"
+        "resizeWidth": "ドラッグでチャット幅を調整 · ダブルクリックで元に戻す"
       },
       "liveTurnStats": {
         "elapsedHours": "{value}時間",
@@ -4293,6 +4422,7 @@
           "reply": "返信",
           "steps": "{count} ステップ",
           "commands": "コマンド {count} 件",
+          "tasks": "{count} 件のタスク",
           "edits": "編集 {count} 件",
           "agents": "サブエージェント {count} 件",
           "mcp": "MCP 呼び出し {count} 件",
@@ -4315,6 +4445,8 @@
           "exploring": "調査中",
           "ranCommands": "{count} 件のコマンドを実行",
           "runningCommands": "{count} 件のコマンドを実行中",
+          "waitingTasks": "{count} 件のタスクの実行結果を待機中",
+          "waitedTasks": "{count} 件のタスクの実行結果を待機しました",
           "edited": "編集",
           "editing": "編集中",
           "created": "作成",
@@ -4451,10 +4583,10 @@
         "hideDiff": "{filePath} の変更を隠す",
         "openFile": "{filePath} を開く",
         "collapse": "折りたたむ",
+        "expand": "展開",
         "currentMessage": "現在のメッセージ",
         "scrollToCurrent": "現在のメッセージ（#{ordinal}）へスクロール",
-        "total": "全 {count} 件",
-        "expand": "展開"
+        "total": "全 {count} 件"
       },
       "replyArtifacts": {
         "title": "変更されたファイル",
@@ -4512,6 +4644,8 @@
         "createWorkTaskNoTitle": "作業タスクを作成中",
         "resumeDelegation": "タスク {task} を再開中",
         "resumeDelegationNoId": "委任タスクを再開中",
+        "steerDelegation": "委任タスクをステアリング：{message}",
+        "steerDelegationNoMessage": "委任タスクをステアリング中",
         "promptLabel": "プロンプト",
         "attachmentsLabel": "添付ファイル",
         "ackRecorded": "作業タスクに記録しました",
@@ -4522,9 +4656,7 @@
           "needs_review": "要確認",
           "blocked": "ブロック",
           "unknown": "不明"
-        },
-        "steerDelegation": "委任タスクをステアリング：{message}",
-        "steerDelegationNoMessage": "委任タスクをステアリング中"
+        }
       },
       "askQuestionResult": {
         "title": "質問",
@@ -4587,11 +4719,11 @@
         "compacted": "コンテキストを圧縮しました",
         "compactedTokens": "コンテキストを圧縮 · {before} → {after} トークン",
         "failed": "コンテキストの圧縮に失敗しました",
+        "cancelled": "コンテキスト圧縮をキャンセルしました",
         "summary": "要約",
         "triggerManual": "手動で実行",
         "triggerAutomatic": "自動で実行",
-        "triggerIdle": "アイドル中、プロンプトキャッシュの期限切れ前に実行",
-        "cancelled": "コンテキスト圧縮をキャンセルしました"
+        "triggerIdle": "アイドル中、プロンプトキャッシュの期限切れ前に実行"
       },
       "sessionFailure": {
         "category": {
@@ -4636,6 +4768,13 @@
         "scheduledWakeupAt": "スケジュールされた起動（{time}）",
         "scheduledTask": "スケジュールされたタスク"
       },
+      "liveRuns": {
+        "count": "{count} 件実行中",
+        "awaiting": "対応待ちのサブエージェントがあります",
+        "groupDelegations": "委任",
+        "background": "バックグラウンド",
+        "delegatedFallback": "委任したサブエージェント"
+      },
       "remoteControl": {
         "title": "リモートコントロール有効",
         "open": "ブラウザで開く",
@@ -4652,12 +4791,9 @@
         "title": "提案された計画",
         "planning": "計画中…"
       },
-      "liveRuns": {
-        "count": "{count} 件実行中",
-        "awaiting": "対応待ちのサブエージェントがあります",
-        "groupDelegations": "委任",
-        "background": "バックグラウンド",
-        "delegatedFallback": "委任したサブエージェント"
+      "blockingCard": {
+        "expand": "展開",
+        "collapse": "折りたたむ"
       }
     },
     "diffPreview": {
@@ -4799,33 +4935,6 @@
       "noGroup": "No group (top level)",
       "confirmGroup": "Move",
       "groupSaved": "Moved to the selected group"
-    },
-    "moveConversation": {
-      "menuLabel": "移動先",
-      "title": "会話を移動",
-      "titleMany": "{count} 件の会話を移動",
-      "intro": "「{title}」を次のフォルダへ移動します：",
-      "introMany": "選択した {count} 件の会話を次のフォルダへ移動します：",
-      "untitledConversation": "無題の会話",
-      "explain": "次のメッセージから、エージェントはこのフォルダで作業します。履歴はそのまま残ります。エージェントが新しいディレクトリでセッションを再開できない場合は、再読み込みするか新しいセッションを開始するよう案内されます。",
-      "chatFilesNote": "チャット中に作成されたファイルは一時ディレクトリ {path} に残り、フォルダには移動されません。",
-      "chatFilesNoteMany": "これらのチャット中に作成されたファイルはそれぞれの一時ディレクトリに残り、フォルダには移動されません。",
-      "noTargets": "開いている他のフォルダがありません",
-      "targetUnavailable": "このフォルダは閉じられたか削除されました。別のフォルダを選んでください。",
-      "cancel": "キャンセル",
-      "move": "移動",
-      "toastMoved": "{count} 件の会話を {folder} に移動しました",
-      "toastSkipped": "{count} 件の会話は移動されませんでした",
-      "toastFailed": "移動できませんでした：{message}",
-      "skipReason": {
-        "not_found": "会話が存在しません",
-        "not_movable": "サブ会話は親と一緒に移動します",
-        "already_there": "すでにこのフォルダにあります",
-        "task_owned": "ToDo タスクに属しています",
-        "busy": "エージェントが作業中です。完了してから再試行してください",
-        "conflict": "移動中に変更されました。再試行してください",
-        "target_unavailable": "移動先のフォルダが閉じられたか削除されました"
-      }
     }
   },
   "ProjectBoot": {
@@ -4931,7 +5040,7 @@
     "stalePortUnknownTitle": "ポート {port} の状態を確認できません",
     "stalePortHint": "ポートが解放されるまで BeeCode はバインドできません。上のポートを変更するか、占有しているプロセスを終了してください。",
     "errors": {
-      "alreadyRunning": "Web サービスはすでに起動しています",
+      "alreadyRunning": "直接アクセスはすでに起動しています",
       "invalidAddress": "ホストまたはポートの形式が無効です",
       "portInUse": "ポート {port} はすでに使用中です。そのポートを使用しているプロセスを終了するか、別のポートを指定してください",
       "permissionDenied": "権限が不足しています。1024 以上のポートを使用するか、より高い権限で実行してください",
@@ -4943,6 +5052,444 @@
     "bindHostLocal": "このコンピューターのみ（127.0.0.1）",
     "bindHostAllHint": "ローカルネットワーク上のデバイスがアクセストークンでサービスに接続できます。",
     "bindHostLocalHint": "このコンピューターからのみ接続できます。リバースプロキシや Tailscale Serve の背後で使う場合などに。"
+  },
+  "RemoteAccessSettings": {
+    "title": "リモートアクセス",
+    "listSeparator": "、",
+    "manageOnComputer": {
+      "title": "コンピューター側で管理してください",
+      "embedded": "現在リレー経由でこの BeeCode にアクセスしています。アクセス方法のオン／オフやデバイスのペアリング・削除は、リレーを通さず BeeCode を直接開いて行ってください（BeeCode が動いているコンピューター上、または直接アクセスで）。",
+      "elsewhere": "このウィンドウは別のホストに接続しています。そのホストのリモートアクセスは、そのホスト上で管理してください。"
+    },
+    "dialogs": {
+      "cancel": "キャンセル",
+      "rename": {
+        "deviceTitle": "デバイス名を変更",
+        "relayTitle": "リレー名を変更",
+        "label": "名前",
+        "save": "保存",
+        "description": "この名前はこのコンピューター上でのみ使われます。"
+      },
+      "removeDevice": {
+        "title": "「{name}」を削除しますか？",
+        "description": "すぐに切断され、再びアクセスするには QR コードでもう一度ペアリングする必要があります。",
+        "descriptionBoth": "直接接続とリレー接続の両方がすぐに切断され、再びアクセスするには追加し直す必要があります。",
+        "confirm": "削除"
+      },
+      "removeRelay": {
+        "title": "リレー「{name}」を削除しますか？",
+        "description": "このリレー経由の接続はできなくなります。他のリレーを使えるデバイスはそのまま使えます。",
+        "confirm": "削除"
+      },
+      "rotateToken": {
+        "title": "アクセストークンを再生成しますか？",
+        "confirm": "再生成",
+        "body": "古いトークンはすぐに無効になり、以降のデバイス追加には新しいトークンを使います。追加済みのデバイスには影響しません。特定のデバイスを締め出すには、「デバイス」から削除してください。"
+      },
+      "removeDirectDevice": {
+        "title": "「{name}」を削除しますか？",
+        "description": "すぐに切断され、再びアクセスするにはアクセストークンをもう一度入力する必要があります。",
+        "confirm": "削除"
+      },
+      "removeAllDirect": {
+        "title": "直接アクセスのデバイスをすべて削除しますか？",
+        "description": "これらのブラウザーはすぐに切断され、再びアクセスするにはアクセストークンをもう一度入力する必要があります。QR コードでペアリングしたデバイスには影響しません。",
+        "confirm": "すべて削除"
+      }
+    },
+    "errors": {
+      "generic": "問題が発生しました: {message}"
+    },
+    "relay": {
+      "linkState": {
+        "off": "オフ",
+        "connecting": "接続中…",
+        "online": "オンライン",
+        "draining": "リレーが停止予定のため切り替えています…"
+      },
+      "linkError": {
+        "srn_signed_out": "SpaceRing へのサインインが必要です",
+        "srn_needs_scope": "リレーを使うには SpaceRing の再認可が必要です",
+        "srn_host_removed": "このコンピューターは SpaceRing コンソールで削除されました。オフにしてから再度オンにすると再登録されます",
+        "srn_host_limit": "SpaceRing のプランでこれ以上コンピューターを追加できません",
+        "srn_host_taken": "このコンピューターは別の SpaceRing アカウントに登録されています",
+        "key_rejected": "アクセスキーが拒否されました。リレーのリンクをもう一度貼り付けてください",
+        "not_a_relay": "codeg-relay ではないか、互換性のないバージョンです",
+        "unreachable": "リレーに接続できません。再試行しています…",
+        "other": "接続に問題があります。再試行しています…",
+        "identity_unavailable": "このコンピューターのリレー ID を読み取れません（キーチェーンがロックされていませんか？）。再試行しています…"
+      },
+      "own": {
+        "problems": {
+          "invalid_link": "リレーのリンクではありません。リレーの起動時に表示された完全なリンク（#key=… を含む）を貼り付けてください。",
+          "not_https": "セルフホストのリレーには https:// のアドレスが必要です。",
+          "unreachable": "そのアドレスに接続できません。リレーが動いていて、このコンピューターから到達できることを確認してください。",
+          "certificate": "リレーの証明書が信頼されていません。セルフホストのリレーには、ブラウザーが信頼する証明書が必要です。",
+          "not_a_relay": "そのアドレスは codeg-relay ではありません。",
+          "unsupported_version": "このリレーのプロトコルバージョンはこの BeeCode に対応していません。リレーか BeeCode を更新してください。",
+          "no_access_key_mode": "このリレーはアクセスキーを受け付けないため、セルフホストのリレーとして追加できません。",
+          "key_rejected": "リレーがアクセスキーを拒否しました。リレーが表示したリンクをもう一度コピーしてください。",
+          "duplicate": "このリレーはすでに追加されています。",
+          "too_many": "セルフホストのリレーは最大 {max} 個まで追加できます。"
+        },
+        "placeholder": "https://relay.example.org/#key=crk_…",
+        "pasteLabel": "リレーのリンクを貼り付け",
+        "check": "確認して追加",
+        "checking": "確認中：codeg-relay かどうか、プロトコルバージョン、アクセスキー…",
+        "deployLink": "リレーがまだない？ Docker コマンド 1 つでデプロイ →",
+        "cancel": "キャンセル",
+        "rename": "名前を変更",
+        "remove": "削除",
+        "switchLabel": "{name} を使用",
+        "added": "{name} を追加しました",
+        "badge": "セルフホスト",
+        "menu": "{name} のその他の操作",
+        "add": "追加",
+        "addTitle": "セルフホストのリレーを追加",
+        "linkHint": "リレーの初回起動時に表示されたリンクを貼り付けてください。"
+      },
+      "hosted": {
+        "shortName": "SpaceRing リレー",
+        "recommended": "おすすめ",
+        "switchLabel": "SpaceRing リレー",
+        "needsScope": "{name} としてサインイン済みですが、リレーの使用はまだ許可されていません",
+        "needsScopeAnonymous": "サインイン済みですが、リレーの使用はまだ許可されていません",
+        "reauthorize": "再認可",
+        "off": "オフ",
+        "tierFree": "無料",
+        "tierPaid": "有料",
+        "name": "SpaceRing リレー",
+        "unavailable": "リレーの状態を読み取れませんでした。",
+        "signInToUse": "SpaceRing にログインすると使えます",
+        "signingIn": "ブラウザーでログインを完了してください",
+        "signInAndTurnOn": "ログインしてオン",
+        "signInExpired": "ログインが無効になりました",
+        "signInAgain": "再ログイン",
+        "limits": "最大 {hosts} 台のコンピューター、各 {devices} 台までのデバイス",
+        "account": "アカウント",
+        "manageAccount": "システム設定で管理",
+        "details": "SpaceRing リレーの設定",
+        "accountAutoApprove": "同じ SpaceRing アカウントにサインインしているデバイスは確認不要",
+        "accountAutoApproveHint": "ここで確認せずに接続されます。SpaceRing アカウントが乗っ取られると、このコンピューターを完全に操作されるおそれがあります。"
+      },
+      "region": {
+        "label": "リージョン",
+        "selectLabel": "SpaceRing リージョン",
+        "placeholder": "リージョンを選択",
+        "rtt": "{ms} ms",
+        "unreachable": "到達不可",
+        "retiring": "まもなく提供終了",
+        "refresh": "更新",
+        "status": {
+          "switching": "{name} に切り替えています…",
+          "switchFailed": "切り替えられませんでした。引き続き {name} を使用しています",
+          "switchFailedTo": "{name} に切り替えられませんでした",
+          "retired": "{name} はまもなく提供を終了します。別のリージョンを選んでください。",
+          "missing": "選択したリージョンは提供を終了しました。別のリージョンを選んでください。",
+          "refreshFailed": "最新のリージョン一覧を取得できませんでした。保存済みの一覧を使用しています。"
+        },
+        "dialogTitle": "リージョンを選択",
+        "dialogDescription": "あなたとお使いのデバイスに近いリージョンを選んでください。いつでも変更でき、ペアリング済みのデバイスも自動的に追従します。",
+        "dialogLatencyNote": "遅延はこのコンピューターから各リージョンまでの値です。",
+        "measuring": "遅延を測定しています…",
+        "recommended": "おすすめ",
+        "empty": "現在利用できるリージョンがありません。しばらくしてからもう一度お試しください。",
+        "confirm": "オンにする",
+        "hint": "自分とデバイスに近い地域を選んでください。変更するとペアリング済みのデバイスも自動で追従します",
+        "refreshHint": "このコンピューターから各地域への遅延を測り直す"
+      },
+      "commandError": {
+        "srn_signed_out": "先に SpaceRing にサインインしてください。",
+        "srn_needs_scope": "リレーを使うには SpaceRing の再認可が必要です。",
+        "srn_host_removed": "このコンピューターは SpaceRing コンソールで削除されました。",
+        "srn_host_limit": "SpaceRing のプランでこれ以上コンピューターを追加できません。",
+        "srn_host_taken": "このコンピューターは別の SpaceRing アカウントに登録されています。",
+        "key_rejected": "アクセスキーが拒否されました。リレーのリンクをもう一度貼り付けてください。",
+        "not_a_relay": "codeg-relay ではないか、互換性のないバージョンです。",
+        "unreachable": "リレーに接続できませんでした。ネットワークを確認して、もう一度お試しください。",
+        "other": "リレーで今は処理できませんでした。もう一度お試しください。",
+        "srn_region_unknown": "この SpaceRing の地域は提供されなくなりました。別の地域を選んでください。",
+        "srn_region_retired": "この SpaceRing の地域は廃止予定のため選べません。別の地域を選んでください。",
+        "relay_unavailable": "リレー機能はまだ起動中です。しばらくしてからもう一度お試しください。",
+        "shared_token_required": "このブラウザーは追加済みのデバイスとしてサインインしているため、接続できる相手を変更できません。アクセストークンそのもの、または BeeCode が動いているコンピューターでの操作が必要です。",
+        "not_found": "すでに存在しません。別の場所で削除されたばかりかもしれません。",
+        "identity_unavailable": "このコンピューターのリレー ID を読み取れません（キーチェーンがロックされていませんか？）。ロックを解除してもう一度お試しください。"
+      },
+      "enableError": {
+        "srn_signed_out": "SpaceRing リレーをオンにできませんでした：先に SpaceRing にサインインしてください。",
+        "srn_needs_scope": "SpaceRing リレーをオンにできませんでした：リレーを使うには SpaceRing の再認可が必要です。",
+        "srn_host_removed": "SpaceRing リレーをオンにできませんでした：このコンピューターは SpaceRing コンソールで削除されました。",
+        "srn_host_limit": "SpaceRing リレーをオンにできませんでした：プランでこれ以上コンピューターを追加できません。",
+        "srn_host_taken": "SpaceRing リレーをオンにできませんでした：このコンピューターは別の SpaceRing アカウントに登録されています。",
+        "key_rejected": "SpaceRing リレーをオンにできませんでした：リレーがこのコンピューターのキーを拒否しました。",
+        "not_a_relay": "SpaceRing リレーをオンにできませんでした：リレーのバージョンに互換性がありません。",
+        "unreachable": "SpaceRing リレーをオンにできませんでした：SpaceRing に接続できません。ネットワークを確認して、もう一度お試しください。",
+        "other": "SpaceRing リレーをオンにできませんでした。しばらくしてからもう一度お試しください。",
+        "identity_unavailable": "SpaceRing リレーをオンにできませんでした：このコンピューターのリレー ID を読み取れません（キーチェーンがロックされていませんか？）。"
+      }
+    },
+    "advanced": {
+      "title": "詳細",
+      "identity": "リモートアクセス ID",
+      "reset": "ID をリセット",
+      "resetTitle": "リモートアクセス ID をリセットしますか？",
+      "resetDescription": "QR コードでペアリングしたすべてのデバイスが切断され、再ペアリングが必要になります。直接アクセスには影響しません。",
+      "resetConfirm": "リセット",
+      "resetDone": "リモートアクセス ID をリセットしました",
+      "identityHint": "ペアリング済みのデバイスはこれでこのコンピューターを識別します。漏洩が疑われるときはリセットしてください。QR コードでペアリングしたデバイスはすべて再ペアリングが必要です。"
+    },
+    "direct": {
+      "title": "直接アクセス",
+      "switchLabel": "直接アクセス",
+      "viaThis": "現在これを使ってアクセスしています",
+      "tokenLabel": "アクセストークン",
+      "copyToken": "アクセストークンをコピー",
+      "listen": "待ち受け",
+      "listenServerHint": "サーバーの起動設定（CODEG_PORT / CODEG_HOST）で決まります。",
+      "saveConfigFailed": "直接アクセスの設定を保存できませんでした",
+      "stopFailed": "直接アクセスをオフにできませんでした",
+      "confirmTitle": "BeeCode をローカルネットワークに公開しますか？",
+      "confirmDescription": "直接アクセスは {address} で待ち受けます。同じネットワーク上のどのデバイスからも、アクセストークンがあればターミナルやエージェントを含む BeeCode にアクセスできます。",
+      "confirmStart": "オンにする",
+      "cancel": "キャンセル",
+      "copy": "コピー",
+      "open": "開く",
+      "hide": "非表示",
+      "show": "表示",
+      "regenerate": "再生成",
+      "tokenPlaceholder": "空欄の場合は自動生成",
+      "port": "ポート",
+      "stalePortOccupiedTitle": "ポート {port} は他のプロセスに使用されています",
+      "stalePortUnknownTitle": "ポート {port} の状態を確認できません",
+      "bindHost": "待ち受け",
+      "bindHostAll": "すべてのインターフェース（0.0.0.0）",
+      "bindHostLocal": "このコンピューターのみ（127.0.0.1）",
+      "bindHostAllHint": "ローカルネットワーク上のデバイスがアクセストークンでサービスに接続できます。",
+      "bindHostLocalHint": "このコンピューターからのみ接続できます。リバースプロキシや Tailscale Serve の背後で使う場合などに。",
+      "tokenOnComputer": "アクセストークンはこのコンピューターで確認してください",
+      "onLine": "オン",
+      "offLine": "オフ · 同じネットワークや独自ドメインでブラウザーから開き、アクセストークンで入ります",
+      "details": "直接アクセスの設定",
+      "addressSwitch": "表示するアドレスを選ぶ",
+      "addressSwitchHint": "ここで表示・オープンするアドレスが変わるだけです。どのアドレスでもアクセスできます。",
+      "regenerateHint": "再生成（古いトークンはすぐに無効になります）",
+      "portDefault": "既定は {port}",
+      "tokenHint": "新しいブラウザーは最初だけこれで入り、その後は自分専用のデバイストークンに切り替わります",
+      "lockedWhileRunning": "直接アクセスをオフにすると変更できます",
+      "stalePortHint": "解放されるまで使えません。別のポートにするか、使用中のプロセスを終了してください"
+    },
+    "devices": {
+      "title": "デバイス",
+      "autoRemove": "90 日間使われていないデバイスは自動的に削除されます（このコンピューターの電源が入っている時間のみ数えます）。",
+      "paired": {
+        "onlyVia": "{relays} 経由のみ：{excluded} のデバイス上限を超えています",
+        "noRelayRoom": "{excluded} のデバイス上限を超えているため、現在は接続できません"
+      },
+      "online": "オンライン",
+      "onlineVia": "オンライン · {relay} 経由",
+      "lastOnline": "最終オンライン {time}",
+      "neverConnected": "まだ接続されていません",
+      "rename": "名前を変更",
+      "remove": "削除",
+      "lastUsed": "最終使用 {time}",
+      "neverUsed": "まだ使用されていません",
+      "addedAt": "{date} に追加",
+      "current": "このデバイス",
+      "selfRemoved": "このブラウザーも削除されました。引き続き使うには、アクセストークンをもう一度入力してください。",
+      "full": "リストがいっぱいです（{max} 台のブラウザー）。新しいブラウザーもアクセストークンで入れますが、ここでいくつか削除するまで個別に表示・削除できません。",
+      "refusedFull": "このブラウザーを追加できませんでした。追加できるブラウザーは最大 {max} 台です。下でいくつか削除してから、このページを再読み込みしてください。",
+      "refusedRoomNow": "空きができました。このページを再読み込みすると、このブラウザーが追加されます。",
+      "directUnavailable": "直接アクセスのデバイスを読み取れませんでした。",
+      "directBadge": "直接アクセス",
+      "description": "このコンピューターにアクセスできるスマホとブラウザーです。",
+      "count": "{total} 台 · {online} 台オンライン",
+      "add": "デバイスを追加",
+      "empty": "まだデバイスがありません",
+      "emptyHint": "スマホでコードを読み取り、このコンピューターで確認するとここに表示されます。",
+      "emptyOffHint": "まず上で接続方法をオンにしてください。",
+      "onlineDirect": "オンライン · 直接アクセス",
+      "viaRelayBadge": "QR ペアリング",
+      "pushBadge": "通知",
+      "menu": "{name} のその他の操作",
+      "removeAllDirect": "直接アクセスのブラウザーをすべて削除",
+      "loading": "デバイスを読み込んでいます…",
+      "relayUnavailable": "QR でペアリングしたデバイスを読み取れませんでした。"
+    },
+    "description": "スマホや別のコンピューターから、このコンピューターの BeeCode を使えます。",
+    "expand": "展開",
+    "collapse": "折りたたむ",
+    "methods": {
+      "title": "接続方法",
+      "description": "複数を同時にオンにできます。デバイスはつながるものを自動で選びます。",
+      "addOwnHint": "自分のサーバーで動かすので、データは自分のマシンしか通りません（{count}/{max}）"
+    },
+    "status": {
+      "label": "リモートアクセスの状態",
+      "add": "デバイスを追加",
+      "offTitle": "リモートアクセスはまだオンになっていません",
+      "offDescription": "オンにすると、スマホや別のコンピューターからこのコンピューターの BeeCode を引き続き使えます。おすすめは SpaceRing リレー：どのネットワークでも使え、エンドツーエンドで暗号化され、ポートを開く必要もありません。",
+      "turnOnSrn": "SpaceRing リレーでオンにする",
+      "useDirect": "直接アクセスを使う",
+      "turnOnSrnShort": "SpaceRing リレーをオン",
+      "inUse": "{count} 台のデバイスが使用中",
+      "noneInUse": "現在使用中のデバイスはありません",
+      "noneAdded": "まだデバイスがありません",
+      "anyNetworkTitle": "どのネットワークからでもこのコンピューターにアクセスできます",
+      "via": "{methods} 経由",
+      "viaSrnRegion": "SpaceRing リレー（{region}）",
+      "directOnlyTitle": "直接アクセスでしか接続できません",
+      "directOnly": "このネットワークの外からは（独自ドメインがなければ）つながりません",
+      "unreachableTitle": "現在ほかのデバイスからこのコンピューターにアクセスできません",
+      "connecting": "オンにしたリレーはまだつながっていません",
+      "issue": {
+        "signInTitle": "SpaceRing リレーには再ログインが必要です",
+        "signIn": "SpaceRing のログインが無効になったため、経由するデバイスはつながりません",
+        "scopeTitle": "SpaceRing リレーには再認可が必要です",
+        "scope": "ログインにリレーの利用が含まれていないため、経由するデバイスはつながりません",
+        "regionTitle": "SpaceRing リレーの地域を変更してください",
+        "stoppedTitle": "SpaceRing リレーが停止しました"
+      },
+      "signInAgain": "再ログイン",
+      "reauthorize": "再認可",
+      "chooseRegion": "地域を選ぶ",
+      "openConsole": "SpaceRing コンソールを開く",
+      "clockSkew": "このコンピューターの時計が SpaceRing と約 {minutes} 分ずれています。ペアリングやサインインに失敗することがあります。システム設定で時刻の自動設定をオンにしてください。"
+    }
+  },
+  "RemoteAccess": {
+    "spaceRing": "SpaceRing",
+    "connect": {
+      "title": "デバイスを追加",
+      "description": "スマートフォンの BeeCode アプリでスキャンするか、別のコンピューターのブラウザーで開くと、そのデバイスからこのコンピューターの BeeCode を使えます。",
+      "appTitle": "BeeCode アプリをダウンロード",
+      "appDownload": "{platform} 版をダウンロード",
+      "tabRelay": "どのネットワークでも · スキャンしてペアリング",
+      "tabDirect": "直接アクセス",
+      "loading": "読み込み中…",
+      "relayUnavailable": "リレーの状態を読み取れませんでした。",
+      "openSettings": "設定を開く",
+      "generating": "QR コードを作成しています…",
+      "pairingFailed": "ペアリングコードを作成できませんでした: {message}",
+      "retry": "再試行",
+      "expired": "QR コードの有効期限が切れました",
+      "regenerate": "再生成",
+      "copyLink": "リンクをコピー",
+      "copied": "コピーしました",
+      "address": "アドレス",
+      "copyAddress": "アドレスをコピー",
+      "copyToken": "アクセストークンをコピー",
+      "directLoopback": "直接アクセスはこのコンピューター（{address}）でのみ待ち受けているため、他のデバイスからは接続できません。設定で待ち受けアドレスをすべてのネットワークインターフェースに変更してください。",
+      "tokenOnComputer": "アクセストークンはこのコンピューターで確認してください",
+      "relayOffTitle": "リレー経由のアクセスがオフです",
+      "relayOffDetail": "設定で SpaceRing またはセルフホストのリレーをオンにすると、どのネットワークからでもスキャンでデバイスを追加できます。",
+      "relayNoneOnlineTitle": "オンラインのリレーがありません",
+      "relayNoneOnlineDetail": "オンにしたリレーはまだ接続されていません。接続されるとここに QR コードが表示されます。",
+      "relaySteps": {
+        "scan": {
+          "title": "BeeCode アプリでスキャン",
+          "detail": "アプリがなくても、カメラでスキャンすればブラウザーで開けます"
+        },
+        "verify": {
+          "title": "数字を確認",
+          "detail": "両方に同じ 6 桁の数字が表示されたら、ここで「許可」をクリック"
+        },
+        "done": {
+          "title": "完了",
+          "detail": "次回からはスマートフォンで直接開くだけ。スキャンは不要です"
+        }
+      },
+      "waiting": "スキャンを待っています…",
+      "renewsIn": "{time} 後に自動で更新",
+      "disconnected": "リレーとの接続が切れ、QR コードは無効になりました",
+      "relayChooser": "QR コードが経由するリレー",
+      "via": "経由: {relay}",
+      "directOffTitle": "直接アクセスがオフです",
+      "directOffDetail": "オンにすると、同じネットワーク上のデバイスが BeeCode アプリまたはブラウザーでこのコンピューターの BeeCode を開けます。",
+      "turnOn": "オンにする",
+      "confirmStartTitle": "BeeCode をローカルネットワークに公開しますか？",
+      "confirmStartDescription": "直接アクセスは {address} で待ち受けます。同じネットワーク上のどのデバイスも、アクセストークンがあれば BeeCode（ターミナルやエージェントを含む）に接続できます。",
+      "cancel": "キャンセル",
+      "directSteps": {
+        "network": {
+          "title": "同じネットワークに接続",
+          "detail": "このコンピューターと同じ Wi-Fi、または設定したドメインにアクセスできること"
+        },
+        "open": {
+          "title": "スキャンして開く",
+          "detail": "スマートフォンのブラウザーで <code>{address}</code> を開きます"
+        },
+        "token": {
+          "title": "アクセストークンを入力",
+          "detail": "初回だけ必要です"
+        }
+      },
+      "addedTitle": "{device} を追加しました",
+      "addedDescription": "今後はスマートフォンで開くだけです：BeeCode アプリ、または追加したブラウザーで開きます（「ホーム画面に追加」がおすすめ）。「設定 → リモートアクセス → デバイス」からいつでも削除できます。",
+      "addAnother": "もう 1 台追加",
+      "finish": "完了",
+      "qrPairingLabel": "デバイスをペアリングする QR コード",
+      "qrAddressLabel": "直接アクセスのアドレスの QR コード",
+      "needsAccessToken": "アクセストークンでの確認が必要です",
+      "directScanSteps": {
+        "scan": {
+          "title": "BeeCode アプリでスキャン",
+          "detail": "スマートフォンのアプリでコンピューターを追加し、このコードをスキャンします"
+        },
+        "allow": {
+          "title": "ここで許可",
+          "detail": "デバイス名がここに表示されたら「許可」をクリック"
+        },
+        "done": {
+          "title": "完了",
+          "detail": "次回からは自動で接続します。アクセストークンは不要です"
+        }
+      },
+      "addManually": "手動で追加",
+      "scanInstead": "アプリでスキャン",
+      "qrDirectPairingLabel": "BeeCode アプリでデバイスを追加する QR コード"
+    },
+    "approval": {
+      "title": "このデバイスを追加しますか？",
+      "description": "許可すると、このデバイスはこのコンピューターの前にいるのと同じように BeeCode を使えます（コードの閲覧と変更、エージェントの実行）。自分の操作でなければ「拒否」をクリックしてください。",
+      "checkCode": "スマートフォンに表示された数字を確認",
+      "noCapacity": "リレーのデバイス枠に空きがないため、今は許可できません。「デバイス」で使っていないデバイスを削除してから、もう一度スキャンしてもらってください。",
+      "manageDevices": "デバイスを管理",
+      "autoDeny": "{time} 後に自動で拒否",
+      "queued": "ほかに {count} 件のリクエスト",
+      "deny": "拒否",
+      "allow": "許可",
+      "decideFailed": "応答を送信できませんでした: {message}",
+      "via": "経由: {relay}",
+      "matchHint": "両方が一致したら「許可」をクリック",
+      "fullControl": "このデバイスはこのコンピューターを完全に操作できるようになります。後から削除してもアクセスを断つだけで、すでに行われた変更は元に戻せません。",
+      "answerFailed": "応答を送信できませんでした。もう一度お試しください。",
+      "viaDirect": "直接アクセス",
+      "directAsk": "{device} が直接アクセスでの接続を求めています",
+      "directFrom": "接続元 <code>{address}</code>",
+      "directHint": "そのデバイスでたった今コードをスキャンした場合のみ許可してください。",
+      "directDevicesFull": "直接アクセスのデバイスがいっぱいです。「デバイス」で使わなくなったものを削除してから、もう一度スキャンしてください。",
+      "addsKnownDevice": "登録済みのデバイス",
+      "addsLanAsk": "{device} が LAN アクセスの追加を求めています",
+      "addsRelayAsk": "{device} がリレーアクセスの追加を求めています",
+      "addsHint": "すでに一つの方法でこのコンピューターに接続できます。許可するとこの方法も使えます。あとでデバイスを削除すると両方とも削除されます。",
+      "accountAsk": "SpaceRing アカウントの {device} がこのコンピューターへの接続を求めています",
+      "accountHint": "そのデバイスでたった今このコンピューターを選んだ場合のみ許可してください。"
+    },
+    "srnSignOut": {
+      "title": "SpaceRing からサインアウトしますか？",
+      "description": "このコンピューターでは SpaceRing リレーがオンになっています。サインアウトすると、SpaceRing 経由で接続しているデバイスは切断され、もう一度サインインするまで接続できません。",
+      "confirm": "サインアウト",
+      "cancel": "キャンセル"
+    },
+    "sharedToken": {
+      "title": "この操作を確認するにはアクセストークンを入力してください",
+      "description": "このブラウザーはダイレクトアクセスで追加されたデバイスのため、リモートアクセスを自分で管理できません。確認するには、この BeeCode のアクセストークンを入力してください。トークンはこの操作にだけ使われ、保存されません。",
+      "label": "アクセストークン",
+      "confirm": "確認",
+      "cancel": "キャンセル",
+      "wrongToken": "アクセストークンが受け付けられませんでした。確認してもう一度お試しください。",
+      "notSharedToken": "これはデバイスのトークンで、この BeeCode のアクセストークンではありません。"
+    }
   },
   "DirectoryBrowser": {
     "title": "ディレクトリを参照",
@@ -5109,7 +5656,8 @@
       "fr": "フランス語",
       "pt": "ポルトガル語",
       "ar": "アラビア語"
-    }
+    },
+    "moreActions": "{name} のその他の操作"
   },
   "ModelProviderSettings": {
     "sectionTitle": "モデルプロバイダー",
@@ -5413,7 +5961,9 @@
       "save": "保存",
       "delete": "削除",
       "dragSort": "ドラッグして並べ替え",
-      "dragSortMessage": "クイックメッセージを並べ替え: {name}"
+      "dragSortMessage": "クイックメッセージを並べ替え: {name}",
+      "editOrder": "並べ替え",
+      "doneOrder": "完了"
     },
     "fields": {
       "title": "タイトル",
@@ -5436,7 +5986,8 @@
       "created": "クイックメッセージを作成しました",
       "saved": "クイックメッセージを保存しました",
       "deleted": "クイックメッセージを削除しました"
-    }
+    },
+    "noMatch": "一致するクイックメッセージはありません。"
   },
   "ConversationTags": {
     "tags": "タグ",
@@ -5815,10 +6366,10 @@
         "skipped": "既存のファイル {count} 件をそのまま残しました",
         "refused": "{count} 件のセッションデータベースは書き戻されませんでした",
         "refusedHint": "古いバックアップのもので、データベースと先行書き込みログが別々に保存されており、両者が対応することを証明できません。既存のデータベースは変更していません — 別フォルダーへの復元を選べば元のファイルを取得できます。",
-        "restartNow": "今すぐ再起動",
-        "later": "あとで",
         "unsupportedNames": "ファイル名がこのシステムで使えないため、{count} 件のファイルは復元されませんでした",
-        "unsupportedNamesHint": "別の OS でバックアップされたファイルで、このシステムでは使えない文字（\\ や : など）が名前に含まれています。それ以外は通常どおり復元されます。"
+        "unsupportedNamesHint": "別の OS でバックアップされたファイルで、このシステムでは使えない文字（\\ や : など）が名前に含まれています。それ以外は通常どおり復元されます。",
+        "restartNow": "今すぐ再起動",
+        "later": "あとで"
       }
     },
     "remoteUnsupported": "バックアップと復元は BeeCode を実行しているマシンのデータを対象とします。現在リモートワークスペースに接続中です。そのサーバー上で直接バックアップを管理してください。",
@@ -5939,6 +6490,7 @@
     "passphrasePlaceholder": "暗号化パスフレーズ",
     "passphraseHint": "このマシンのキーチェーンにのみ保存され、アップロードされません。他のマシンでも同じパスフレーズを入力してください。",
     "assistantsRenamed": "{count} 件のアシスタントがこの端末の既存のものと同名だったため、名前を変更しました。",
+    "assistantsPersonaKept": "{count} 件のアシスタントはこの端末の人設をそのまま残しました。すでにこの端末で人設ファイルを書いているため、インポートでは上書きしません。",
     "conflictTitle": "自動アップロードを一時停止しています",
     "conflictBody": "サーバーには {device} が {time} に作成した、このマシンでまだ復元していないスナップショットがあります。アップロードするとそれを置き換え、サーバーには以前のコピーが残りません。",
     "conflictRestore": "復元する",
@@ -5948,8 +6500,7 @@
     "overwriteConfirmTitle": "サーバーのスナップショットを置き換えますか？",
     "overwriteConfirmBody": "{device} が {time} に作成したスナップショットを、このマシンの設定で置き換えます。サーバーには以前のコピーが残らないため、そのマシンの設定はそのマシンからしか取り戻せません。",
     "overwriteConfirmAction": "置き換える",
-    "lastPulledAt": "最終復元：{time}",
-    "assistantsPersonaKept": "{count} 件のアシスタントはこの端末の人設をそのまま残しました。すでにこの端末で人設ファイルを書いているため、インポートでは上書きしません。"
+    "lastPulledAt": "最終復元：{time}"
   },
   "backup": {
     "restore": {
@@ -5992,6 +6543,7 @@
     "disconnectedTitle": "接続が切断されました",
     "reconnectingDescription": "サーバーへの再接続を試みています。通常は数秒で自動的に復旧します。",
     "reconnectNow": "今すぐ再接続",
+    "switchComputer": "コンピューターを切り替え",
     "sessionExpiredTitle": "セッションの有効期限が切れました",
     "sessionExpiredDescription": "セッションが無効になりました。続行するには再度サインインしてください。",
     "proxySignInTitle": "サインインの有効期限切れ",
@@ -5999,7 +6551,60 @@
     "goToLogin": "ログインへ移動",
     "versionChangedTitle": "サーバーは BeeCode {version} で動作しています",
     "versionChangedDescription": "このページはまだ {version} です。再読み込みするとサーバーのバージョンを使用します。",
-    "reloadPage": "再読み込み"
+    "reloadPage": "再読み込み",
+    "relayRefusedTitle": "接続が拒否されました",
+    "relayRefusedDescription": "コンピューター上の BeeCode がこのデバイスを拒否しました。再読み込みして接続し直してください。拒否が続く場合は、コンピューター側でこのデバイスをもう一度接続してください。",
+    "connecting": "接続しています…",
+    "reconnecting": "再接続しています…",
+    "phoneOffline": "スマートフォンがオフラインです",
+    "deviceOffline": "このデバイスはオフラインです",
+    "serverUnreachable": "サーバーに接続できません",
+    "computerOffline": "{name} はオフラインです",
+    "computerUnreachable": "{name} に接続できません",
+    "theComputer": "コンピューター",
+    "retry": "再試行",
+    "retrying": "再試行中…",
+    "phoneRemovedTitle": "このスマートフォンは削除されました",
+    "phoneRemovedDescription": "コンピューターはこのスマートフォンを受け付けなくなりました。引き続き使うには、コンピューターを追加し直してください。",
+    "addAgain": "追加し直す"
+  },
+  "RelayApp": {
+    "uploadTooLarge": "リレー経由のアクセスでは 512 MB を超えるファイルはアップロードできません。"
+  },
+  "RelayPushSettings": {
+    "title": "このデバイスにプッシュ通知",
+    "description": "このページを閉じていても、このデバイスで通知を受け取れます。プッシュ通知がオンの間、プッシュで届くイベントはプッシュでのみ通知され、このページ自体の通知は表示されません。",
+    "loadFailed": "プッシュ通知の状態を読み取れませんでした: {error}",
+    "enableFailed": "プッシュ通知をオンにできませんでした",
+    "disableFailed": "プッシュ通知をオフにできませんでした",
+    "saveFailed": "プッシュ通知の設定を保存できませんでした",
+    "permissionDenied": "このページの通知はブロックされています。ブラウザーの設定で許可してから、もう一度お試しください。",
+    "permissionDismissed": "通知の権限が許可されませんでした。",
+    "noServiceWorker": "このページにはプッシュを受け取る Service Worker がありません。再読み込みしてから、もう一度お試しください。",
+    "eventsTitle": "プッシュするイベント",
+    "eventsHint": "このデバイスに通知するエージェントのイベントです。",
+    "hideContent": "通知の内容を隠す",
+    "hideContentHint": "通知には何が起きたかだけを表示し、会話のタイトルやエージェントは含めません。",
+    "testTitle": "テスト通知",
+    "testHint": "今すぐこのデバイスに通知を送り、プッシュが届くか確認します。",
+    "sendTest": "テスト通知を送信",
+    "testOk": "送信しました。プッシュサービスが受け付けました。",
+    "testFailed": "送信できませんでした: {reason}",
+    "statusOnly": "プッシュサービスの応答は {status} でした",
+    "networkError": "プッシュサービスに接続できませんでした",
+    "lastFailure": "前回のプッシュ失敗: {time} · {reason}",
+    "expired": "購読の有効期限が切れました。プッシュ通知をもう一度オンにしてください。",
+    "limitations": "iOS は 16.4 以降が必要で、先にこのページをホーム画面に追加しておく必要があります。Chrome は FCM 経由でプッシュを受け取るため、コンピューターから FCM に接続できる必要があります。中国本土のネットワークでは通常接続できません。",
+    "homeScreenRequired": "iPhone と iPad では、このページをホーム画面に追加してからでないとプッシュを受け取れません。「共有」→「ホーム画面に追加」をタップし、ホーム画面から BeeCode を開いてください（iOS 16.4 以降）。",
+    "unsupported": "このブラウザーはプッシュ通知を受け取れません。",
+    "nativeDescription": "BeeCode アプリを閉じていても、バックグラウンドにあっても、このスマートフォンで通知を受け取れます。",
+    "nativeExpired": "このスマートフォンのプッシュ登録の期限が切れました。次にアプリがこのコンピューターを開くと自動で更新されます。",
+    "nativePermissionDenied": "システム設定で BeeCode の通知がオフになっています。そこでオンにすると、プッシュは自動で再開します。",
+    "nativeUnsupported": "このスマートフォンには Google のプッシュサービスがないため、BeeCode はアプリを開いている間しか通知できません。",
+    "nativeNoToken": "スマートフォンのプッシュサービスがまだ応答していません。少し待ってからもう一度お試しください。",
+    "nativeRateLimited": "BeeCode のプッシュサービスが待機を求めています。1 分ほどしてからもう一度お試しください。",
+    "nativeGatewayFailed": "BeeCode のプッシュサービスに接続できませんでした。しばらくしてからもう一度お試しください。",
+    "nativeLimitations": "プッシュは BeeCode のプッシュサービスと Apple または Google を経由して届きます。内容は暗号化されており、読めるのはこのスマートフォンだけです。"
   },
   "LiveFeedback": {
     "placeholder": "{agent} の作業中にメモを送る…",
@@ -6113,7 +6718,8 @@
     "eventsTitle": "イベント",
     "eventsHint": "邪魔してほしくないイベントをオフにします。数秒以内の同じイベントは 1 つにまとめられます。権限リクエストには計画の承認も含まれます。",
     "eventBackgroundTask": "バックグラウンドタスク",
-    "eventWorkTask": "ワークタスク"
+    "eventWorkTask": "ワークタスク",
+    "nativeAppNote": "BeeCode アプリでは、通知はアプリのプッシュ通知としてこのスマートフォンに届きます。ここではブラウザ通知は使いません。"
   },
   "WindowAttentionSettings": {
     "title": "タスクバー / Dock のアラート",
@@ -6892,6 +7498,7 @@
     "requeueSessionLabel": "次回実行のセッション",
     "requeueSessionContinue": "元のセッションを続ける",
     "requeueSessionFresh": "新しいセッションでやり直す",
+    "moreActions": "その他の操作",
     "actionArchive": "アーカイブ",
     "actionUnarchive": "アーカイブ解除",
     "actionDefer": "後で対応",
@@ -6966,7 +7573,7 @@
     "threadCommentLabelSeveral": "タスク完了時に各 Issue のスレッドへコメントする",
     "threadCommentReplyLabel": "#{number} への返信",
     "threadCommentPlaceholder": "空欄なら作業の届け方だけを投稿します。",
-    "threadCommentHint": "エージェントの下書きです。公開前に確認してください。Codeg は作業の届け方を示す 1 行を追加し、リポジトリ設定で有効なら Codeg の署名も付けます。",
+    "threadCommentHint": "エージェントの下書きです。公開前に確認してください。BeeCode は作業の届け方を示す 1 行を追加し、リポジトリ設定で有効なら BeeCode の署名も付けます。",
     "completeSubmit": "完了",
     "settingsTitle": "タスク設定",
     "settingsDescription": "{folder} のタスクの既定値。",
@@ -7105,7 +7712,7 @@
     "deliverPrClosesFixedMr": "このタスクの最初のデリバリーで確定済みです。変更するには、フォージ上でマージリクエストの説明を編集してください。",
     "deliverPrRemoteLoading": "プロジェクトのリモートを読み込んでいます…",
     "deliverPrRemoteMissingDescription": "このプロジェクトにはまだ origin リモートがないため、プルリクエストを作成できません。",
-    "deliverPrRemoteUnsupportedDescription": "このプロジェクトの origin は {host} にあり、codeg はそれを GitHub・GitLab・Gitea として認識できないため、プルリクエストを作成できません。",
+    "deliverPrRemoteUnsupportedDescription": "このプロジェクトの origin は {host} にあり、BeeCode はそれを GitHub・GitLab・Gitea として認識できないため、プルリクエストを作成できません。",
     "deliverPrRemoteFailedDescription": "プロジェクトのリモートを読み込めなかったため、まだプルリクエストを作成できません。",
     "deliverPrRemoteStepAddOrigin": "プロジェクトのフォルダーで origin を追加します：",
     "deliverPrRemoteSetUrlHint": "origin が既にあり別の場所を指している場合は",
@@ -7122,7 +7729,7 @@
     "deliverPrTitleLabelMr": "マージリクエストのタイトル",
     "deliverPrBodyLabel": "プルリクエストの説明",
     "deliverPrBodyLabelMr": "マージリクエストの説明",
-    "deliverPrBodyPlaceholder": "何を、なぜ変更し、どう検証したか。空のままにすると codeg が追加する参照だけになります。",
+    "deliverPrBodyPlaceholder": "何を、なぜ変更し、どう検証したか。空のままにすると BeeCode が追加する参照だけになります。",
     "deliverPrBodyPreview": "説明全体をプレビュー",
     "deliverPrBodyPreviewMr": "説明全体をプレビュー",
     "deliverPrDraft": "ドラフトとして作成",
@@ -7151,6 +7758,8 @@
     "deliverPrBackSubmit": "push",
     "deliverPrBackDone": "プルリクエストに push しました",
     "deliverPrBackDoneMr": "マージリクエストに push しました",
+    "badgePersonalAgent": "パーソナルエージェント",
+    "badgePersonalAgentExecutor": "パーソナルエージェント · {executor}",
     "deliverPrUncommitted": "タスクのワークツリーに未コミットのファイルが {count} 件あります。先に {branch} にコミットしてから、ほかの変更と一緒に push します。",
     "deliverPrUncommittedFiles": "コミットするファイル",
     "deliverPrCommitMessageLabel": "コミットメッセージ",
@@ -7169,9 +7778,7 @@
     "conversationSelectionReplaced": "このタスクのエージェントは会話のものと異なります。次の実行では以下の設定で新しい会話を開始します。",
     "settingsAgentFrozenHint": "タスクは作成時のエージェントとオプションを保持します — ここでの変更はこの後に作成するタスクに適用されます。",
     "actionEditTaskConfig": "タスク設定を編集",
-    "selectorOnlyHint": "レビュー中はエージェントのオプションのみ変更でき、説明とタイトルはそのままです。",
-    "badgePersonalAgent": "パーソナルエージェント",
-    "badgePersonalAgentExecutor": "パーソナルエージェント · {executor}"
+    "selectorOnlyHint": "レビュー中はエージェントのオプションのみ変更でき、説明とタイトルはそのままです。"
   },
   "CustomSkillsSettings": {
     "overwrite": {
@@ -7731,6 +8338,14 @@
     "title": "リポジトリパネル",
     "pickFolder": "プロジェクトフォルダを選択",
     "noRemote": "このフォルダには認識できるリモート（origin）がありません",
+    "noRemoteTitle": "ホスティングのリモートがありません",
+    "unsupportedHostTitle": "未対応のホスティングサービス",
+    "emptyOpenIssues": "オープンなイシューはありません",
+    "emptyOpenPrs": "オープンなプルリクエストはありません",
+    "emptyOpenMrs": "オープンなマージリクエストはありません",
+    "emptyOpenIssuesHint": "新しいイシューを作成するか、「すべて」でクローズ済みのものを確認できます",
+    "emptyOpenChangesHint": "クローズ済み・マージ済みのものは「すべて」で確認できます",
+    "showAllStates": "すべて表示",
     "errors": {
       "noAccount": "{host} の {provider} アカウントが設定されていません。「設定 → バージョン管理」で追加するとこのリポジトリを読み込めます。",
       "unsupportedHost": "リポジトリパネルは GitHub、GitLab、Gitea、CNB にのみ対応しており、{host} はそのいずれとしても認識できません。自己ホスト型の GitHub Enterprise、GitLab、Gitea、Forgejo、CNB インスタンスであれば、「設定 → バージョン管理」でアカウントを追加してください。",
@@ -7849,6 +8464,7 @@
     "checksPassing": "{count} 件成功",
     "checksFailing": "{count} 件失敗",
     "checksPending": "{count} 件実行中",
+    "checksNeutralCount": "{count} 件判定なし",
     "checkAllowFailure": "失敗を許容",
     "checkSuccess": "成功",
     "checkFailure": "失敗",
@@ -7944,6 +8560,8 @@
     "settingsPrDefaultHint": "PR または MR の処理ダイアログを開いたときに選択済みになる方法です。",
     "settingsWritebackDefault": "既定でコメントを書き戻す",
     "settingsWritebackDefaultHint": "処理ダイアログにあるスイッチの初期状態です。項目ごとに変更できます。",
+    "settingsCommentFooter": "コメントに BeeCode の署名を付ける",
+    "settingsCommentFooterHint": "BeeCode が投稿するすべてのコメントの末尾に「🤖 Generated with BeeCode」を付け、BeeCode リポジトリにリンクします。",
     "settingsPromptsIntro": "常設の指示は、選んだシナリオの組み込み文の後ろ、処理ダイアログで入力した補足の前に追加されます（組み込み文をここで繰り返す必要はありません）。付くのはタスクの最初のターンだけです。毎ターン必要な文はタスク設定のプロンプトに書いてください。",
     "settingsPromptsLabel": "シナリオ",
     "settingsPromptAll": "すべてのシナリオ",
@@ -7963,7 +8581,8 @@
     "autoWebhook": "Webhook イベントでスキャン",
     "autoWebhookHint": "Issue やプルリクエストの変更がフォージから通知されたら、すぐにスキャンします。",
     "autoWebhookUrl": "ペイロード URL",
-    "autoWebhookUrlUnavailable": "デスクトップ版は Web サービスの実行中にだけ Webhook を受信できます——設定 → Web サービス で起動してください。",
+    "autoWebhookUrlUnavailable": "デスクトップ版は直接アクセスがオンのときだけ Webhook を受信できます——設定 → リモートアクセス でオンにしてください。",
+    "autoWebhookUrlRelay": "リレー経由で開いているため、コードホスティングサービスが Webhook を配信できるアドレスを表示できません。コンピューター上の BeeCode からコピーしてください。",
     "autoWebhookSecret": "シークレット",
     "autoWebhookSecretPending": "保存時にシークレットが生成されます。",
     "autoWebhookShowSecret": "シークレットを表示",
@@ -8024,9 +8643,6 @@
     "autoSkipMissingLabel": "一致するラベルなし",
     "autoSkipAuthorNotIncluded": "作成者がリスト外",
     "save": "保存",
-    "checksNeutralCount": "{count} 件判定なし",
-    "settingsCommentFooter": "コメントに Codeg の署名を付ける",
-    "settingsCommentFooterHint": "codeg が投稿するすべてのコメントの末尾に「🤖 Generated with Codeg」を付け、Codeg リポジトリにリンクします。",
     "checksAwaitingApproval": "承認待ちのワークフロー {count} 件",
     "checksApprovalShort": "承認待ち",
     "approveUnknownTitle": "承認待ちのワークフローがある可能性があります",
@@ -8193,11 +8809,11 @@
         "network": "SRN Harness に接続できませんでした。",
         "rateLimited": "SRN Harness から待機を求められました。",
         "server": "SRN Harness がエラーを返しました（{status}）。",
-        "other": "SRN Harness の応答をこの Codeg では読み取れません。"
+        "other": "SRN Harness の応答をこの BeeCode では読み取れません。"
       }
     },
     "link": {
-      "discoverOff": "この Codeg では「見つける」がオフになっているため、ここでは {ref} を開けません。"
+      "discoverOff": "この BeeCode では「見つける」がオフになっているため、ここでは {ref} を開けません。"
     },
     "discover": {
       "search": {
@@ -8320,7 +8936,7 @@
           "low": "注意が必要な点は見つかりませんでした。",
           "medium": "インストール前に確認しておきたい点があります。",
           "high": "担当者による審査を待っています。",
-          "unknown": "この Codeg はこのリスクレベルを認識できません。Codeg を更新すると解決する場合があります。"
+          "unknown": "この BeeCode はこのリスクレベルを認識できません。BeeCode を更新すると解決する場合があります。"
         },
         "reviewed": "人による審査済み",
         "notReviewed": "人による審査は未実施",
@@ -8483,12 +9099,12 @@
         "copyFailed": "クリップボードにコピーできませんでした。",
         "copyErrors": {
           "notFound": "SRN Harness にはこの定義のコピーがありません。",
-          "tooLarge": "定義ファイルが Codeg でコピーできる大きさ（256 KB）を超えています。",
-          "invalidResponse": "定義ファイルが、Codeg でコピーできるテキストではありません。",
+          "tooLarge": "定義ファイルが BeeCode でコピーできる大きさ（256 KB）を超えています。",
+          "invalidResponse": "定義ファイルが、BeeCode でコピーできるテキストではありません。",
           "invalidRef": "この定義は取得できません。ファイルのハッシュが正しくありません。",
-          "unsupported": "この Codeg はまだ定義をコピーできません。更新するとコピーできます。",
-          "unsupportedRemote": "リモートホストの Codeg はまだ定義をコピーできません。リモート側で更新するとコピーできます。",
-          "unsupportedWeb": "Codeg サーバーはまだ定義をコピーできません。サーバーを更新するとコピーできます。"
+          "unsupported": "この BeeCode はまだ定義をコピーできません。更新するとコピーできます。",
+          "unsupportedRemote": "リモートホストの BeeCode はまだ定義をコピーできません。リモート側で更新するとコピーできます。",
+          "unsupportedWeb": "BeeCode サーバーはまだ定義をコピーできません。サーバーを更新するとコピーできます。"
         }
       },
       "plugin": {
@@ -8581,14 +9197,14 @@
         "notFoundHint": "名前が変わったか、削除された可能性があります。一覧には各エージェントの現在の設定が表示されています。",
         "rename": "名前を変更",
         "remove": "削除…",
-        "notEditable": "このサーバーを持つどのエージェントでも、Codeg は変更できません。理由は下の各エージェントに表示されています。",
-        "definitionNotEditable": "この定義を持つどのエージェントでも、Codeg は変更できません。理由は下の各エージェントに表示されています。",
+        "notEditable": "このサーバーを持つどのエージェントでも、BeeCode は変更できません。理由は下の各エージェントに表示されています。",
+        "definitionNotEditable": "この定義を持つどのエージェントでも、BeeCode は変更できません。理由は下の各エージェントに表示されています。",
         "definition": "定義",
         "definitions": "定義",
         "definitionLetter": "定義 {letter}",
         "edit": "編集",
         "editLetter": "{letter} を編集",
-        "noDefinition": "Codeg が読み取れる定義を持つエージェントはありません。各エントリーの問題は下の各エージェントに表示されています。",
+        "noDefinition": "BeeCode が読み取れる定義を持つエージェントはありません。各エントリーの問題は下の各エージェントに表示されています。",
         "agents": "エージェント",
         "extra": "独自のフィールド（そのまま保持されます）：",
         "saving": "保存中…",
@@ -8606,7 +9222,7 @@
         "reserved": "組み込みサーバーの名前のため、表示のみ",
         "readOnly": "読み取り専用",
         "skipped": "セッションではスキップされます",
-        "entryUnreadable": "Codeg はこのエントリを読み取れません"
+        "entryUnreadable": "BeeCode はこのエントリを読み取れません"
       },
       "agents": {
         "showAll": "すべてのエージェントを表示（未インストール {count, number} 件）",
@@ -8626,18 +9242,18 @@
           "ok": "読み取り可能",
           "missing": "まだありません。最初の保存で作成されます",
           "unreadable": "読み取れませんでした",
-          "readOnly": "Codeg は変更しません",
+          "readOnly": "BeeCode は変更しません",
           "unknown": "状態不明（{status}）"
         },
-        "unknownAgent": "この Codeg はこのエージェントを認識できません。サーバーを管理するには Codeg を更新してください。",
+        "unknownAgent": "この BeeCode はこのエージェントを認識できません。サーバーを管理するには BeeCode を更新してください。",
         "symlink": "このパスはリンクです。保存するとリンク先のファイルに書き込まれます。",
         "commentsLost": "このファイルにはコメントがあり、保存すると削除されます。",
         "pluginGate": "プラグインのスイッチ（あわせて変更されます）：",
         "sessions": "セッション",
         "deliveryFile": "エージェントは起動時にこのファイルを自分で読み込みます。",
-        "deliverySession": "セッションの開始時に、Codeg が有効なサーバーをエージェントに渡します。",
-        "deliveryUnknown": "この Codeg は、このエージェントがサーバーをどう受け取るかを知りません。",
-        "capsUnknown": "この Codeg ではまだこのエージェントのセッションを開始していないため、セッションがどのリモートサーバーを受け取るかは不明です。",
+        "deliverySession": "セッションの開始時に、BeeCode が有効なサーバーをエージェントに渡します。",
+        "deliveryUnknown": "この BeeCode は、このエージェントがサーバーをどう受け取るかを知りません。",
+        "capsUnknown": "この BeeCode ではまだこのエージェントのセッションを開始していないため、セッションがどのリモートサーバーを受け取るかは不明です。",
         "capsAll": "直近のセッション（{when}）は HTTP と SSE のサーバーを受け取りました。",
         "capsSkips": "直近のセッション（{when}）は {transports} に対応していませんでした。この種類のサーバーはセッションでスキップされます。",
         "entries": "サーバー",
@@ -8650,12 +9266,12 @@
         "legacy": "旧い場所",
         "skipped": "セッションでスキップ",
         "builtIn": "<code>codeg-mcp</code>（組み込み）",
-        "builtInNote": "Codeg 自身のコラボレーション用サーバーです。このファイルにはなく、オン・オフは 設定 › コラボレーション で切り替えます。",
+        "builtInNote": "BeeCode 自身のコラボレーション用サーバーです。このファイルにはなく、オン・オフは 設定 › コラボレーション で切り替えます。",
         "openCollaboration": "設定を開く"
       },
       "blocks": {
-        "unknownAgent": "この Codeg はこのエージェントを認識できません。管理するには Codeg を更新してください。",
-        "listedOnly": "Codeg はこのエージェントのサーバーを表示するだけで、ファイルは変更しません。"
+        "unknownAgent": "この BeeCode はこのエージェントを認識できません。管理するには BeeCode を更新してください。",
+        "listedOnly": "BeeCode はこのエージェントのサーバーを表示するだけで、ファイルは変更しません。"
       },
       "secrets": {
         "show": "{name} を表示",
@@ -8670,7 +9286,7 @@
         "copyCommand": "コマンドをコピー"
       },
       "rowResult": {
-        "unsupported": "保存されませんでした。この Codeg は古すぎます。更新してください。",
+        "unsupported": "保存されませんでした。この BeeCode は古すぎます。更新してください。",
         "failed": "保存されませんでした。",
         "changedElsewhere": "保存されませんでした。読み込んだあとにファイルが変更されました。現在の内容を表示しています。必要ならもう一度切り替えてください。",
         "busy": "保存されませんでした。別の保存が進行中でした。",
@@ -8686,7 +9302,7 @@
         "manage": "エージェントを管理",
         "uninstall": "アンインストール…",
         "changedNote": "ここで変更したエントリーは、更新すると置き換えられます。アンインストールでは、そこでチェックしない限り残ります。",
-        "catalogOff": "更新やほかのエージェントへの追加には SRN Harness への問い合わせが必要ですが、この Codeg では SRN Harness がオフになっています。アンインストールはできます。",
+        "catalogOff": "更新やほかのエージェントへの追加には SRN Harness への問い合わせが必要ですが、この BeeCode では SRN Harness がオフになっています。アンインストールはできます。",
         "states": {
           "asInstalled": "インストール時のまま",
           "changedLocally": "ローカルで変更",
@@ -8710,8 +9326,8 @@
         "createsFile": "新しいファイル",
         "pluginGate": "プラグインのスイッチ",
         "backupCopy": "保存前のコピーはここにあります：",
-        "unsupported": "この Codeg は古すぎてこの操作はできません。更新してください。",
-        "failed": "リクエストが Codeg に届きませんでした。",
+        "unsupported": "この BeeCode は古すぎてこの操作はできません。更新してください。",
+        "failed": "リクエストが BeeCode に届きませんでした。",
         "checking": "書き込まれる内容を確認しています…",
         "reread": "読み込んだあとにファイルが変更されました。現時点で書き込まれる内容は次のとおりです。",
         "ready": "書き込まれる内容は次のとおりです。確定するまで何も保存されません。",
@@ -8721,7 +9337,7 @@
         "saved": "保存しました。",
         "busySave": "別の保存が進行中だったため、何も書き込まれませんでした。再試行してください。",
         "writeFailed": "保存が途中で失敗しました。書き込み済みのファイルはできる限り元に戻しました。各エージェントの結果をご覧ください。",
-        "unknownOutcome": "この Codeg では保存できたかどうか判断できません。設定を読み直して確認してください。",
+        "unknownOutcome": "この BeeCode では保存できたかどうか判断できません。設定を読み直して確認してください。",
         "notSaved": "何も保存されませんでした。理由は各エージェントに表示されています。"
       },
       "status": {
@@ -8755,7 +9371,7 @@
         "willReplace": "異なる定義があり、置き換えられます",
         "staysOff": "無効のまま",
         "commentsLost": "保存するとファイルのコメントが削除されます",
-        "entryReadOnly": "同じ名前のエントリーがあり、Codeg はそれを変更しません"
+        "entryReadOnly": "同じ名前のエントリーがあり、BeeCode はそれを変更しません"
       },
       "dialog": {
         "close": "閉じる",
@@ -8783,7 +9399,7 @@
         "name": "名前",
         "keyRule": "英数字、- と _ で 64 文字まで。Claude Code などのエージェントは、この名前からツール名を作ります。",
         "keyEmpty": "サーバーに名前を付けてください。",
-        "keyReserved": "<code>codeg-mcp</code> は Codeg の組み込みサーバーの名前です。別の名前にしてください。",
+        "keyReserved": "<code>codeg-mcp</code> は BeeCode の組み込みサーバーの名前です。別の名前にしてください。",
         "keyInvalid": "英数字、- と _ だけを使い、64 文字以内にしてください。",
         "renameElsewhere": "名前を変えるには、サーバーの詳細で「名前を変更」を使います。",
         "viewLabel": "編集方法",
@@ -8820,7 +9436,7 @@
         "url": "アドレス",
         "urlRequired": "サーバーのアドレスを入力してください。",
         "urlInsecure": "このアドレスは HTTPS ではないため、送る内容はヘッダーも含めて暗号化されずに流れます。エージェントと同じマシン上のサーバーなら問題ありません。",
-        "urlUnreadable": "Codeg が読み取れるアドレスではないようです。保存する前に確認してください。",
+        "urlUnreadable": "BeeCode が読み取れるアドレスではないようです。保存する前に確認してください。",
         "applyTo": "適用先",
         "applyToCreate": "最初にチェックされているのは、インストール済みでこのトランスポートを使えるエージェントです。",
         "applyToEdit": "最初にチェックされているのは、今この定義を持つエージェントです。",
@@ -8855,7 +9471,7 @@
         "title": "<code>{key}</code> を削除",
         "intro": "下でチェックした各エージェントの設定ファイルから、このサーバーのエントリーを削除します。",
         "from": "削除するエージェント",
-        "readOnly": "Codeg はこのエントリーを変更できません",
+        "readOnly": "BeeCode はこのエントリーを変更できません",
         "others": "チェックしていないエージェントには残ります。"
       },
       "rename": {
@@ -8864,7 +9480,7 @@
         "newName": "新しい名前",
         "taken": "{agents} にはすでに <code>{name}</code> というサーバーがあります。",
         "renamedIn": "名前が変わるエージェント：{agents}",
-        "keptIn": "古い名前のまま：{agents}（Codeg はそこでは変更できません）。",
+        "keptIn": "古い名前のまま：{agents}（BeeCode はそこでは変更できません）。",
         "mergesWith": "{agents} にも <code>{name}</code> というサーバーがあります。変更後は両方がその名前の下に表示されます。"
       },
       "confirm": {
@@ -8884,7 +9500,7 @@
       },
       "paste": {
         "title": "設定を貼り付け",
-        "description": "Codeg が中のサーバーを読み取ります。どれをどこに追加するかを選んでください。",
+        "description": "BeeCode が中のサーバーを読み取ります。どれをどこに追加するかを選んでください。",
         "textLabel": "設定",
         "textHint": "README やほかのエージェントのファイルにある <code>mcpServers</code> ブロック、1 つのサーバーのエントリー、または Codex の <code>mcp_servers</code> テーブル。",
         "read": "読み取る",
@@ -8903,15 +9519,15 @@
         "addTo": "追加先",
         "getsServers": "{count, plural, =0 {どれも追加されません} other {サーバー # 件を追加}}",
         "secretsPlain": "これらのサーバーの秘密の値は、チェックした各エージェントの設定ファイルに平文で書き込まれます。",
-        "unsupported": "この Codeg は古すぎて、貼り付けた設定を読み取れません。更新してください。",
+        "unsupported": "この BeeCode は古すぎて、貼り付けた設定を読み取れません。更新してください。",
         "failed": "テキストを読み取れませんでした。"
       },
       "errors": {
-        "unsupported": "この Codeg は古すぎて MCP セクションを利用できません。ここで MCP サーバーを管理するには更新してください。",
-        "unsupportedRemote": "リモートホストの Codeg は古すぎて MCP セクションを利用できません。MCP サーバーを管理するには、そちらで更新してください。",
-        "unsupportedWeb": "Codeg サーバーが古すぎて MCP セクションを利用できません。MCP サーバーを管理するにはサーバーを更新してください。",
+        "unsupported": "この BeeCode は古すぎて MCP セクションを利用できません。ここで MCP サーバーを管理するには更新してください。",
+        "unsupportedRemote": "リモートホストの BeeCode は古すぎて MCP セクションを利用できません。MCP サーバーを管理するには、そちらで更新してください。",
+        "unsupportedWeb": "BeeCode サーバーが古すぎて MCP セクションを利用できません。MCP サーバーを管理するにはサーバーを更新してください。",
         "loadFailed": "エージェントの設定を読み取れませんでした。",
-        "invalidResponse": "この Codeg からの応答を読み取れませんでした。Codeg を更新すると直る場合があります。",
+        "invalidResponse": "この BeeCode からの応答を読み取れませんでした。BeeCode を更新すると直る場合があります。",
         "refreshFailed": "設定を読み直せませんでした。以前に読み取った内容を表示しています。",
         "retry": "再試行"
       },
@@ -8921,22 +9537,22 @@
         "failed": "{agent} の {key} は変更されませんでした。"
       },
       "issues": {
-        "io_permission_denied": "このファイルを読み取る権限が Codeg にありません。",
+        "io_permission_denied": "このファイルを読み取る権限が BeeCode にありません。",
         "io_error": "ファイルを読み取れませんでした。",
         "not_utf8": "ファイルが UTF-8 テキストではありません。",
         "invalid_json": "ファイルが有効な JSON ではありません。",
         "invalid_toml": "ファイルが有効な TOML ではありません。",
         "invalid_yaml": "ファイルが有効な YAML ではありません。",
         "root_not_object": "ファイルの最上位がオブジェクトではありません。",
-        "duplicate_key_file": "<code>{key}</code> がこのファイルに 2 回あり、エージェントがどちらを使うのか Codeg には判断できません。ファイルを手で直してください。",
-        "duplicate_key_related": "<code>{key}</code> が <code>{path}</code> に 2 回あり、どちらが有効か Codeg には判断できません。そのファイルを手で直してください。",
-        "container_invalid": "このファイルの <code>{key}</code> がサーバーの一覧ではないため、Codeg はこのファイルを変更しません。",
-        "managed_by_agent": "このファイルはエージェント自身が管理しています。Codeg はサーバーを表示するだけです。",
+        "duplicate_key_file": "<code>{key}</code> がこのファイルに 2 回あり、エージェントがどちらを使うのか BeeCode には判断できません。ファイルを手で直してください。",
+        "duplicate_key_related": "<code>{key}</code> が <code>{path}</code> に 2 回あり、どちらが有効か BeeCode には判断できません。そのファイルを手で直してください。",
+        "container_invalid": "このファイルの <code>{key}</code> がサーバーの一覧ではないため、BeeCode はこのファイルを変更しません。",
+        "managed_by_agent": "このファイルはエージェント自身が管理しています。BeeCode はサーバーを表示するだけです。",
         "file_not_writable": "ファイルは読み取り専用です。",
         "related_file_unreadable": "あわせて変更が必要な <code>{path}</code> を読み取れないか、変更できません。",
         "entry_not_an_object": "エントリーがオブジェクトではありません。",
         "missing_command_or_url": "エントリーにコマンドもアドレスもありません。",
-        "unsupported_type": "種類 <code>{word}</code> は Codeg が知らないものです。",
+        "unsupported_type": "種類 <code>{word}</code> は BeeCode が知らないものです。",
         "command_and_url": "エントリーにコマンドとアドレスの両方があります。",
         "invalid_command": "コマンドがない、空、またはテキストではありません。",
         "invalid_url": "アドレスがないか空です。",
@@ -8947,16 +9563,16 @@
         "unsupported_transport": "このエージェントは {transport} サーバーを実行できないため、このエントリーを使いません。",
         "rejected_by_agent": "エージェントはこの形のエントリーを受け付けません。",
         "legacy_location": "エージェントの古いバージョンがサーバーを置いていた場所にあります。編集すると現在の場所へ移ります。",
-        "reserved_key": "<code>codeg-mcp</code> は Codeg の組み込みサーバーの名前です。この名前のエントリーは表示されるだけで、セッションには渡されません。",
-        "duplicate_key_entry": "この名前がファイルに 2 回あります。ファイルを手で直すまで、Codeg は変更しません。",
-        "duplicate_key_field": "<code>{field}</code> がこのエントリーに 2 回あります。ファイルを手で直すまで、Codeg は変更しません。",
-        "agent_read_only": "Codeg はこのエージェントのサーバーを表示するだけで、ファイルは変更しません。",
+        "reserved_key": "<code>codeg-mcp</code> は BeeCode の組み込みサーバーの名前です。この名前のエントリーは表示されるだけで、セッションには渡されません。",
+        "duplicate_key_entry": "この名前がファイルに 2 回あります。ファイルを手で直すまで、BeeCode は変更しません。",
+        "duplicate_key_field": "<code>{field}</code> がこのエントリーに 2 回あります。ファイルを手で直すまで、BeeCode は変更しません。",
+        "agent_read_only": "BeeCode はこのエージェントのサーバーを表示するだけで、ファイルは変更しません。",
         "file_read_only": "ファイルは読み取り専用です。",
-        "basis_required": "Codeg は保存の前にこのファイルを読み込んでいませんでした。",
-        "basis_mismatch": "Codeg が読み込んだあとにファイルが変更されました。",
+        "basis_required": "BeeCode は保存の前にこのファイルを読み込んでいませんでした。",
+        "basis_mismatch": "BeeCode が読み込んだあとにファイルが変更されました。",
         "key_invalid": "この名前には、新しいサーバー名に使えない文字が含まれています。",
         "key_invalid_rename": "新しい名前には、サーバー名に使えない文字が含まれています。",
-        "key_reserved": "<code>codeg-mcp</code> は Codeg の組み込みサーバー用に予約されています。",
+        "key_reserved": "<code>codeg-mcp</code> は BeeCode の組み込みサーバー用に予約されています。",
         "key_exists": "ここにはすでに <code>{name}</code> というサーバーがあります。",
         "key_structural": "このファイルでは <code>mcpServers</code> をサーバー名にできません。",
         "entry_not_found": "このファイルにこのサーバーはありません。",
@@ -8968,25 +9584,25 @@
         "env_name_required": "名前のない環境変数があります。",
         "header_name_required": "名前のないヘッダーがあります。",
         "disable_unsupported": "このエージェントにはサーバーを無効にする設定がありません。",
-        "edit_failed": "Codeg はファイルをその場で変更できませんでした。",
+        "edit_failed": "BeeCode はファイルをその場で変更できませんでした。",
         "lock_busy": "別の保存がエージェント設定のロックを長く握りすぎました。",
         "lock_held": "未完了の保存が残したロックファイルが妨げています：<code>{path}</code>。",
         "codex_lock_busy": "Codex の設定に対する別の変更が進行中でした。",
         "codex_lock_held": "Codex の設定に対する未完了の変更が残したロックファイルが妨げています。",
         "codex_repair_needed": "中断された Codex の設定変更を先に修復する必要があります。",
-        "backup_failed": "書き込む前にファイルのコピーを残せなかったため、Codeg は書き込みませんでした。",
+        "backup_failed": "書き込む前にファイルのコピーを残せなかったため、BeeCode は書き込みませんでした。",
         "write_failed": "ファイルの書き込みに失敗しました。",
-        "changed_after_write": "Codeg が書き込んだあとに別のものが <code>{file}</code> を変更したため、今の状態のままにしました。",
-        "restore_failed": "Codeg は <code>{file}</code> を元に戻せませんでした。",
+        "changed_after_write": "BeeCode が書き込んだあとに別のものが <code>{file}</code> を変更したため、今の状態のままにしました。",
+        "restore_failed": "BeeCode は <code>{file}</code> を元に戻せませんでした。",
         "outside_mcp_servers": "変更が Codex の MCP サーバー以外の部分に及ぶため、拒否されました。",
         "yaml_comments_lost": "保存すると、このファイルのコメントが削除されます。",
         "fields_dropped": "もう一方の種類のサーバーだけが使うフィールドを削除しました：<code>{fields}</code>。",
         "snippet_empty": "読み取るものがありません。",
         "snippet_unrecognized": "このテキストに MCP サーバーは見つかりませんでした。",
-        "unknown": "この Codeg が知らない問題です：<code>{name}</code>。"
+        "unknown": "この BeeCode が知らない問題です：<code>{name}</code>。"
       },
       "local": {
-        "suggestedChromeNote": "Google 公式の chrome-devtools-mcp をフォームに入れます。レジストリには同名の偽物があるため、ここでは本物を指定します。これは codeg の管理外にある別の Chrome を操作します。内蔵ブラウザーのツールにはないネットワークやパフォーマンスの情報が得られる一方、その保護（タブごとの共有、アクティビティ表示、コードごとの承認）はどれもありません。<code>npx</code> は初回実行時に npm からパッケージをダウンロードします。"
+        "suggestedChromeNote": "Google 公式の chrome-devtools-mcp をフォームに入れます。レジストリには同名の偽物があるため、ここでは本物を指定します。これは BeeCode の管理外にある別の Chrome を操作します。内蔵ブラウザーのツールにはないネットワークやパフォーマンスの情報が得られる一方、その保護（タブごとの共有、アクティビティ表示、コードごとの承認）はどれもありません。<code>npx</code> は初回実行時に npm からパッケージをダウンロードします。"
       }
     },
     "install": {
@@ -9069,7 +9685,7 @@
       },
       "options": {
         "title": "実行方法",
-        "package": "Codeg が起動するパッケージ",
+        "package": "BeeCode が起動するパッケージ",
         "remote": "ホストされたサーバー",
         "notSelectable": "使用できません",
         "run": "実行されるもの",
@@ -9102,7 +9718,7 @@
         "disagree": "これがインストールされているエージェントの間で、この値が一致していません（{agents}）。残す値を入力するか、いずれかの値を使ってください。",
         "useValue": "{agent} の値を使う",
         "disagreeSettled": "エージェントの間でこの値は一致していませんでした。ここにあるのは設定した値です。",
-        "lost": "Codeg は {agents} でここに設定されていた値を読み取れませんでした。まだ必要な場合は、もう一度入力してください。"
+        "lost": "BeeCode は {agents} でここに設定されていた値を読み取れませんでした。まだ必要な場合は、もう一度入力してください。"
       },
       "key": {
         "title": "名前",
@@ -9121,8 +9737,8 @@
         "hasOther": "<code>{key}</code> という名前のサーバー（{owner}）があります。置き換えるには下でチェックしてください",
         "newer": "SRN Harness からの新しいバージョン（{version}）があります",
         "unreadable": "設定ファイルを読み取れませんでした。",
-        "readOnly": "Codeg はこのエージェントのファイルを変更しません。",
-        "notWritten": "Codeg はこのエージェントのサーバーを表示するだけです。",
+        "readOnly": "BeeCode はこのエージェントのファイルを変更しません。",
+        "notWritten": "BeeCode はこのエージェントのサーバーを表示するだけです。",
         "holdsName": "<code>{key}</code> という名前のサーバー（{owner}）があります",
         "owner": {
           "this_item": "このアイテムから",
@@ -9139,10 +9755,10 @@
         "ownerThisChanged": "このアイテムからインストールしたあと、ここで変更。その変更は失われます",
         "ownerOther": "別の SRN Harness アイテムからインストール：<code>{ref}</code>",
         "ownerElsewhere": "SRN Harness からではありません。手動か別のプログラムで追加されたものです",
-        "ownerUnknown": "Codeg には出どころがわかりません",
+        "ownerUnknown": "BeeCode には出どころがわかりません",
         "off": "そこでは無効",
         "overwrites": "置き換えられる内容：",
-        "undescribed": "Codeg はこのエントリーを読み取れません。"
+        "undescribed": "BeeCode はこのエントリーを読み取れません。"
       },
       "missing": {
         "title": "インストールする前に：",
@@ -9159,10 +9775,10 @@
       },
       "notices": {
         "changedElsewhere": "開いたあとに、エージェントの設定が変更されました。現時点で書き込まれる内容は次のとおりです。確認して、もう一度確定してください。",
-        "refused": "Codeg はインストールせず、何も書き込みませんでした：",
-        "unsupported": "この Codeg は古すぎて SRN Harness からインストールできません。更新してください。",
-        "unsupportedRemote": "リモートホストの Codeg は古すぎて SRN Harness からインストールできません。そちらで更新してください。",
-        "unsupportedWeb": "Codeg サーバーが古すぎて SRN Harness からインストールできません。サーバーを更新してください。"
+        "refused": "BeeCode はインストールせず、何も書き込みませんでした：",
+        "unsupported": "この BeeCode は古すぎて SRN Harness からインストールできません。更新してください。",
+        "unsupportedRemote": "リモートホストの BeeCode は古すぎて SRN Harness からインストールできません。そちらで更新してください。",
+        "unsupportedWeb": "BeeCode サーバーが古すぎて SRN Harness からインストールできません。サーバーを更新してください。"
       },
       "changes": {
         "title": "開いたあとに、このバージョンについての SRN Harness の情報が変わりました",
@@ -9185,7 +9801,7 @@
         "install_script_added": "<code>{identifier}</code> がインストールスクリプトを実行するようになりました。",
         "install_script_removed": "<code>{identifier}</code> はインストールスクリプトを実行しなくなりました。",
         "state_changed": "このバージョンについて、ほかの点が変わりました。現在の状態を下に表示しています。",
-        "unknown": "この Codeg では名前を示せない何かが変わりました（<code>{name}</code>）。"
+        "unknown": "この BeeCode では名前を示せない何かが変わりました（<code>{name}</code>）。"
       },
       "status": {
         "ok": "利用可能",
@@ -9228,13 +9844,13 @@
         "item_unavailable_removed": "SRN Harness がこのアイテムを削除しました。",
         "revision_unavailable": "SRN Harness にはこのアイテムのリビジョン {revision} がありません。",
         "version_blocked": "SRN Harness がこのバージョンをブロックしました。",
-        "version_status_unknown": "SRN Harness がこのバージョンに付けたステータスをこの Codeg は認識できないため、インストールしません。Codeg を更新すると解決する場合があります。",
+        "version_status_unknown": "SRN Harness がこのバージョンに付けたステータスをこの BeeCode は認識できないため、インストールしません。BeeCode を更新すると解決する場合があります。",
         "snapshot_incomplete": "SRN Harness の応答には、インストールに必要なこのバージョンの{field}が含まれていませんでした。",
-        "nothing_to_install": "このアイテムには Codeg がインストールできるものがありません。実行するパッケージも、接続先のアドレスもありません。",
+        "nothing_to_install": "このアイテムには BeeCode がインストールできるものがありません。実行するパッケージも、接続先のアドレスもありません。",
         "server_unreadable": "サーバーの定義（server.json）を読み取れませんでした。",
-        "record_unreadable": "Codeg が SRN Harness からインストールしたものの記録を読み取れないため、その記録を損なわないよう何もインストールしません。",
+        "record_unreadable": "BeeCode が SRN Harness からインストールしたものの記録を読み取れないため、その記録を損なわないよう何もインストールしません。",
         "registry_unsupported": "<code>{registry}</code> のパッケージは実行しません。実行するのは npm と PyPI のパッケージだけです。",
-        "runtime_unsupported": "このパッケージは <code>{runtime}</code> での起動を求めていますが、Codeg は <code>{registry}</code> のパッケージにそれを使いません。",
+        "runtime_unsupported": "このパッケージは <code>{runtime}</code> での起動を求めていますが、BeeCode は <code>{registry}</code> のパッケージにそれを使いません。",
         "identifier_has_version": "パッケージ名 <code>{identifier}</code> にバージョンが含まれているため、SRN Harness がチェックしたバージョンを適用できません。",
         "runtime_arguments_unsupported": "<code>{identifier}</code> は、自分を実行するプログラムへのオプション（<code>{argument}</code>）を宣言しています。チェック済みのパッケージ以外のものを実行させるおそれがあるため、この方法は提供しません。",
         "runner_environment_unsupported": "このパッケージは <code>{name}</code> を設定し、自分を実行するプログラムの動作を変えるため、この方法は提供しません。",
@@ -9242,7 +9858,7 @@
         "package_version_inexact": "SRN Harness が示す <code>{identifier}</code> のバージョンは、ひとつに定まったバージョンではありません（{version}）。",
         "package_version_inexact_none": "SRN Harness には <code>{identifier}</code> の確定したバージョンがありません。",
         "package_missing": "<code>{identifier}@{version}</code> はレジストリにありません。",
-        "package_verification_unknown": "SRN Harness は <code>{identifier}@{version}</code> をこの Codeg が知らない方法でチェックしたため、使用しません。",
+        "package_verification_unknown": "SRN Harness は <code>{identifier}@{version}</code> をこの BeeCode が知らない方法でチェックしたため、使用しません。",
         "remote_not_public": "アドレスが公開の HTTPS アドレスではありません。",
         "remote_not_public_host": "アドレスが公開の HTTPS アドレスではありません（<code>{host}</code>）。",
         "secret_in_query": "秘密の値 <code>{name}</code> はアドレス自体に含めて送るしかないため、この方法は提供しません。",
@@ -9251,18 +9867,18 @@
         "secret_not_sent": "任意の秘密の値 <code>{name}</code> は省きます。アドレス自体に含めて送るしかないためです。",
         "yanked": "作者がこのバージョンを取り下げました。",
         "key_invalid": "<code>{key}</code> はサーバー名に使えません。英数字、- と _ で 64 文字までにしてください。",
-        "key_reserved": "<code>{key}</code> は Codeg の組み込みサーバーの名前です。",
+        "key_reserved": "<code>{key}</code> は BeeCode の組み込みサーバーの名前です。",
         "no_targets": "エージェントがチェックされていません。",
         "replace_not_target": "{agent} は置き換え対象になっていますが、チェックされていません。",
-        "basis_required": "Codeg は先に {agent} の設定ファイルを読み込んでいませんでした。もう一度確認してください。",
+        "basis_required": "BeeCode は先に {agent} の設定ファイルを読み込んでいませんでした。もう一度確認してください。",
         "option_not_found": "このバージョンにはその実行方法がありません（<code>{option}</code>）。",
         "parameter_required": "<code>{name}</code> は必須です。",
         "replace_required": "{agent} にはすでに <code>{key}</code> という名前のサーバーがあります。置き換えるようチェックするか、{agent} のチェックを外してください。",
         "yanked_not_accepted": "作者がこのバージョンを取り下げました。それでもインストールすることを確定してください。",
         "installed_under_other_key": "すでに <code>{key}</code> という名前でインストールされています。その名前のまま更新するか、先にアンインストールしてください。",
-        "conversion_failed": "Codeg はこのバージョンからサーバーの定義を作れませんでした。",
+        "conversion_failed": "BeeCode はこのバージョンからサーバーの定義を作れませんでした。",
         "not_installed": "このアイテムでインストール済みと記録されているものはありません。",
-        "unknown": "この Codeg では名前を示せない理由で止められています（<code>{name}</code>）。"
+        "unknown": "この BeeCode では名前を示せない理由で止められています（<code>{name}</code>）。"
       },
       "outcome": {
         "done": {
@@ -9274,19 +9890,19 @@
         "busy": "エージェントのファイルへの別の変更が進行中だったため、何も書き込まれませんでした。再試行してください。",
         "invalid": "何も書き込まれませんでした。受け入れられないエージェントがあります。理由は各エージェントに表示されています。",
         "writeFailed": "書き込みが途中で失敗しました。書き込み済みのファイルはできる限り元に戻しました。各エージェントの結果をご覧ください。",
-        "unknown": "この Codeg ではインストールの結果を判断できません。各エージェントの現在の状態は MCP セクションで確認できます。"
+        "unknown": "この BeeCode ではインストールの結果を判断できません。各エージェントの現在の状態は MCP セクションで確認できます。"
       },
       "record": {
-        "failed": "サーバーは書き込みましたが、Codeg はそれらを SRN Harness からのものとして記録できなかったため、その印は付きません。",
-        "uninstallFailed": "サーバーは削除しましたが、Codeg はその記録を更新できませんでした。次にインストール済みの内容を読み込むときに、記録が更新されます。",
+        "failed": "サーバーは書き込みましたが、BeeCode はそれらを SRN Harness からのものとして記録できなかったため、その印は付きません。",
+        "uninstallFailed": "サーバーは削除しましたが、BeeCode はその記録を更新できませんでした。次にインストール済みの内容を読み込むときに、記録が更新されます。",
         "record_unreadable": "記録を読み取れませんでした。",
         "record_write_failed": "記録を書き込めませんでした。",
         "record_conflict": "記録が予期せず変更されました。",
-        "unknown": "Codeg は理由を示しませんでした。"
+        "unknown": "BeeCode は理由を示しませんでした。"
       },
       "uninstall": {
         "title": "<code>{key}</code> をアンインストール",
-        "description": "チェックしたエージェントからだけ削除されます。Codeg は先に各エージェントのファイルを確認します。",
+        "description": "チェックしたエージェントからだけ削除されます。BeeCode は先に各エージェントのファイルを確認します。",
         "from": "削除するエージェント",
         "checking": "各エージェントのファイルを確認しています…",
         "uninstalling": "アンインストール中…",
@@ -9294,18 +9910,18 @@
         "removeChanged": "ここで加えた変更ごと、それでも削除する",
         "nothing": "何も変わりません。エージェントをチェックするか、ここで変更したエントリーの削除を許可してください。",
         "done": "アンインストールしました。",
-        "refused": "Codeg はアンインストールしませんでした：",
+        "refused": "BeeCode はアンインストールしませんでした：",
         "changedElsewhere": "確認したあとに、エージェントのファイルが変更されました。現時点でアンインストールすると次のようになります。",
         "blocked": "一部のエージェントからは今は削除できません。理由は各エージェントに表示されています。",
         "busy": "エージェントのファイルへの別の変更が進行中だったため、何も削除されませんでした。再試行してください。",
         "invalid": "何も削除されませんでした。変更できないエージェントがあります。理由は各エージェントに表示されています。",
         "writeFailed": "削除が途中で失敗しました。書き込み済みのファイルはできる限り元に戻しました。各エージェントの結果をご覧ください。",
-        "unknown": "この Codeg ではアンインストールの結果を判断できません。各エージェントの現在の状態は MCP セクションで確認できます。",
+        "unknown": "この BeeCode ではアンインストールの結果を判断できません。各エージェントの現在の状態は MCP セクションで確認できます。",
         "actions": {
           "remove": "削除されます",
           "keep_changed": "下でチェックしない限り残します",
           "keep_unknown": "残し、記録も保持します",
-          "forget": "すでにありません。Codeg は記録を消すだけです",
+          "forget": "すでにありません。BeeCode は記録を消すだけです",
           "not_requested": "チェックなし。今のまま",
           "unknown": "不明"
         }
@@ -9322,7 +9938,7 @@
       "listSeparator": "、",
       "views": {
         "label": "表示",
-        "managed": "Codeg 管理",
+        "managed": "BeeCode 管理",
         "agent": "エージェント別"
       },
       "search": {
@@ -9343,26 +9959,26 @@
       "add": {
         "label": "追加",
         "newCustom": "新しいカスタムスキル",
-        "newCustomHint": "Codeg のストアに SKILL.md を書き、どのエージェントでも有効にできます。",
+        "newCustomHint": "BeeCode のストアに SKILL.md を書き、どのエージェントでも有効にできます。",
         "newForAgent": "{agent} の新しいスキル",
         "newForAgentHint": "このエージェント自身のフォルダーに SKILL.md を書きます。",
         "newForAgentCustomHint": "{agent} には専用のスキルフォルダーがありません。カスタムスキルとして作成し、{agent} でオンにします。",
         "import": "フォルダーを取り込む",
-        "importHint": "SKILL.md を含むフォルダーを、カスタムスキルとして Codeg のストアにコピーします。",
+        "importHint": "SKILL.md を含むフォルダーを、カスタムスキルとして BeeCode のストアにコピーします。",
         "importTitle": "取り込むスキルフォルダーを選ぶ",
         "importFailed": "フォルダーを取り込めませんでした。",
         "harness": "SRN Harness で探す",
         "harnessHint": "SRN Harness のスキルを見ます。"
       },
       "list": {
-        "label": "Codeg が管理するスキル",
-        "none": "Codeg が管理しているスキルはまだありません。",
-        "noneHint": "カスタムスキルを書く、フォルダーを取り込む、または「エージェント別」でエージェント自身のスキルを Codeg に移すことができます。",
+        "label": "BeeCode が管理するスキル",
+        "none": "BeeCode が管理しているスキルはまだありません。",
+        "noneHint": "カスタムスキルを書く、フォルダーを取り込む、または「エージェント別」でエージェント自身のスキルを BeeCode に移すことができます。",
         "noMatch": "一致するスキルはありません。",
         "clearFilters": "検索と絞り込みをクリア",
         "deleteTicked": "削除…",
         "orphans": "なくなったスキルへの壊れたリンク",
-        "problems": "Codeg がスキルストアで確認が必要なものを見つけました",
+        "problems": "BeeCode がスキルストアで確認が必要なものを見つけました",
         "pluginSkills": "プラグインのスキル"
       },
       "marks": {
@@ -9408,7 +10024,7 @@
         "off": "オフ",
         "blocked": "同じ名前のフォルダーが邪魔をしています",
         "elsewhere": "別の場所への同名リンクが邪魔をしています",
-        "broken": "Codeg が作った壊れたリンクが名前を使っています",
+        "broken": "BeeCode が作った壊れたリンクが名前を使っています",
         "brokenOther": "同名の壊れたリンクが邪魔をしています",
         "unknown": "不明な状態（{state}）"
       },
@@ -9438,15 +10054,15 @@
       },
       "issues": {
         "lock_busy": "別のスキル変更が進行中だったため、何もしませんでした。もう一度お試しください。",
-        "lock_held": "残ったロックファイルが邪魔をしています。ほかに Codeg が動いていなければ削除してください。",
+        "lock_held": "残ったロックファイルが邪魔をしています。ほかに BeeCode が動いていなければ削除してください。",
         "io_error": "ファイルまたはフォルダーを読み取り・作成・移動できませんでした。",
         "skill_invalid": "その名前はスキルには使えません。",
-        "skill_not_found": "Codeg のストアにその名前のスキルはありません。",
-        "agent_unsupported": "Codeg はこのエージェントのスキルフォルダーを知りません。",
+        "skill_not_found": "BeeCode のストアにその名前のスキルはありません。",
+        "agent_unsupported": "BeeCode はこのエージェントのスキルフォルダーを知りません。",
         "name_taken": "この名前はすでに別のスキルが使っています。",
         "id_taken": "同じ名前のスキルがすでにあります。",
-        "id_reserved": "この名前は Codeg のスキルパックのものです。",
-        "id_reserved_harness": "このスキルは SRN Harness がインストールしたもので、Codeg はそのまま保ちます。変更するには、カスタムスキルとしてコピーしてください。",
+        "id_reserved": "この名前は BeeCode のスキルパックのものです。",
+        "id_reserved_harness": "このスキルは SRN Harness がインストールしたもので、BeeCode はそのまま保ちます。変更するには、カスタムスキルとしてコピーしてください。",
         "target_occupied": "同じ名前のフォルダーまたはファイルが邪魔をしています。",
         "target_linked_elsewhere": "別の場所への同名リンクが邪魔をしています。",
         "target_broken": "同名の壊れたリンクが邪魔をしています。先に修復するか削除してください。",
@@ -9460,50 +10076,50 @@
         "link_failed": "リンクもコピーも作れませんでした。",
         "copy_failed": "コピーを作成または検証できませんでした。",
         "remove_failed": "削除できないものがありました。",
-        "record_write_failed": "Codeg のリンク記録を書けなかったため、すべて元に戻しました。",
+        "record_write_failed": "BeeCode のリンク記録を書けなかったため、すべて元に戻しました。",
         "rollback_failed": "ここで元に戻せませんでした。",
-        "kept": "何も削除していません。次のものはそのまま残しています（一時退避した元のファイルは Codeg の次回起動時に戻します）:",
+        "kept": "何も削除していません。次のものはそのまま残しています（一時退避した元のファイルは BeeCode の次回起動時に戻します）:",
         "path_outside_agent_dirs": "どのエージェントのスキルフォルダーにもありません。",
-        "not_codeg_link": "この壊れたリンクは Codeg が作ったものではありません。",
+        "not_codeg_link": "この壊れたリンクは BeeCode が作ったものではありません。",
         "not_broken": "このリンクはいまは正常です。",
         "not_found": "そこにはもう何もありません。",
         "already_visible": "エージェントはすでにこのスキルを参照しています。場所:",
         "shared_directory": "リンクは共有フォルダーに置かれ、{agents} も読み取ります。",
         "disabled_together": "{agents} も同じフォルダーを読むため、一緒に失います。",
-        "copied": "リンクを作れなかったため、Codeg がコピーを作りました。自動では更新されません。",
+        "copied": "リンクを作れなかったため、BeeCode がコピーを作りました。自動では更新されません。",
         "copy_modified_kept": "エージェント側で変更されたコピーはそのままにしました。",
         "name_also_elsewhere": "エージェントが読む別のフォルダーにも同じ名前のものがあります。",
         "no_copy": "更新するコピーがありません。",
-        "store_link_read_only": "これは Codeg のスキルで、ストアからここにリンクされています。変更するにはカスタムスキルとしてコピーしてください。",
+        "store_link_read_only": "これは BeeCode のスキルで、ストアからここにリンクされています。変更するにはカスタムスキルとしてコピーしてください。",
         "read_only_skill": "このスキルはエージェント自体に付属しており、変更できません。",
         "not_own_skill": "これはリンクであり、エージェント自身のスキルではありません。",
         "verify_failed": "コピーが元と一致しなかったため、何も移動していません。",
         "invalid_source": "SKILL.md を含むフォルダーでも .md ファイルでもありません。",
         "backup_not_found": "そのバックアップはもうありません。",
         "backup_linked": "まだリンク経由でこのバックアップを使っているエージェントがあります：{agents}。",
-        "manifest_unreadable": "Codeg のスキル記録の一つを読み取れませんでした。",
-        "ownership_unresolved": "Codeg は「{pack}」パックの記録を読み取れなかったため、このフォルダーがパックのものかどうか判断できません。フォルダーはそのまま、あなたのカスタムスキルとして残しています。残しておくか、削除してパックのものを使ってください。",
+        "manifest_unreadable": "BeeCode のスキル記録の一つを読み取れませんでした。",
+        "ownership_unresolved": "BeeCode は「{pack}」パックの記録を読み取れなかったため、このフォルダーがパックのものかどうか判断できません。フォルダーはそのまま、あなたのカスタムスキルとして残しています。残しておくか、削除してパックのものを使ってください。",
         "officecli_not_installed": "OfficeCLI がインストールされていません。",
         "command_failed": "OfficeCLI がスキルを書き出せませんでした。",
-        "unknown": "この Codeg は <code>{name}</code> を報告しましたが、このページでは扱えません。"
+        "unknown": "この BeeCode は <code>{name}</code> を報告しましたが、このページでは扱えません。"
       },
       "errors": {
-        "unsupported": "この Codeg は古すぎてスキルセクションを利用できません。ここでスキルを管理するには更新してください。",
-        "unsupportedRemote": "リモートホストの Codeg は古すぎてスキルセクションを利用できません。スキルを管理するには、そちらで更新してください。",
-        "unsupportedWeb": "Codeg サーバーが古すぎてスキルセクションを利用できません。スキルを管理するにはサーバーを更新してください。",
+        "unsupported": "この BeeCode は古すぎてスキルセクションを利用できません。ここでスキルを管理するには更新してください。",
+        "unsupportedRemote": "リモートホストの BeeCode は古すぎてスキルセクションを利用できません。スキルを管理するには、そちらで更新してください。",
+        "unsupportedWeb": "BeeCode サーバーが古すぎてスキルセクションを利用できません。スキルを管理するにはサーバーを更新してください。",
         "loadFailed": "スキルを読み取れませんでした。",
-        "invalidResponse": "この Codeg からの応答を読み取れませんでした。Codeg を更新すると直る場合があります。",
+        "invalidResponse": "この BeeCode からの応答を読み取れませんでした。BeeCode を更新すると直る場合があります。",
         "refreshFailed": "スキルを読み直せませんでした。以前に読み取った内容を表示しています。",
         "retry": "再試行",
-        "failed": "要求が Codeg に届きませんでした。",
-        "commandUnsupported": "この Codeg は古すぎてこの操作ができません。更新してください。"
+        "failed": "要求が BeeCode に届きませんでした。",
+        "commandUnsupported": "この BeeCode は古すぎてこの操作ができません。更新してください。"
       },
       "preview": {
         "onlyMetadata": "このスキルにはメタデータしかありません。",
         "empty": "このスキルは空です。"
       },
       "grid": {
-        "noDirectory": "このエージェントには Codeg がリンクできるフォルダーがありません",
+        "noDirectory": "このエージェントには BeeCode がリンクできるフォルダーがありません",
         "notReady": "有効にできません",
         "onFor": "{total, plural, =0 {表示中のエージェントはありません} other {# 件中 {count, number} 件のエージェントでオン}}",
         "onIn": "{agents} でオン。",
@@ -9538,9 +10154,9 @@
         "pointsTo": "リンク先：",
         "sharedWith": "{agents} も同じフォルダーを読むので、これが見えています。",
         "entries": {
-          "codeg_link": "ここにも Codeg のリンク：",
-          "codeg_copy": "ここにも Codeg のコピー：",
-          "codeg_broken": "ここにも Codeg が作った壊れたリンク：",
+          "codeg_link": "ここにも BeeCode のリンク：",
+          "codeg_copy": "ここにも BeeCode のコピー：",
+          "codeg_broken": "ここにも BeeCode が作った壊れたリンク：",
           "link": "ここにも別の場所へのリンク：",
           "broken_link": "ここにも壊れたリンク：",
           "folder": "ここにも同じ名前のフォルダー：",
@@ -9548,7 +10164,7 @@
           "unreadable": "ここにも読み取れないもの：",
           "other": "ここにも同じ名前のもの："
         },
-        "copyChangedAsk": "エージェント側で変更されたコピーを残しますか、それともバックアップしてから Codeg のもので置き換えますか？",
+        "copyChangedAsk": "エージェント側で変更されたコピーを残しますか、それともバックアップしてから BeeCode のもので置き換えますか？",
         "keep": "残す",
         "replace": "バックアップして置き換え…",
         "kept": "残しました：このエージェントは変更済みの自分のコピーを使い続けます。",
@@ -9583,20 +10199,20 @@
         "pickSkill": "スキルを選ぶと、どのエージェントでオンかが表示されます。"
       },
       "broken": {
-        "title": "Codeg が作った壊れたリンク",
+        "title": "BeeCode が作った壊れたリンク",
         "pointedAt": "元のリンク先：",
         "readBy": "{agents} が読むフォルダーにあります。",
         "repoint": "修復",
         "remove": "削除",
         "orphanTitle": "<code>{skill}</code> への壊れたリンク",
-        "orphanBody": "Codeg が作ったこのリンクの先のスキルは、もうストアにありません。どこも指していないので、削除するしかありません。"
+        "orphanBody": "BeeCode が作ったこのリンクの先のスキルは、もうストアにありません。どこも指していないので、削除するしかありません。"
       },
       "backups": {
         "title": "バックアップ",
         "kinds": {
           "update": "更新前に退避したあなたの変更",
           "copy": "置き換え時に退避した {agent} の変更済みコピー",
-          "legacy": "以前の Codeg のバックアップ",
+          "legacy": "以前の BeeCode のバックアップ",
           "unknown": "バックアップ（{kind}）"
         },
         "linkedBy": "{agents} がまだリンク経由で使っています。",
@@ -9655,15 +10271,15 @@
         },
         "about": {
           "only": "リンクは {agent} 自身のフォルダーに移ります。共有フォルダーを読むエージェントからは見えなくなります。",
-          "replace": "Codeg はまず変更済みのコピーをバックアップに退避し、それからストアにある現在のスキルで置き換えます。",
-          "refresh": "コピーは Codeg のストアにある現在のスキルで置き換えられます。",
+          "replace": "BeeCode はまず変更済みのコピーをバックアップに退避し、それからストアにある現在のスキルで置き換えます。",
+          "refresh": "コピーは BeeCode のストアにある現在のスキルで置き換えられます。",
           "backupLinks": "これらのエージェントから古いバックアップが見えなくなり、その後バックアップを削除できます。"
         },
         "result": {
           "busy": "別のスキル変更が進行中だったため、何も変更していません。もう一度お試しください。",
           "writeFailed": "変更が途中で失敗しました。実行済みの部分はできる限り元に戻しました。結果は各項目に表示されています。",
           "invalid": "何も変更していません。理由は各項目に表示されています。",
-          "unknown": "この Codeg は変更が完了したか判断できません。現在の状態を示すため、スキルを読み直しました。"
+          "unknown": "この BeeCode は変更が完了したか判断できません。現在の状態を示すため、スキルを読み直しました。"
         }
       },
       "announce": {
@@ -9684,35 +10300,35 @@
         "pickFolder": "フォルダーを選択",
         "noFolders": "プロジェクトのスキルを見るには、ワークスペースでフォルダーを開いてください。",
         "pickFolderHint": "スキルを見るプロジェクトフォルダーを選んでください。",
-        "unsupported": "このエージェントには Codeg が管理できるスキルフォルダーがありません。",
+        "unsupported": "このエージェントには BeeCode が管理できるスキルフォルダーがありません。",
         "none": "このエージェントにはここにスキルがありません。",
         "pickSkill": "スキルを選ぶと、誰のものか、何ができるかが表示されます。",
         "listLabel": "エージェントのスキル",
         "copyMark": "コピー",
         "systemMark": "システム",
-        "editCustom": "Codeg で編集",
+        "editCustom": "BeeCode で編集",
         "copyAsCustom": "カスタムスキルとしてコピー…",
         "edit": "編集",
-        "adopt": "Codeg に移す…",
+        "adopt": "BeeCode に移す…",
         "turnOff": "{agent} でオフにする…",
         "repair": "修復",
         "removeLink": "リンクを削除",
         "delete": "削除…",
         "deleteLink": "リンクを削除…",
-        "showManaged": "Codeg 管理で表示",
+        "showManaged": "BeeCode 管理で表示",
         "showPack": "スキルパックで表示",
         "pointsTo": "リンク先：",
         "sharedFolder": "このフォルダーは共有されています：{agents} も読み取ります。",
         "nothingToShow": "壊れたリンクはどこも指していないので、表示するものがありません。",
         "about": {
           "system": "このスキルはエージェント自体に付属しています。ここでは読めますが、変更はできません。",
-          "readOnly": "Codeg がストアからここにリンクしたスキルです。リンク経由の変更がすべてのエージェントに及ばないよう、ここでは読み取り専用です。変更するにはカスタムスキルとしてコピーしてください。",
-          "custom": "あなたのカスタムスキルで、Codeg のストアからここにリンクされています。Codeg で編集すると、使っているすべてのエージェントに変更が届きます。",
-          "agent": "エージェント自身のスキルです。その場で編集します。Codeg に移すと、ほかのエージェントでも有効にできます。",
-          "linkedElsewhere": "Codeg のストア外のフォルダーへのリンクです。編集するとリンク先のファイルが変わります。",
-          "brokenCodeg": "Codeg が作ったリンクで、どこも指していません。修復または削除できます。",
-          "brokenOther": "Codeg 以外が作ったリンクで、どこも指していません。削除できます。",
-          "unknown": "この Codeg はこのスキルが誰のものかを示しませんでした。"
+          "readOnly": "BeeCode がストアからここにリンクしたスキルです。リンク経由の変更がすべてのエージェントに及ばないよう、ここでは読み取り専用です。変更するにはカスタムスキルとしてコピーしてください。",
+          "custom": "あなたのカスタムスキルで、BeeCode のストアからここにリンクされています。BeeCode で編集すると、使っているすべてのエージェントに変更が届きます。",
+          "agent": "エージェント自身のスキルです。その場で編集します。BeeCode に移すと、ほかのエージェントでも有効にできます。",
+          "linkedElsewhere": "BeeCode のストア外のフォルダーへのリンクです。編集するとリンク先のファイルが変わります。",
+          "brokenCodeg": "BeeCode が作ったリンクで、どこも指していません。修復または削除できます。",
+          "brokenOther": "BeeCode 以外が作ったリンクで、どこも指していません。削除できます。",
+          "unknown": "この BeeCode はこのスキルが誰のものかを示しませんでした。"
         },
         "showPlugin": "プラグインを表示"
       },
@@ -9721,9 +10337,9 @@
         "editCustom": "<code>{id}</code> を編集",
         "newAgent": "{agent} の新しいスキル",
         "editAgent": "<code>{id}</code> を編集 · {agent}",
-        "customAbout": "カスタムスキルは Codeg のストアにあり、どのエージェントでも有効にできます。",
+        "customAbout": "カスタムスキルは BeeCode のストアにあり、どのエージェントでも有効にできます。",
         "agentAbout": "このスキルはエージェント自身のフォルダーにあります。",
-        "enableFor": "保存すると、Codeg は {agent} でこれをオンにします。その前に、ほかに誰が見ることになるかを表示します。",
+        "enableFor": "保存すると、BeeCode は {agent} でこれをオンにします。その前に、ほかに誰が見ることになるかを表示します。",
         "loadFailed": "スキルを読み取れませんでした。",
         "drifted": "開いた後で、このスキルは別の場所で変更されました。新しい版を読み込むか、自分の版を残して新しい版に上書き保存できます。",
         "takeTheirs": "新しい版を読み込む",
@@ -9742,19 +10358,19 @@
         "preview": "プレビュー",
         "loading": "スキルを読み取り中…",
         "notSaved": "保存されていません。",
-        "noOwnDirectory": "代わりにカスタムスキルにしてください。保存すると、ほかに誰が見ることになるかを表示してから、Codeg が {agent} でオンにします。",
+        "noOwnDirectory": "代わりにカスタムスキルにしてください。保存すると、ほかに誰が見ることになるかを表示してから、BeeCode が {agent} でオンにします。",
         "makeCustom": "カスタムスキルにする"
       },
       "copy": {
         "title": "<code>{id}</code> をカスタムスキルとしてコピー",
         "titleDuplicate": "<code>{id}</code> を複製",
-        "about": "Codeg はスキルフォルダー全体を新しいカスタムスキルとしてコピーし、変更できるようにします。オンにするまでどのエージェントでも使われず、元のスキルはそのまま残ります。",
+        "about": "BeeCode はスキルフォルダー全体を新しいカスタムスキルとしてコピーし、変更できるようにします。オンにするまでどのエージェントでも使われず、元のスキルはそのまま残ります。",
         "confirm": "コピー"
       },
       "delete": {
         "titleCustom": "<code>{id}</code> を削除しますか？",
         "titleCustomMany": "カスタムスキル {count, number} 件を削除しますか？",
-        "customReach": "{count, plural, other {Codeg はすべてのエージェントでオフにし、ストアから削除します。}}",
+        "customReach": "{count, plural, other {BeeCode はすべてのエージェントでオフにし、ストアから削除します。}}",
         "losers": "これを失うエージェント：{agents}。",
         "noLosers": "いまオンにしているエージェントはありません。",
         "changedCopiesKept": "エージェント側で変更されたコピーはそのまま残ります。",
@@ -9763,7 +10379,7 @@
         "titleLink": "{agent} からリンク <code>{id}</code> を削除しますか？",
         "titleAgent": "{agent} から <code>{id}</code> を削除しますか？",
         "checking": "削除されるものを確認しています…",
-        "checkFailed": "Codeg は削除されるものを確認できなかったため、何も削除していません。",
+        "checkFailed": "BeeCode は削除されるものを確認できなかったため、何も削除していません。",
         "changed": "表示した後で、削除されるものが変わりました。いま削除するとこうなります。まだ何も削除していません。",
         "linkReach": "リンクだけを削除し、リンク先には触れません。",
         "agentReach": "スキルのフォルダーまたはファイルを削除します：",
@@ -9775,24 +10391,24 @@
         "confirm": "削除"
       },
       "adopt": {
-        "title": "<code>{id}</code> を Codeg に移しますか？",
-        "about": "Codeg が {agent} のこのスキルを引き取り、ほかのエージェントでも有効にできるようにします：",
-        "step1": "Codeg のストアにコピーし、コピーを検証します。",
+        "title": "<code>{id}</code> を BeeCode に移しますか？",
+        "about": "BeeCode が {agent} のこのスキルを引き取り、ほかのエージェントでも有効にできるようにします：",
+        "step1": "BeeCode のストアにコピーし、コピーを検証します。",
         "step2": "あなたのカスタムスキルになります。",
         "step3": "元の場所にはリンクが置かれ、{agent} は引き続き使えます。",
         "safe": "どこかで失敗した場合は、すべて元に戻します。",
         "from": "移動元",
         "to": "移動先",
-        "shared": "{agents} も同じフォルダーを読むため、Codeg のリンク経由で引き続き使えます。",
-        "done": "移しました。カスタムスキルになり、{agent} は Codeg のリンク経由で使います。",
+        "shared": "{agents} も同じフォルダーを読むため、BeeCode のリンク経由で引き続き使えます。",
+        "done": "移しました。カスタムスキルになり、{agent} は BeeCode のリンク経由で使います。",
         "doneCopy": "移しました。カスタムスキルになりました。リンクを作れなかったため、{agent} はコピーを使います。",
         "busy": "別のスキル変更が進行中だったため、何もしませんでした。もう一度お試しください。",
         "failedRestored": "移せませんでした。すべて元に戻しました。",
         "failedNotRestored": "移せず、すべてを元に戻すこともできませんでした。元のファイルの場所は下に表示されています。",
         "refused": "移せません。",
-        "nowAt": "Codeg のストア内の場所：",
+        "nowAt": "BeeCode のストア内の場所：",
         "show": "表示",
-        "confirm": "Codeg に移す"
+        "confirm": "BeeCode に移す"
       },
       "restore": {
         "title": "バックアップをカスタムスキルとして復元",
@@ -9836,21 +10452,21 @@
       "empty": "このパックにスキルはありません。",
       "noMatch": "このパックに一致するスキルはありません。",
       "notFoundHint": "このパックにはもうありません。",
-      "nameTaken": "同じ名前のあなたのスキルがあるため、パックはそれに触れません。これを使うには、あなたのスキル（スキル › Codeg 管理）の名前を変えてください。",
-      "notInStore": "まだ Codeg のストアにありません。",
+      "nameTaken": "同じ名前のあなたのスキルがあるため、パックはそれに触れません。これを使うには、あなたのスキル（スキル › BeeCode 管理）の名前を変えてください。",
+      "notInStore": "まだ BeeCode のストアにありません。",
       "userModified": "このスキルへのあなたの変更は前回の更新時に退避され、「バックアップ」にあります。",
-      "readOnly": "このスキルは Codeg が最新に保つため、読み取り専用です。変更するにはカスタムスキルとしてコピーしてください。",
-      "unresolved": "Codeg はこのパックの記録を読み取れなかったため、同じ名前のあなたのフォルダーがパックのものかどうか判断できず、そのまま残しました。カスタムスキルとして残すか、削除して（スキル › Codeg 管理）パックのものを使ってください。",
+      "readOnly": "このスキルは BeeCode が最新に保つため、読み取り専用です。変更するにはカスタムスキルとしてコピーしてください。",
+      "unresolved": "BeeCode はこのパックの記録を読み取れなかったため、同じ名前のあなたのフォルダーがパックのものかどうか判断できず、そのまま残しました。カスタムスキルとして残すか、削除して（スキル › BeeCode 管理）パックのものを使ってください。",
       "copyAsCustom": "カスタムスキルとしてコピー…",
       "hideNotInstalled": "未インストールのエージェントを隠す",
       "showAll": "すべてのエージェントを表示（未インストール {count, number} 件）",
       "ui": {
-        "nameTaken": "あなたの ui-render という名前のスキルが邪魔をしています。内蔵のものを使うには、スキル › Codeg 管理 でその名前を変えてください。"
+        "nameTaken": "あなたの ui-render という名前のスキルが邪魔をしています。内蔵のものを使うには、スキル › BeeCode 管理 でその名前を変えてください。"
       },
       "errors": {
-        "unsupported": "この Codeg は古すぎてスキルパックセクションを利用できません。ここでスキルパックを管理するには更新してください。",
-        "unsupportedRemote": "リモートホストの Codeg は古すぎてスキルパックセクションを利用できません。スキルパックを管理するには、そちらで更新してください。",
-        "unsupportedWeb": "Codeg サーバーが古すぎてスキルパックセクションを利用できません。スキルパックを管理するにはサーバーを更新してください。"
+        "unsupported": "この BeeCode は古すぎてスキルパックセクションを利用できません。ここでスキルパックを管理するには更新してください。",
+        "unsupportedRemote": "リモートホストの BeeCode は古すぎてスキルパックセクションを利用できません。スキルパックを管理するには、そちらで更新してください。",
+        "unsupportedWeb": "BeeCode サーバーが古すぎてスキルパックセクションを利用できません。スキルパックを管理するにはサーバーを更新してください。"
       },
       "office": {
         "label": "OfficeCLI",
@@ -9865,7 +10481,7 @@
         "synced": "{synced, number} 件のスキルを書き込みました。",
         "syncPartial": "{synced, number} 件を書き込み、{failed} 件は失敗しました。",
         "uninstallTitle": "OfficeCLI をアンインストールしますか？",
-        "uninstallBody": "OfficeCLI プログラムを削除し、すべてのエージェントで Office スキルをオフにして、Codeg のストアから削除します。エージェント側で変更されたコピーはそのまま残ります。",
+        "uninstallBody": "OfficeCLI プログラムを削除し、すべてのエージェントで Office スキルをオフにして、BeeCode のストアから削除します。エージェント側で変更されたコピーはそのまま残ります。",
         "keep": "残す"
       }
     },
@@ -9886,7 +10502,7 @@
         },
         "loading": "このバージョンについて SRN Harness に問い合わせています…",
         "updateFromTo": "バージョン <code>{from}</code> から <code>{to}</code> へ。",
-        "reinstallNote": "このバージョンはすでにインストールされています。もう一度インストールすると、ファイルは公開時の状態に戻ります。変更したファイルは Codeg のバックアップに残ります。",
+        "reinstallNote": "このバージョンはすでにインストールされています。もう一度インストールすると、ファイルは公開時の状態に戻ります。変更したファイルは BeeCode のバックアップに残ります。",
         "working": {
           "install": "ダウンロードしてインストール中…",
           "update": "ダウンロードして更新中…",
@@ -9907,7 +10523,7 @@
       "notices": {
         "effectsChanged": "リンクの影響が、前に表示した内容から変わりました。何も書き込まれていません。現在の影響は次のとおりです。確認して、もう一度確定してください。",
         "stateMoved": "開いている間に、このバージョンについての SRN Harness の情報が変わりました。現在の情報を下に表示しています。",
-        "refused": "Codeg はインストールせず、何も書き込みませんでした："
+        "refused": "BeeCode はインストールせず、何も書き込みませんでした："
       },
       "warnings": {
         "title": "知っておきたいこと"
@@ -9927,7 +10543,7 @@
       "name": {
         "title": "インストール名",
         "label": "インストール名",
-        "rule": "小文字の英字、数字、ハイフン（連続不可）で 64 文字まで。先頭と末尾にハイフンは使えません。Codeg のストアと各エージェントのスキルフォルダーで、フォルダー名になります。",
+        "rule": "小文字の英字、数字、ハイフン（連続不可）で 64 文字まで。先頭と末尾にハイフンは使えません。BeeCode のストアと各エージェントのスキルフォルダーで、フォルダー名になります。",
         "fixed": "この名前でインストールされています。別の名前にするには、先にアンインストールしてください。",
         "renamed": "<code>{name}</code> は使用中のため、<code>{default}</code> としてインストールします。使用しているもの：",
         "takenNow": "<code>{name}</code> は次のものが使用中です：",
@@ -9935,22 +10551,22 @@
         "rewrite": "SKILL.md の名前を <code>{name}</code> に設定し、エージェントはこの名前で呼び出します。"
       },
       "taken": {
-        "reserved": "Codeg の「{pack}」パックのスキル",
-        "pack": "Codeg のストアにある「{pack}」パックのスキル",
-        "custom": "Codeg のストアにあるあなたのカスタムスキル",
+        "reserved": "BeeCode の「{pack}」パックのスキル",
+        "pack": "BeeCode のストアにある「{pack}」パックのスキル",
+        "custom": "BeeCode のストアにあるあなたのカスタムスキル",
         "harness": "SRN Harness からの別のスキル（<code>{ref}</code>）",
-        "store": "Codeg のストアにあるフォルダー",
-        "codeg_link": "{agents} のスキルフォルダーにある Codeg のリンク",
-        "codeg_linkAt": "<code>{path}</code> にある Codeg のリンク",
+        "store": "BeeCode のストアにあるフォルダー",
+        "codeg_link": "{agents} のスキルフォルダーにある BeeCode のリンク",
+        "codeg_linkAt": "<code>{path}</code> にある BeeCode のリンク",
         "agent_dir": "{agents} のスキルフォルダーにある同じ名前のもの",
         "agent_dirAt": "<code>{path}</code> にあるもの",
-        "unknown": "この Codeg では名前を示せないもの（<code>{name}</code>）"
+        "unknown": "この BeeCode では名前を示せないもの（<code>{name}</code>）"
       },
       "allowedTools": {
         "title": "許可されたツール",
         "body": "SKILL.md は、このスキルの使用中、エージェントが確認なしで次のツールを使うことを許可しています：",
         "keep": "allowed-tools を残す",
-        "off": "オフ：Codeg が SKILL.md からこの行を削除し、エージェントはいつもどおり確認を求めます。",
+        "off": "オフ：BeeCode が SKILL.md からこの行を削除し、エージェントはいつもどおり確認を求めます。",
         "on": "オン：エージェントは確認なしでこれらのツールを使えます。",
         "keptBefore": "前回のインストールでは残しました。"
       },
@@ -9966,11 +10582,11 @@
         "cannotLink": "リンクできません",
         "showAll": "すべてのエージェントを表示（未インストール {count, number} 件）",
         "hideNotInstalled": "未インストールのエージェントを隠す",
-        "none": "エージェントがチェックされていません。Codeg のストアにだけ入ります。「スキル」でエージェントごとにオンにできます。",
+        "none": "エージェントがチェックされていません。BeeCode のストアにだけ入ります。「スキル」でエージェントごとにオンにできます。",
         "checking": "リンクの影響を確認しています…",
         "blocked": "リンクできないエージェントがあります。スキルはインストールされ、それらのエージェントは今のままです。理由は各エージェントに表示されています。",
         "others": "リンクすると、ほかのエージェントに見えるものも変わります。確定すると、この点も確定したことになります。",
-        "otherName": "<code>{name}</code> でリンクしたときの影響は、確定時に確認します。ほかのエージェントに及ぶ場合は Codeg がまず表示し、もう一度確定するまで何も書き込みません。"
+        "otherName": "<code>{name}</code> でリンクしたときの影響は、確定時に確認します。ほかのエージェントに及ぶ場合は BeeCode がまず表示し、もう一度確定するまで何も書き込みません。"
       },
       "update": {
         "title": "この更新",
@@ -9978,8 +10594,8 @@
         "changedFiles": "ここで変更：",
         "addedFiles": "ここで追加：",
         "missingFiles": "ここで不足（元に戻します）：",
-        "backupNote": "インストール済みのフォルダーは、これらの変更ごと Codeg のバックアップ（<code>.user-backups</code>）に残り、削除されません。",
-        "unreadable": "インストール済みのフォルダーをインストール時の内容と比較できないため、まるごと Codeg のバックアップに残します。",
+        "backupNote": "インストール済みのフォルダーは、これらの変更ごと BeeCode のバックアップ（<code>.user-backups</code>）に残り、削除されません。",
+        "unreadable": "インストール済みのフォルダーをインストール時の内容と比較できないため、まるごと BeeCode のバックアップに残します。",
         "grownChecking": "インストール済みのバージョンと比較しています…",
         "grownTitle": "新しいバージョンは、インストール済みのものより多くを求めています：",
         "grownNone": "新しいバージョンには、インストール済みのものにない要求はなく、リスクも高くなっていません。",
@@ -9992,7 +10608,7 @@
         "name": "使えるインストール名を付けてください。",
         "nameTaken": "使われていないインストール名を選んでください。",
         "nameFixed": "インストール済みの名前のままにしてください。",
-        "links": "Codeg がリンクの影響を確認し終えるまでお待ちください。",
+        "links": "BeeCode がリンクの影響を確認し終えるまでお待ちください。",
         "yanked": "取り下げられたバージョンのインストールを確定してください。",
         "state": "確定の対象となるこのバージョンの状態を、SRN Harness が返しませんでした。"
       },
@@ -10004,9 +10620,9 @@
       },
       "reasons": {
         "not_a_skill": "これはスキルではありません（種類：{kind}）。",
-        "manifest_unreadable": "Codeg が SRN Harness からインストールしたスキルの記録を読み取れない（または新しい Codeg が書いた）ため、その記録を損なわないよう何もインストールしません。",
+        "manifest_unreadable": "BeeCode が SRN Harness からインストールしたスキルの記録を読み取れない（または新しい BeeCode が書いた）ため、その記録を損なわないよう何もインストールしません。",
         "nothing_to_install": "SRN Harness は、このスキルのファイルのコピーも、取得元も示していません。",
-        "unsafe_path": "パッケージに、Codeg が書き込まないパスのファイルがあります：<code>{path}</code>。",
+        "unsafe_path": "パッケージに、BeeCode が書き込まないパスのファイルがあります：<code>{path}</code>。",
         "duplicate_path": "パッケージに <code>{path}</code> が 2 回（大文字と小文字を区別せず）、またはファイルとフォルダーの両方として記載されています。",
         "too_many_files": "パッケージのファイルは {count, number} 個です。上限は {limit} 個です。",
         "file_too_large": "<code>{path}</code> は {size} です。1 ファイルの上限は {limit} です。",
@@ -10031,22 +10647,22 @@
         "source_file_unavailable": "GitHub のそのコミットに <code>{path}</code> がありません。",
         "skill_md_invalid": "SKILL.md を読み取れないか、安全に変更できませんでした。",
         "name_invalid": "<code>{name}</code> はスキルのインストール名に使えません。",
-        "name_reserved": "<code>{name}</code> は Codeg の「{pack}」パックのものです。",
+        "name_reserved": "<code>{name}</code> は BeeCode の「{pack}」パックのものです。",
         "name_taken": "<code>{name}</code> は使用中です：",
         "installed_under_other_name": "すでに <code>{name}</code> としてインストールされています。その名前のまま更新するか、先にアンインストールしてください。",
-        "agent_unsupported": "Codeg は {agent} のスキルフォルダーを知りません。",
+        "agent_unsupported": "BeeCode は {agent} のスキルフォルダーを知りません。",
         "acknowledgement_required": "{agent} にリンクすると、ほかのエージェントに見えるものが変わるため、確認が必要です。",
         "effects_changed": "{agent} へのリンクの影響が、表示した内容から変わりました。",
-        "allowed_tools": "SKILL.md は、エージェントが確認なしでツール（<code>{tools}</code>）を使うことを許可しています。残すよう選ばない限り、Codeg はこれを削除します。",
+        "allowed_tools": "SKILL.md は、エージェントが確認なしでツール（<code>{tools}</code>）を使うことを許可しています。残すよう選ばない限り、BeeCode はこれを削除します。",
         "fetched_from_source": "SRN Harness にはファイルのコピーがありません。GitHub（<code>{repository}</code>、<code>{commit}</code>）から取得し、それぞれ SHA-256 で照合します。",
-        "files_changed_locally": "{count, plural, other {# 個のファイルがここで変更または追加されています}}。インストール済みのフォルダーは Codeg のバックアップに残ります。",
-        "files_unreadable": "インストール済みのフォルダーをインストール時の内容と比較できません。更新すると、まるごと Codeg のバックアップに残します。",
+        "files_changed_locally": "{count, plural, other {# 個のファイルがここで変更または追加されています}}。インストール済みのフォルダーは BeeCode のバックアップに残ります。",
+        "files_unreadable": "インストール済みのフォルダーをインストール時の内容と比較できません。更新すると、まるごと BeeCode のバックアップに残します。",
         "io_error": "ファイルまたはフォルダーを読み取り・書き込み・移動できませんでした。",
-        "manifest_write_failed": "Codeg の SRN Harness スキルの記録を書き込めなかったため、すべて元に戻しました。",
-        "rollback_failed": "元に戻せませんでした。何も削除していません。Codeg が次回起動時に完了させます。",
+        "manifest_write_failed": "BeeCode の SRN Harness スキルの記録を書き込めなかったため、すべて元に戻しました。",
+        "rollback_failed": "元に戻せませんでした。何も削除していません。BeeCode が次回起動時に完了させます。",
         "unlink_failed": "リンクを削除できませんでした（<code>{path}</code>）：",
         "lock_busy": "別のスキル変更が進行中でした。",
-        "lock_held": "残ったロックファイルが邪魔をしています。ほかに Codeg が動いていなければ削除してください。"
+        "lock_held": "残ったロックファイルが邪魔をしています。ほかに BeeCode が動いていなければ削除してください。"
       },
       "phases": {
         "download": "ダウンロード",
@@ -10076,26 +10692,26 @@
           "reinstall": "再インストールしました。"
         },
         "aborted": "もうインストールできません。何も書き込まれていません。",
-        "invalidPackage": "パッケージが SRN Harness に記載のものと異なるため、何もインストールしていません。Codeg のストアは元のままです。",
+        "invalidPackage": "パッケージが SRN Harness に記載のものと異なるため、何もインストールしていません。BeeCode のストアは元のままです。",
         "busy": "別のスキル変更が進行中だったため、何も書き込まれませんでした。再試行してください。",
         "writeFailed": "インストールが途中で失敗しました。実行済みの部分は元に戻しました。結果は各ステップに表示されています。",
-        "unknown": "この Codeg ではインストールの結果を判断できません。現在の状態はスキルセクションで確認できます。",
+        "unknown": "この BeeCode ではインストールの結果を判断できません。現在の状態はスキルセクションで確認できます。",
         "nameRewritten": "SKILL.md の名前を <code>{to}</code> に設定しました。",
         "allowedToolsRemoved": "SKILL.md から allowed-tools を削除しました。",
         "allowedToolsKept": "SKILL.md に allowed-tools を残しました。エージェントは確認なしでそれらのツールを使えます。",
         "linksPartial": "リンクされなかったエージェントがあります。スキルはインストール済みです。「スキル」でそれらのエージェントをオンにしてください。",
         "skipped": "邪魔をしているものがあるため、リンクしていません（そこにあるものは上書きしていません）：",
         "notLinked": "どのエージェントにもリンクしていません。「スキル」でエージェントごとにオンにしてください。",
-        "copiesRefreshed": "最新にした Codeg のコピー：",
+        "copiesRefreshed": "最新にした BeeCode のコピー：",
         "copiesKept": "エージェント側で変更されたコピーは古いバージョンのままです：",
         "copiesProblems": "最新にできなかったコピーがあります：",
         "backup": "古いフォルダーは、あなたの変更ごと次の場所に残しました：",
-        "kept": "そのまま残しています（Codeg が次回起動時に完了させます）：",
+        "kept": "そのまま残しています（BeeCode が次回起動時に完了させます）：",
         "steps": "ステップ"
       },
       "uninstall": {
         "title": "<code>{name}</code> をアンインストール",
-        "description": "Codeg はすべてのエージェントからリンクを解除してから、ストアから取り除きます。",
+        "description": "BeeCode はすべてのエージェントからリンクを解除してから、ストアから取り除きます。",
         "checking": "アンインストールの影響を確認しています…",
         "uninstalling": "アンインストール中…",
         "confirm": "アンインストール",
@@ -10107,17 +10723,17 @@
         "changedFiles": "ここで変更：",
         "addedFiles": "ここで追加：",
         "missingFiles": "すでに不足：",
-        "keepsFolder": "フォルダーは、あなたの変更ごと Codeg のバックアップ（<code>.user-backups</code>）に残ります。",
+        "keepsFolder": "フォルダーは、あなたの変更ごと BeeCode のバックアップ（<code>.user-backups</code>）に残ります。",
         "deletesFolder": "フォルダーは削除されます。ここで変更されたものはありません。",
-        "unreadable": "フォルダーをインストール時の内容と比較できないため、まるごと Codeg のバックアップに残します。",
+        "unreadable": "フォルダーをインストール時の内容と比較できないため、まるごと BeeCode のバックアップに残します。",
         "done": "アンインストールしました。",
         "backup": "フォルダーは次の場所に残しました：",
-        "kept": "そのまま残しています（Codeg が次回起動時に完了させます）：",
-        "refused": "Codeg はアンインストールしませんでした：",
+        "kept": "そのまま残しています（BeeCode が次回起動時に完了させます）：",
+        "refused": "BeeCode はアンインストールしませんでした：",
         "changed": "表示した後で、アンインストールの影響が変わりました。何も削除していません。現在の影響は次のとおりです。",
         "busy": "別のスキル変更が進行中だったため、何も削除されませんでした。再試行してください。",
         "writeFailed": "アンインストールが途中で失敗しました。結果は各ステップに表示されています。",
-        "unknown": "この Codeg ではアンインストールの結果を判断できません。現在の状態はスキルセクションで確認できます。",
+        "unknown": "この BeeCode ではアンインストールの結果を判断できません。現在の状態はスキルセクションで確認できます。",
         "kinds": {
           "link": "リンク",
           "copy": "コピー",
@@ -10137,16 +10753,16 @@
         "changedFiles": "ここで変更：",
         "addedFiles": "ここで追加：",
         "missingFiles": "不足：",
-        "changedNote": "更新またはアンインストールすると、あなたの変更は Codeg のバックアップに残ります。",
+        "changedNote": "更新またはアンインストールすると、あなたの変更は BeeCode のバックアップに残ります。",
         "missingNote": "更新（または再インストール）すると、不足しているファイルが元に戻ります。",
         "allowedToolsKept": "allowed-tools を残しています。エージェントは確認なしでそのツールを使えます。",
-        "folderGone": "フォルダーが Codeg のストアからなくなっています。更新して元に戻すか、アンインストールしてください。",
+        "folderGone": "フォルダーが BeeCode のストアからなくなっています。更新して元に戻すか、アンインストールしてください。",
         "update": "更新…",
         "uninstall": "アンインストール…",
         "catalogOff": "このホストでは SRN Harness がオフになっています。アンインストールはできますが、更新はできません。",
         "missingList": "SRN Harness から（フォルダーなし）"
       },
-      "ownershipUnresolved": "Codeg が SRN Harness からインストールしたスキルの記録を読み取れないため、このスキルが SRN Harness のものかどうか判断できません。記録を読み取れるようになるまで、そのまま残します。"
+      "ownershipUnresolved": "BeeCode が SRN Harness からインストールしたスキルの記録を読み取れないため、このスキルが SRN Harness のものかどうか判断できません。記録を読み取れるようになるまで、そのまま残します。"
     },
     "pluginInstall": {
       "actions": {
@@ -10224,7 +10840,7 @@
         "installed": "インストールしました。",
         "busy": "別の変更が進行中です。何も書き込んでいません。",
         "failed": "インストールに失敗しました。",
-        "unknown": "この Codeg ではインストールの結果を判断できません。",
+        "unknown": "この BeeCode ではインストールの結果を判断できません。",
         "needsRepair": "修復が必要：{agents}",
         "problems": "完了していない後片付け：",
         "status": {
@@ -10257,11 +10873,11 @@
         "plugin_host_step_failed": "{agent}：「{step}」に失敗しました。",
         "plugin_needs_repair": "修復が必要：{agents}。",
         "plugin_up_to_date": "すでにリビジョン #{revision} です。",
-        "plugin_record_changed": "Codeg のプラグイン記録が変わりました。",
+        "plugin_record_changed": "BeeCode のプラグイン記録が変わりました。",
         "plugin_not_on_agent": "{agent} にはこのプラグインがありません。",
         "plugin_last_host": "{agent} はこれを持つ唯一のエージェントです。",
         "plugin_unchanged": "{agent} はすでにその状態です。",
-        "plugin_suspended": "Codeg が {agent} で無効にしました。",
+        "plugin_suspended": "BeeCode が {agent} で無効にしました。",
         "plugin_no_repair_needed": "{agent} は修復の必要がありません。",
         "plugin_reinstall_required": "{agent}：アンインストールしてから再インストールしてください。",
         "plugin_revision_modified": "リビジョン #{revision} のファイルが変更されています。",
@@ -10276,7 +10892,7 @@
         "plugin_host_command_failed": "<code>{command}</code> が失敗しました（{status}）。",
         "plugin_host_command_timed_out": "<code>{command}</code> が {seconds, number} 秒以内に終わりませんでした。",
         "plugin_host_command_not_started": "<code>{command}</code> を起動できません。",
-        "plugin_marketplace_unreadable": "Codeg のマーケットプレイスファイルを読み取れません。",
+        "plugin_marketplace_unreadable": "BeeCode のマーケットプレイスファイルを読み取れません。",
         "plugin_host_name_taken": "ホストに <code>{name}</code> という別のプラグインがあります（<code>{plugin}</code>）。",
         "plugin_host_name_changed": "ホストでの名前が <code>{from}</code> から <code>{to}</code> に変わりました。",
         "plugin_revision_missing": "プラグインストアにリビジョン #{revision} がありません。",
@@ -10285,10 +10901,10 @@
         "plugin_entry_missing": "このプラグインにはこのホストが読み込めるコードがありません。",
         "plugin_host_settings_unreadable": "ホストの設定を読み取れません。",
         "plugin_host_not_installed": "ホストに <code>{name}</code> がインストールされていません。",
-        "plugin_marketplace_not_added": "ホストに Codeg のマーケットプレイスがありません。",
+        "plugin_marketplace_not_added": "ホストに BeeCode のマーケットプレイスがありません。",
         "plugin_marketplace_elsewhere": "ホストの同名マーケットプレイスは別の場所にあります：<code>{path}</code>。",
         "plugin_marketplace_elsewhere_unknown": "ホストの同名マーケットプレイスは別の場所にあります。",
-        "plugin_marketplace_entry_missing": "Codeg のマーケットプレイスにこのプラグインがありません。",
+        "plugin_marketplace_entry_missing": "BeeCode のマーケットプレイスにこのプラグインがありません。",
         "plugin_marketplace_source_mismatch": "マーケットプレイスの参照先が <code>{expected}</code> ではなく <code>{found}</code> です。",
         "plugin_host_entry_mismatch": "ホストの設定にあるのは <code>{expected}</code> ではなく <code>{found}</code> です。",
         "plugin_host_cache_missing": "ホストにこのプラグインのコピーがありません。",
@@ -10384,24 +11000,24 @@
       }
     },
     "record": {
-      "mcp": "Codeg が SRN Harness からインストールした MCP サーバーの記録を読み取れないため、ここではどれも SRN Harness からのものとして示していません。記録を読み取れるようになるまで、SRN Harness からのインストールやアンインストールは行いません。",
-      "skills": "Codeg が SRN Harness からインストールしたスキルの記録を読み取れないため、ここではどれも SRN Harness からのものとして示していません。記録を読み取れるようになるまで、SRN Harness からのインストールやアンインストールは行わず、SRN Harness のものかもしれないスキルもそのまま残します。",
+      "mcp": "BeeCode が SRN Harness からインストールした MCP サーバーの記録を読み取れないため、ここではどれも SRN Harness からのものとして示していません。記録を読み取れるようになるまで、SRN Harness からのインストールやアンインストールは行いません。",
+      "skills": "BeeCode が SRN Harness からインストールしたスキルの記録を読み取れないため、ここではどれも SRN Harness からのものとして示していません。記録を読み取れるようになるまで、SRN Harness からのインストールやアンインストールは行わず、SRN Harness のものかもしれないスキルもそのまま残します。",
       "plugins": "プラグインの記録を読み取れません。"
     },
     "errors": {
-      "disabled": "この Codeg では「見つける」がオフになっています。",
+      "disabled": "この BeeCode では「見つける」がオフになっています。",
       "network": "SRN Harness に接続できませんでした。接続を確認して、もう一度お試しください。",
       "rateLimited": "リクエストが多すぎます。{seconds, number} 秒後にもう一度お試しください。",
       "notFound": "このアドレスのアイテムは SRN Harness にありません。名前が変わったか、削除された可能性があります。",
       "invalidRef": "これは SRN Harness のアドレスではありません。アドレスは「公開者/名前」の形です。",
       "server": "SRN Harness がエラーを返しました（{status}）。しばらくしてからお試しください。",
-      "tooLarge": "SRN Harness からの応答が、Codeg の受け付ける大きさを超えています。",
-      "invalidResponse": "SRN Harness からの応答をこの Codeg は読み取れません。Codeg を更新すると解決する場合があります。",
-      "recordUnreadable": "Codeg が SRN Harness からインストールしたものの記録を読み取れませんでした。",
-      "resolveUnavailable": "Codeg は今この項目の現在の状態を SRN Harness に確認できないため、何もインストールしていません。しばらくしてからもう一度お試しください。",
-      "unsupported": "この Codeg は古すぎて SRN Harness を利用できません。更新してからカタログをご覧ください。",
-      "unsupportedRemote": "リモートホストの Codeg が古すぎて SRN Harness を利用できません。リモート側で更新してからカタログをご覧ください。",
-      "unsupportedWeb": "Codeg サーバーが古すぎて SRN Harness を利用できません。サーバーを更新してからカタログをご覧ください。",
+      "tooLarge": "SRN Harness からの応答が、BeeCode の受け付ける大きさを超えています。",
+      "invalidResponse": "SRN Harness からの応答をこの BeeCode は読み取れません。BeeCode を更新すると解決する場合があります。",
+      "recordUnreadable": "BeeCode が SRN Harness からインストールしたものの記録を読み取れませんでした。",
+      "resolveUnavailable": "BeeCode は今この項目の現在の状態を SRN Harness に確認できないため、何もインストールしていません。しばらくしてからもう一度お試しください。",
+      "unsupported": "この BeeCode は古すぎて SRN Harness を利用できません。更新してからカタログをご覧ください。",
+      "unsupportedRemote": "リモートホストの BeeCode が古すぎて SRN Harness を利用できません。リモート側で更新してからカタログをご覧ください。",
+      "unsupportedWeb": "BeeCode サーバーが古すぎて SRN Harness を利用できません。サーバーを更新してからカタログをご覧ください。",
       "unknown": "SRN Harness を読み込めませんでした。",
       "retry": "再試行"
     }
@@ -10807,106 +11423,14 @@
     "emptyTree": "没有子目录",
     "missingResult": "后端未返回该目录的授权结果"
   },
-  "SrnAccount": {
-    "name": "SRN",
-    "trigger": {
-      "account": "SRN アカウント",
-      "signedOut": "SRN アカウント：未サインイン",
-      "pending": "SRN アカウント：ブラウザーでの承認待ち",
-      "completing": "SRN アカウント：サインインを完了しています",
-      "signedIn": "SRN アカウント：{name}",
-      "unreadable": "SRN アカウント：保存されたサインインを読み取れません",
-      "unavailable": "SRN アカウント：サーバーが今は確認できません"
-    },
-    "loading": "サインイン情報を読み込んでいます…",
-    "notEnabled": "このサーバーでは無効です",
-    "thisComputer": "これはこのコンピューターのアカウントで、リモートワークスペースのものではありません。",
-    "details": "詳細",
-    "unknownError": "エラーが発生しました：{message}",
-    "actions": {
-      "signIn": "SRN にサインイン",
-      "signingIn": "ブラウザーを開いています…",
-      "signInAgain": "もう一度サインイン",
-      "copyLink": "サインインリンクをコピー",
-      "copied": "コピーしました",
-      "cancel": "サインインをキャンセル",
-      "checkAgain": "再確認",
-      "checking": "確認中…",
-      "tryAgain": "再試行",
-      "manageConnections": "接続を管理",
-      "openConsole": "SRN コンソールを開く",
-      "signOut": "サインアウト",
-      "signingOut": "サインアウトしています…",
-      "goingToSrn": "SRN に移動しています…",
-      "startOver": "最初からやり直す"
-    },
-    "signedOut": {
-      "badge": "未サインイン"
-    },
-    "pending": {
-      "line": "ブラウザーで続けてください",
-      "webLine": "サインインが完了していません",
-      "completingLine": "サインインを完了しています…",
-      "openBrowserFailed": "ブラウザーを開けませんでした。"
-    },
-    "signedIn": {
-      "srn": "SRN {srn}",
-      "unconfirmed": "オンライン未確認（サインイン中）"
-    },
-    "unreadable": {
-      "badge": "読み取れません"
-    },
-    "unavailable": {
-      "badge": "利用不可"
-    },
-    "signOut": {
-      "accountChanged": "アカウントが変わったため、サインアウトしませんでした。",
-      "webSignedOutLocally": "このブラウザーでサインアウトしました（SRN は未確認）。"
-    },
-    "errors": {
-      "network": "SRN に接続できませんでした。",
-      "rateLimited": "SRN から {seconds} 秒待ってから再試行するよう求められました。",
-      "server": "SRN がエラーを返しました（HTTP {status}）。",
-      "invalidResponse": "SRN の応答を利用できませんでした。",
-      "clientRejected": "この Codeg クライアントは SRN で未登録か無効です。",
-      "exchangeFailed": "サインインを完了できませんでした。もう一度始めてください。",
-      "accessDenied": "ブラウザーで接続が拒否されました。",
-      "expired": "ブラウザーが戻る前に有効期限が切れました。再度始めてください。",
-      "accountChanged": "SRN が別のアカウントを確認したため、保存していません。",
-      "keychainRead": "キーチェーンに保存されたサインインを読み取れませんでした。",
-      "keychainWrite": "キーチェーンに保存できず、サインインは完了しませんでした。",
-      "keychainDelete": "キーチェーンから削除できず、サインアウトしていません。",
-      "keychainCleanup": "キーチェーンに古いサインインがあります。サインアウトで削除できます。",
-      "credentialInvalid": "キーチェーンのサインインは、この Codeg では読み取れません。",
-      "revoked": "SRN がサインインを終了しました。再度サインインしてください。",
-      "signedOutLocally": "このコンピューターでサインアウトしました（SRN は未確認）。",
-      "alreadySignedIn": "すでにサインインしています。先にサインアウトしてください。",
-      "noPendingSignIn": "ブラウザーでの承認を待っているサインインはありません。",
-      "openBrowser": "ブラウザーを開けませんでした。",
-      "loopback": "Codeg はブラウザーからの戻りを待ち受けられませんでした。",
-      "internal": "サインインを開始できませんでした。",
-      "notEnabled": "このサーバーでは SRN へのサインインが有効になっていません。",
-      "originRefused": "サインインはこのサーバー自身のアドレスから始める必要があります。",
-      "invalidRequest": "リクエストを理解できませんでした。",
-      "flowMissing": "Cookie なしで戻りました。このブラウザーでやり直してください。",
-      "invalidCallback": "サインインの戻り情報が不完全です。最初からやり直してください。",
-      "sessionUnreadable": "サーバーがサインインを読み取れません。再度サインインしてください。",
-      "keyUnavailable": "サーバーがサインイン用の鍵を開けませんでした。",
-      "storage": "サーバーのデータベースが応答しませんでした。"
-    },
-    "errorsPlain": {
-      "rateLimited": "SRN から、しばらく待ってから再試行するよう求められました。",
-      "server": "SRN がエラーを返しました。"
-    }
-  },
   "PersonalAgent": {
     "title": "パーソナルエージェント",
-    "readOnly": "パーソナルエージェントはこのデータディレクトリを使う別の codeg プロセスで動作しているため、ここではこのページは読み取り専用です。",
+    "readOnly": "パーソナルエージェントはこのデータディレクトリを使う別の BeeCode プロセスで動作しているため、ここではこのページは読み取り専用です。",
     "viewSession": "セッションを表示",
     "viewSessionHint": "現在のセッションの全記録をリアルタイムで表示します。",
     "sessionTitle": "セッション {seq} · 全記録",
     "errors": {
-      "engineElsewhere": "パーソナルエージェントはこのデータディレクトリを使う別の codeg プロセスで動作しています。ここではこのページは読み取り専用です。"
+      "engineElsewhere": "パーソナルエージェントはこのデータディレクトリを使う別の BeeCode プロセスで動作しています。ここではこのページは読み取り専用です。"
     },
     "state": {
       "queued": "待機中",
@@ -10991,7 +11515,7 @@
     },
     "status": {
       "thresholdMark": "{percent}% で自動圧縮",
-      "elsewhere": "エージェントは別の codeg プロセスで動作しています。ここに表示される内容はデータベースから読み取ったものです。",
+      "elsewhere": "エージェントは別の BeeCode プロセスで動作しています。ここに表示される内容はデータベースから読み取ったものです。",
       "model": "モデル",
       "mode": "モード",
       "session": "セッション",
@@ -11015,7 +11539,7 @@
       "thresholdOff": "自動圧縮オフ",
       "noCommand": "このエージェントの圧縮コマンドが不明です",
       "compactions": "圧縮回数",
-      "compactionCounts": "codeg {auto} · 手動 {manual} · エージェント {agent}",
+      "compactionCounts": "BeeCode {auto} · 手動 {manual} · エージェント {agent}",
       "lastCheck": "前回のチェック",
       "check": {
         "below": "しきい値未満",
@@ -11035,7 +11559,7 @@
       "slotsUnlimited": "実行中 {running} · 待機 {queued}",
       "engine": "実行場所",
       "engineHere": "このプロセス",
-      "engineElsewhere": "別の codeg プロセス",
+      "engineElsewhere": "別の BeeCode プロセス",
       "workdir": "作業ディレクトリ",
       "lastError": "直近のエラー",
       "compactionStatus": {
@@ -11117,9 +11641,9 @@
       "namePlaceholder": "パーソナルエージェント",
       "agentHint": "あなたと話したり考えたりするときに使うエージェント。",
       "agentOptions": "モデルとオプション",
-      "switchNote": "別のエージェントに切り替えると、次のメッセージから新しいセッションが始まります。古いセッションは再開せず、代わりに codeg がタイムラインを新しいセッションに引き継ぎます。",
+      "switchNote": "別のエージェントに切り替えると、次のメッセージから新しいセッションが始まります。古いセッションは再開せず、代わりに BeeCode がタイムラインを新しいセッションに引き継ぎます。",
       "autoCompact": "自動圧縮のしきい値",
-      "autoCompactHint": "コンテキストの使用率がこの値以上になると、codeg は次のメッセージの前に圧縮コマンドを送信します。0 でオフ。エージェント自身の自動圧縮が発動する値より低くしてください。",
+      "autoCompactHint": "コンテキストの使用率がこの値以上になると、BeeCode は次のメッセージの前に圧縮コマンドを送信します。0 でオフ。エージェント自身の自動圧縮が発動する値より低くしてください。",
       "compactCommand": "圧縮コマンド",
       "compactCommandHint": "入力したとおりに送信します。空欄ならエージェント独自のコマンド（/compact、/compress…）を使います。別のエージェントに切り替えるとクリアされます。",
       "compactionNote": "圧縮してもセッションは変わりません。次のメッセージに、ペルソナ・ルール・未完了の案件をまとめた状態カードが付きます。2 回続けて圧縮の効果がなければ、そのセッションの自動圧縮は一時停止します。",
@@ -11161,7 +11685,7 @@
       "restoreDefaults": "既定に戻す",
       "back": "会話に戻る",
       "viewTitle": "アシスタントの設定",
-      "readOnly": "アシスタントは別の codeg プロセスで動作しているため、ここでの設定は読み取り専用です。",
+      "readOnly": "アシスタントは別の BeeCode プロセスで動作しているため、ここでの設定は読み取り専用です。",
       "setUpFirst": "先にメインアシスタントを設定してください。",
       "nav": {
         "identity": "アイデンティティと頭脳",
@@ -11176,7 +11700,7 @@
       },
       "pages": {
         "communicationNote": "口調や呼び方はここにはありません。各アシスタントの SOUL.md と、メインアシスタントの USER.md に書いてください。",
-        "proactiveNote": "アシスタントごとのスイッチ（通知する・ミュート・非表示）は、それぞれの「通知」ページにあります。codeg の通知のマスタースイッチと「内容を隠す」（設定 → 通知）もアシスタントに適用されます。",
+        "proactiveNote": "アシスタントごとのスイッチ（通知する・ミュート・非表示）は、それぞれの「通知」ページにあります。BeeCode の通知のマスタースイッチと「内容を隠す」（設定 → 通知）もアシスタントに適用されます。",
         "byKind": "種類ごとの調整",
         "byKindHint": "知らせの種類ごとに、どこまで割り込んでよいか。緊急はすぐ届き、通常はよいタイミングを待ち、低は「今日」にだけ入ります。",
         "automationNote": "あなたの確認を待つものは、実行する内容をそのまま載せたカードになり、クリックすると実行されます。"
@@ -11246,13 +11770,13 @@
         },
         "interrupt_retry": {
           "title": "再起動で中断した作業",
-          "hint": "アシスタントが依頼した作業の途中で codeg が再起動したとき。",
+          "hint": "アシスタントが依頼した作業の途中で BeeCode が再起動したとき。",
           "auto": "自動で再試行",
           "ask": "先に確認して"
         },
         "retry_rounds": {
           "title": "同じ作業の自動再試行の回数",
-          "hint": "同じ作業を codeg が自分で再試行する回数。超えたらあなたの判断に任せます。0 で再試行しません。"
+          "hint": "同じ作業を BeeCode が自分で再試行する回数。超えたらあなたの判断に任せます。0 で再試行しません。"
         },
         "exec_questions": {
           "title": "依頼したセッションからの質問",
@@ -11273,7 +11797,7 @@
         },
         "presence": {
           "title": "在席と生活リズムを記録",
-          "hint": "codeg で操作している分を記録し（60 日間保持）、1 日が普段何時に始まり何時に終わるかを学びます。オフにするとそれ以上記録せず、既定の時間帯を使います。",
+          "hint": "BeeCode で操作している分を記録し（60 日間保持）、1 日が普段何時に始まり何時に終わるかを学びます。オフにするとそれ以上記録せず、既定の時間帯を使います。",
           "on": "オン",
           "off": "オフ"
         },
@@ -11307,13 +11831,13 @@
           "hint": "設定したリマインダー、アシスタントが回してきた質問、アシスタントがあなたの承認待ち、セッションが 10 分以上あなたを待っている。",
           "system_attention": "システム通知と、Dock／タスクバーでの合図",
           "system": "システム通知のみ",
-          "in_page": "codeg の中だけ"
+          "in_page": "BeeCode の中だけ"
         },
         "normal_via": {
           "title": "通常の知らせ",
           "hint": "依頼した作業の完了、頼んだことへの返事、あなたを待つカード。",
           "system": "システム通知",
-          "in_page": "codeg の中だけ",
+          "in_page": "BeeCode の中だけ",
           "today": "「今日」にだけ入れる"
         },
         "low_via": {
@@ -11456,14 +11980,14 @@
         },
         "ci_failure": {
           "title": "見守り中の PR のチェック失敗",
-          "hint": "タスクが修正します。届けたタスクがまだレビュー待ちなら続きの作業で、そうでなければこの PR 上の新しいタスクで。受け入れ後に codeg が修正を push します。回数は下で設定した分まで。",
+          "hint": "タスクが修正します。届けたタスクがまだレビュー待ちなら続きの作業で、そうでなければこの PR 上の新しいタスクで。受け入れ後に BeeCode が修正を push します。回数は下で設定した分まで。",
           "fix": "自動で修正",
           "ask": "先に確認する（カードで）",
           "tell": "知らせるだけ"
         },
         "pr_conflict": {
           "title": "見守り中の PR にコンフリクト",
-          "hint": "タスクがベースブランチをマージしてコンフリクトを解消します（rebase ではありません。codeg は PR に強制 push しません）。",
+          "hint": "タスクがベースブランチをマージしてコンフリクトを解消します（rebase ではありません。BeeCode は PR に強制 push しません）。",
           "auto": "自動で解消",
           "ask": "先に確認する（カードで）"
         },
@@ -11489,7 +12013,7 @@
         },
         "level_pr_ready": {
           "title": "マージできる PR",
-          "hint": "見守り中の PR のチェックがすべて通りマージできる状態、または codeg が自動でマージしたとき。"
+          "hint": "見守り中の PR のチェックがすべて通りマージできる状態、または BeeCode が自動でマージしたとき。"
         },
         "level_pr": {
           "title": "PR のその他の動き",
@@ -11537,7 +12061,7 @@
         },
         "rule_pr_review": {
           "title": "PR があなたのレビュー待ち",
-          "hint": "見ているプロジェクトで。codeg が依頼を最初に見たときから数えます。",
+          "hint": "見ているプロジェクトで。BeeCode が依頼を最初に見たときから数えます。",
           "on": "オン",
           "off": "オフ"
         },
@@ -11694,13 +12218,13 @@
         },
         "dock_badge": {
           "title": "Dock のバッジ",
-          "hint": "codeg の Dock やタスクバーのアイコンに出る数字：未読のあるアシスタントの数です（非表示・ミュート中は除く）。",
+          "hint": "BeeCode の Dock やタスクバーのアイコンに出る数字：未読のあるアシスタントの数です（非表示・ミュート中は除く）。",
           "on": "未読のあるアシスタント数",
           "off": "オフ"
         },
         "history_sessions": {
           "title": "すべての会話を検索",
-          "hint": "codeg のすべての会話も検索対象になります（あなたの入力と各ターン最後の回答）。オフにすると索引から削除します。",
+          "hint": "BeeCode のすべての会話も検索対象になります（あなたの入力と各ターン最後の回答）。オフにすると索引から削除します。",
           "on": "オン",
           "off": "オフ"
         },
@@ -11718,7 +12242,7 @@
         },
         "weekly_review": {
           "title": "週の振り返り",
-          "hint": "1 週間を数字で振り返ります：依頼した作業、代わりに答えた質問、日ごと・アシスタントごとの使用量、codeg が調整したこと。",
+          "hint": "1 週間を数字で振り返ります：依頼した作業、代わりに答えた質問、日ごと・アシスタントごとの使用量、BeeCode が調整したこと。",
           "brief": "週の最初の朝のブリーフィング",
           "wrap": "金曜日のまとめ",
           "off": "オフ"
@@ -11729,7 +12253,7 @@
         },
         "flush": {
           "title": "整理前にメモ",
-          "hint": "codeg がアシスタントのコンテキストを整理する前に、今日ここまでの要点をログに書き留めさせます。残すべきことが失われません。最長 2 分で、その後はいつもどおり整理します。",
+          "hint": "BeeCode がアシスタントのコンテキストを整理する前に、今日ここまでの要点をログに書き留めさせます。残すべきことが失われません。最長 2 分で、その後はいつもどおり整理します。",
           "on": "オン",
           "off": "オフ"
         },
@@ -11787,7 +12311,7 @@
         "zoneSearch": "タイムゾーンを検索",
         "zoneNoMatch": "一致するタイムゾーンがありません。",
         "zoneNow": "現地は今 {time} です。",
-        "hoursTitle": "codeg が把握している生活リズム（直近 {days} 日）",
+        "hoursTitle": "BeeCode が把握している生活リズム（直近 {days} 日）",
         "workday": "平日",
         "restday": "週末",
         "span": "{start}–{end}",
@@ -11795,9 +12319,9 @@
         "learnedFrom": "{count} 日分から",
         "stillLearning": "学習中 — 当面は既定値",
         "recordOff": "記録はオフ：既定の時間帯を使います。",
-        "presentNow": "今 codeg を使っています。",
+        "presentNow": "今 BeeCode を使っています。",
         "lastActive": "最後の操作：{time}。",
-        "notSeen": "codeg の起動以降、操作はまだありません。",
+        "notSeen": "BeeCode の起動以降、操作はまだありません。",
         "note": "今いるかどうかは引き続きその場で判断します（フォーカスのあるウィンドウで直近 2 分以内に操作）。通知のタイミングを決めるためで、記録はしません。リマインダーの「明日の朝」は普段 1 日が始まる時刻です。",
         "history": {
           "title": "タイムマシン",
@@ -11817,8 +12341,8 @@
         "save": "保存",
         "cancel": "キャンセル",
         "seen": {
-          "title": "codeg が見ていること",
-          "hint": "codeg の会話から集計します（アシスタント自身の会話は除く）。会話の中身は読みません。気にしないよう指定したプロジェクトはアシスタントに伝えず、「あなた待ち」では後ろに並びます。",
+          "title": "BeeCode が見ていること",
+          "hint": "BeeCode の会話から集計します（アシスタント自身の会話は除く）。会話の中身は読みません。気にしないよう指定したプロジェクトはアシスタントに伝えず、「あなた待ち」では後ろに並びます。",
           "projects": "プロジェクト（直近 7 / 30 日）",
           "noProjects": "まだプロジェクトはありません。",
           "projectCounts": "会話 {recent} / {all} 件",
@@ -11858,8 +12382,8 @@
           "hint": "記録した在席時間と自動で下げたカードを忘れ、プロジェクト・エージェント・カードへの反応は今から数え直します。あなたが設定したものは残ります。",
           "clearedAt": "前回の消去：{when}。",
           "button": "消去…",
-          "confirmTitle": "codeg の学習内容を消去しますか？",
-          "confirmBody": "作業時間は codeg が学び直すまで既定値に戻り（あなたが設定した時間は残ります）、自動で下げた提案カードは元に戻ります。元に戻せません。",
+          "confirmTitle": "BeeCode の学習内容を消去しますか？",
+          "confirmBody": "作業時間は BeeCode が学び直すまで既定値に戻り（あなたが設定した時間は残ります）、自動で下げた提案カードは元に戻ります。元に戻せません。",
           "cancel": "キャンセル",
           "confirm": "消去"
         }
@@ -11900,7 +12424,7 @@
         "only": "選んだプロジェクトだけ",
         "onlyHint": "新しいプロジェクトは自動では入りません。見るならここでチェックします。",
         "loading": "プロジェクトを読み込み中…",
-        "empty": "codeg にはまだプロジェクトがありません。",
+        "empty": "BeeCode にはまだプロジェクトがありません。",
         "openFolder": "プロジェクトフォルダーを開く",
         "onForge": "{forge} 上",
         "noAccount": "{forge} 上、アカウント未接続",
@@ -12042,7 +12566,7 @@
         "overflow": "コンテキストがいっぱいになりました",
         "rejected": "エージェントが拒否しました",
         "error": "エラーが発生しました",
-        "restart": "codeg が再起動しました",
+        "restart": "BeeCode が再起動しました",
         "unknown": "予期せず停止しました"
       },
       "requestInputs": "このターンは複数の件を扱っていました：{list}"
@@ -12076,7 +12600,7 @@
       "fold": "折りたたむ",
       "makeRoutine": "ルーティンにする…",
       "note": {
-        "boot": "codeg が再起動しました",
+        "boot": "BeeCode が再起動しました",
         "lost": "セッションの接続が切れました",
         "gone": "ボードのタスクが削除されました"
       },
@@ -12138,7 +12662,7 @@
       "dismissed": "この提案は見送りました",
       "acting": "実行中…",
       "unknown": "実行されたか不明",
-      "unknownHint": "実行の途中で中断されたため、反映されたかどうか codeg には分かりません。自動でやり直してはいません。",
+      "unknownHint": "実行の途中で中断されたため、反映されたかどうか BeeCode には分かりません。自動でやり直してはいません。",
       "followupOf": "「{title}」を続ける",
       "intent": {
         "revise": "差し戻して修正",
@@ -12152,7 +12676,7 @@
       "failed": "実行できませんでした：{error}",
       "uncertain": {
         "open": "このステップが届いたか不明です",
-        "hint": "このフォローアップの送信中に中断されたため、実行者が受け取ったかどうか codeg には分かりません。再送はしていません。",
+        "hint": "このフォローアップの送信中に中断されたため、実行者が受け取ったかどうか BeeCode には分かりません。再送はしていません。",
         "look": "確認する",
         "again": "もう一度送る",
         "dismiss": "そのままにする",
@@ -12163,8 +12687,8 @@
       },
       "loop": {
         "open": "やり取りを停止 · 対応待ち",
-        "noProgress": "{a} と {b} が進展のないまま {count} 回やり取りしたため、codeg が止めました。",
-        "cycle": "{a} が {b} に送りましたが、{b} 自身もこのやり取りで返信を待っていました。堂々巡りのため codeg が止めました。",
+        "noProgress": "{a} と {b} が進展のないまま {count} 回やり取りしたため、BeeCode が止めました。",
+        "cycle": "{a} が {b} に送りましたが、{b} 自身もこのやり取りで返信を待っていました。堂々巡りのため BeeCode が止めました。",
         "refused": "送られなかった内容：「{text}」",
         "look": "やり取りを見る",
         "goOn": "続けさせる",
@@ -12377,7 +12901,8 @@
         "hiddenMark": "非表示",
         "setUpPrimary": "メインアシスタントを設定",
         "filter": "フィルター",
-        "showHidden": "非表示のアシスタントを表示（{count}）"
+        "showHidden": "非表示のアシスタントを表示（{count}）",
+        "primary": "メイン"
       },
       "choice": {
         "other": "その他",
@@ -12385,7 +12910,7 @@
         "send": "送信",
         "answered": "あなたの選択：{choice}",
         "answeredOwn": "あなたの入力：{text}",
-        "noProjects": "codeg で開いているプロジェクトはありません。",
+        "noProjects": "BeeCode で開いているプロジェクトはありません。",
         "from": {
           "given": "指示どおり",
           "other_config": "別のアシスタントの作業設定から",
@@ -12433,7 +12958,7 @@
         "messages": "このアシスタント宛てのメッセージ {count} 件が未返信です。送信元に戻されます。",
         "listJoiner": "、",
         "dropWorkdir": "作業ディレクトリも削除する",
-        "workdirCustom": "このディレクトリはあなたが選んだものなので、codeg は手を付けません。",
+        "workdirCustom": "このディレクトリはあなたが選んだものなので、BeeCode は手を付けません。",
         "primaryWorkdirKept": "チェックしない場合、ディレクトリは残り（メモリと USER.md を含む）、再初期化したメインアシスタントが引き継ぎます。",
         "cancel": "キャンセル",
         "confirm": "削除",
@@ -12640,7 +13165,7 @@
       "openSession": "作業セッションを見る",
       "stop": "停止",
       "prOpened": "PR 作成済み",
-      "prNotTracked": "codeg は見守っていません",
+      "prNotTracked": "BeeCode は見守っていません",
       "pastStopping": "完了済みかマージ中のため停止できません",
       "alreadyStopped": "すでに止まっています（{who}）",
       "changed": "直前に変わりました。最新の状態にしました",
@@ -12846,7 +13371,7 @@
         "unfinished": "未完了",
         "checks": "チェック失敗 · 誰も修正していない",
         "conflict": "競合 · 誰も修正していない",
-        "fix_pending": "codeg がまもなく修正",
+        "fix_pending": "BeeCode がまもなく修正",
         "fixing": "修正中",
         "platform_blocked": "プラットフォームがまだマージ不可",
         "merge_queued": "マージ待ち",
@@ -13032,7 +13557,7 @@
         "heading": "すぐにひとつ手伝います",
         "about": "あなたのプロジェクトはすべて見ておき、レビュー待ちの PR があればお知らせします。",
         "aboutOnly": "選んだプロジェクトを見ておき、レビュー待ちの PR があればお知らせします。",
-        "noProjects": "codeg にはまだプロジェクトがありません。開けば見ておきます。",
+        "noProjects": "BeeCode にはまだプロジェクトがありません。開けば見ておきます。",
         "ask": "今すぐ手伝えることをひとつ探しましょうか？",
         "settingsHint": "見るプロジェクトは設定でいつでも変えられます。",
         "settings": "設定",
@@ -13107,11 +13632,11 @@
           },
           "interrupt_retry": {
             "title": "再起動で中断した作業を再試行",
-            "hint": "codeg が止まったときに動いていた作業を、戻ったらやり直します。"
+            "hint": "BeeCode が止まったときに動いていた作業を、戻ったらやり直します。"
           },
           "presence": {
             "title": "あなたの生活リズムを学ぶ",
-            "hint": "codeg にいる時間から、ちょうどよいときに連絡します。"
+            "hint": "BeeCode にいる時間から、ちょうどよいときに連絡します。"
           },
           "auto_accept": {
             "title": "出したコード変更の作業を確認して検収する",
@@ -13227,15 +13752,15 @@
         "after_acceptance": "PR に受け入れ後のコミットがあります",
         "not_accepted": "受け入れチェックに合格していません",
         "requirement_updated": "受け入れ後に要件が更新されました",
-        "not_delivered": "受け入れ済みのバージョンは codeg がこの PR に渡したものではありません",
-        "checks_unreadable": "codeg はチェックを読めません",
+        "not_delivered": "受け入れ済みのバージョンは BeeCode がこの PR に渡したものではありません",
+        "checks_unreadable": "BeeCode はチェックを読めません",
         "checks_partial": "一部のチェックを読めませんでした",
         "checks_running": "チェックがまだ実行中です",
         "checks_failing": "失敗しているチェックがあります"
       },
       "notRun": "実行しませんでした：{error}",
       "failed": "フォージに拒否されました：{error}",
-      "unknown": "フォージから応答がありません：{error}。codeg が自動でやり直すことはなく、やり直す前にフォージを確認します。",
+      "unknown": "フォージから応答がありません：{error}。BeeCode が自動でやり直すことはなく、やり直す前にフォージを確認します。",
       "reason": "理由：{reason}",
       "approve": "承認",
       "decline": "却下",
@@ -13264,7 +13789,7 @@
         "partial": "一部は読めませんでした"
       },
       "more": "…ほか {n} 件",
-      "noConflictNote": "このプラットフォームではチェックを読めないため、codeg は「マージできます」とは言いません。",
+      "noConflictNote": "このプラットフォームではチェックを読めないため、BeeCode は「マージできます」とは言いません。",
       "mergeState": "プラットフォームの状態：{state}",
       "state": {
         "later": "その後、状況が変わりました。",
@@ -13282,17 +13807,17 @@
           "checks": "この PR 上の新しいタスクが修正中 — {n} 回目。",
           "conflict": "この PR 上の新しいタスクがベースをマージ中 — {n} 回目。"
         },
-        "failed": "codeg は修正を始められませんでした：{error}",
-        "none": "codeg は自分では直せません：{why}",
-        "busy": "この PR では作業が進行中です。終わったら codeg がもう一度見ます。",
+        "failed": "BeeCode は修正を始められませんでした：{error}",
+        "none": "BeeCode は自分では直せません：{why}",
+        "busy": "この PR では作業が進行中です。終わったら BeeCode がもう一度見ます。",
         "ask": {
           "checks": "タスクに修正させますか？",
           "conflict": "タスクにベースをマージさせますか？"
         },
         "told": "設定どおり、お知らせのみです。",
-        "off": "codeg は自動で直しません（設定は 0 回）。",
+        "off": "BeeCode は自動で直しません（設定は 0 回）。",
         "gaveUpHeading": "上限まで直してもまだ失敗",
-        "gaveUp": "codeg は {n} 回直しました。ここからはあなたの番です。各回の内容：",
+        "gaveUp": "BeeCode は {n} 回直しました。ここからはあなたの番です。各回の内容：",
         "round": "{n} 回目",
         "cause": {
           "checks": "チェック失敗",
@@ -13323,8 +13848,8 @@
         "feedback": "レビュー指摘への対応"
       },
       "merge": {
-        "refused": "codeg は自動でマージしませんでした：{why}",
-        "unread": "codeg はフォージを読めずマージできませんでした：{why}"
+        "refused": "BeeCode は自動でマージしませんでした：{why}",
+        "unread": "BeeCode はフォージを読めずマージできませんでした：{why}"
       }
     },
     "routines": {
@@ -13394,7 +13919,7 @@
       "editor": {
         "titleNew": "新しいルーティン",
         "titleEdit": "ルーティンを編集",
-        "trialNote": "保存するとすぐに 1 回試しに実行し、その後は codeg が予定どおり実行します。",
+        "trialNote": "保存するとすぐに 1 回試しに実行し、その後は BeeCode が予定どおり実行します。",
         "editNote": "変更は次回の実行から反映されます。",
         "name": "名前",
         "what": "やること",
@@ -13403,7 +13928,7 @@
         "kindBrain": "アシスタントを起こす",
         "kindDispatch": "作業を直接依頼",
         "kindBrainHint": "確認して報告します。伝えることがなければ黙っています。",
-        "kindDispatchHint": "codeg がアシスタントを起こさずに下の作業を依頼し、結果はいつもどおり戻ります。",
+        "kindDispatchHint": "BeeCode がアシスタントを起こさずに下の作業を依頼し、結果はいつもどおり戻ります。",
         "mode": "方法",
         "modeTask": "ボードのタスク",
         "modeSession": "プロジェクトの作業セッション",
@@ -13574,7 +14099,7 @@
       },
       "prefs": {
         "title": "提案カード",
-        "hint": "codeg がモデルを使わずに自分で見つけ、根拠と次の一歩を書いたカードを出します。それぞれオフにしたり、しきい値を変えたりできます。",
+        "hint": "BeeCode がモデルを使わずに自分で見つけ、根拠と次の一歩を書いたカードを出します。それぞれオフにしたり、しきい値を変えたりできます。",
         "mutedMark": "カードの「この種類は今後提案しない」でオフになりました。",
         "loweredMark": "3 回続けて使われなかったため、通知しなくなりました。",
         "putBack": "元に戻す",
@@ -13599,7 +14124,7 @@
         },
         "pr_review": {
           "title": "PR があなたのレビュー待ち",
-          "hint": "見ているプロジェクトで。codeg が依頼を最初に見たときから数えます。"
+          "hint": "見ているプロジェクトで。BeeCode が依頼を最初に見たときから数えます。"
         },
         "uncommitted": {
           "title": "コミットされていない変更",
@@ -13642,7 +14167,7 @@
     },
     "brief": {
       "title": "朝のまとめ",
-      "byCodeg": "アシスタントが書けなかったため、codeg が記録から作成しました。",
+      "byCodeg": "アシスタントが書けなかったため、BeeCode が記録から作成しました。",
       "part": {
         "needs": "あなたが必要なこと",
         "tonight": "昨夜の作業",
@@ -13692,7 +14217,7 @@
         "proposals": "提案：{count} 件 · 採用 {taken} · 見送り {dismissed}",
         "undone": "取り消し：変更 {changesUndone}/{changes} · メモリ {memoryUndone}/{memory}",
         "reminders": "リマインダー：{count} 件 · 完了 {done} · 延期 {snoozed}",
-        "lowered": "codeg が下げたもの：{rules}",
+        "lowered": "BeeCode が下げたもの：{rules}",
         "tokens": "トークン：{total}",
         "botTokens": "{total}（自身 {own}、依頼した作業 {handed}）"
       }
@@ -13783,7 +14308,7 @@
         "stopped": "未開始"
       },
       "hint": {
-        "draft": "「開始」を押すまで何も渡しません。開始後、codeg が依存関係に沿って一つずつ渡します。",
+        "draft": "「開始」を押すまで何も渡しません。開始後、BeeCode が依存関係に沿って一つずつ渡します。",
         "stopped": "停止中：新しいステップは渡しません。実行中のものは最後まで続きます。",
         "stuck": "ステップ {seq}「{title}」で止まっています：失敗し、アシスタントも立て直せませんでした。これに依存しないステップは進みます。",
         "stuckCanceled": "ステップ {seq}「{title}」はキャンセルされました：これに依存するステップは始まりません。"
@@ -14070,7 +14595,7 @@
     "note": {
       "no_verdict": "確認は結論を出しませんでした。",
       "no_evidence": "結論はあっても根拠がないため、判断できない扱いです。",
-      "restarted": "codeg の再起動で中断されました。",
+      "restarted": "BeeCode の再起動で中断されました。",
       "stopped": "停止されました。",
       "taken_over": "あなたがそのセッションを引き継ぎました。",
       "failed": "失敗しました：{error}"
@@ -14092,6 +14617,169 @@
     "untitled": "ある会話",
     "expand": "すべて表示",
     "collapse": "折りたたむ"
+  },
+  "SrnAccount": {
+    "name": "SRN",
+    "trigger": {
+      "account": "SRN アカウント",
+      "signedOut": "SRN アカウント：未サインイン",
+      "pending": "SRN アカウント：ブラウザーでの承認待ち",
+      "completing": "SRN アカウント：サインインを完了しています",
+      "signedIn": "SRN アカウント：{name}",
+      "unreadable": "SRN アカウント：保存されたサインインを読み取れません",
+      "unavailable": "SRN アカウント：サーバーが今は確認できません"
+    },
+    "loading": "サインイン情報を読み込んでいます…",
+    "notEnabled": "このサーバーでは無効です",
+    "thisComputer": "これはこのコンピューターのアカウントで、リモートワークスペースのものではありません。",
+    "details": "詳細",
+    "unknownError": "エラーが発生しました：{message}",
+    "actions": {
+      "signIn": "SRN にサインイン",
+      "signingIn": "ブラウザーを開いています…",
+      "signInAgain": "もう一度サインイン",
+      "copyLink": "サインインリンクをコピー",
+      "copied": "コピーしました",
+      "cancel": "サインインをキャンセル",
+      "checkAgain": "再確認",
+      "checking": "確認中…",
+      "tryAgain": "再試行",
+      "manageConnections": "接続を管理",
+      "openConsole": "SRN コンソールを開く",
+      "signOut": "サインアウト",
+      "signingOut": "サインアウトしています…",
+      "goingToSrn": "SRN に移動しています…",
+      "startOver": "最初からやり直す"
+    },
+    "signedOut": {
+      "badge": "未サインイン"
+    },
+    "pending": {
+      "line": "ブラウザーで続けてください",
+      "webLine": "サインインが完了していません",
+      "completingLine": "サインインを完了しています…",
+      "openBrowserFailed": "ブラウザーを開けませんでした。"
+    },
+    "signedIn": {
+      "srn": "SRN {srn}",
+      "unconfirmed": "オンライン未確認（サインイン中）"
+    },
+    "unreadable": {
+      "badge": "読み取れません"
+    },
+    "unavailable": {
+      "badge": "利用不可"
+    },
+    "signOut": {
+      "accountChanged": "アカウントが変わったため、サインアウトしませんでした。",
+      "webSignedOutLocally": "このブラウザーでサインアウトしました（SRN は未確認）。"
+    },
+    "errors": {
+      "network": "SRN に接続できませんでした。",
+      "rateLimited": "SRN から {seconds} 秒待ってから再試行するよう求められました。",
+      "server": "SRN がエラーを返しました（HTTP {status}）。",
+      "invalidResponse": "SRN の応答を利用できませんでした。",
+      "clientRejected": "この BeeCode クライアントは SRN で未登録か無効です。",
+      "exchangeFailed": "サインインを完了できませんでした。もう一度始めてください。",
+      "accessDenied": "ブラウザーで接続が拒否されました。",
+      "expired": "ブラウザーが戻る前に有効期限が切れました。再度始めてください。",
+      "accountChanged": "SRN が別のアカウントを確認したため、保存していません。",
+      "keychainRead": "キーチェーンに保存されたサインインを読み取れませんでした。",
+      "keychainWrite": "キーチェーンに保存できず、サインインは完了しませんでした。",
+      "keychainDelete": "キーチェーンから削除できず、サインアウトしていません。",
+      "keychainCleanup": "キーチェーンに古いサインインがあります。サインアウトで削除できます。",
+      "credentialInvalid": "キーチェーンのサインインは、この BeeCode では読み取れません。",
+      "revoked": "SRN がサインインを終了しました。再度サインインしてください。",
+      "signedOutLocally": "このコンピューターでサインアウトしました（SRN は未確認）。",
+      "alreadySignedIn": "すでにサインインしています。先にサインアウトしてください。",
+      "noPendingSignIn": "ブラウザーでの承認を待っているサインインはありません。",
+      "openBrowser": "ブラウザーを開けませんでした。",
+      "loopback": "BeeCode はブラウザーからの戻りを待ち受けられませんでした。",
+      "internal": "サインインを開始できませんでした。",
+      "notEnabled": "このサーバーでは SRN へのサインインが有効になっていません。",
+      "originRefused": "サインインはこのサーバー自身のアドレスから始める必要があります。",
+      "invalidRequest": "リクエストを理解できませんでした。",
+      "flowMissing": "Cookie なしで戻りました。このブラウザーでやり直してください。",
+      "invalidCallback": "サインインの戻り情報が不完全です。最初からやり直してください。",
+      "sessionUnreadable": "サーバーがサインインを読み取れません。再度サインインしてください。",
+      "keyUnavailable": "サーバーがサインイン用の鍵を開けませんでした。",
+      "storage": "サーバーのデータベースが応答しませんでした。",
+      "signInOnComputer": "この BeeCode が動いているコンピューターで SRN にサインインしてください。"
+    },
+    "errorsPlain": {
+      "rateLimited": "SRN から、しばらく待ってから再試行するよう求められました。",
+      "server": "SRN がエラーを返しました。"
+    }
+  },
+  "SrnInstanceAccount": {
+    "title": "SpaceRing アカウント",
+    "loading": "サインイン情報を読み込んでいます…",
+    "unreadable": "保存されたサインイン情報を読み取れません",
+    "signedOutText": "サインインすると、このコンピューターで SpaceRing のサービスを使えます。",
+    "srn": "SRN {srn}",
+    "online": {
+      "confirmed": "オンラインで確認済み",
+      "unconfirmed": "オンラインで確認できませんでした（{reason}）。サインインは維持されています",
+      "unconfirmedPlain": "オンラインで確認できませんでした。サインインは維持されています",
+      "checking": "確認中…"
+    },
+    "pending": {
+      "desktop": {
+        "title": "ブラウザーでサインインを完了してください",
+        "text": "システムのブラウザーで SpaceRing のサインインページを開きました。完了すると自動でここに戻ります。"
+      },
+      "browser": {
+        "title": "SpaceRing のタブでサインインを完了してください",
+        "text": "新しいタブで SpaceRing のサインインページを開きました。完了するとこのページが自動で更新されます。"
+      },
+      "completing": "サインインを完了しています…",
+      "waiting": "待機中"
+    },
+    "features": {
+      "relay": {
+        "title": "ホスト型リレー",
+        "text": "どのネットワークからでもスマートフォンでこのコンピューターにアクセス。グローバル IP もポート開放も不要"
+      },
+      "encrypted": {
+        "title": "エンドツーエンド暗号化",
+        "text": "接続はエンドツーエンドで暗号化され、リレーは暗号文を転送するだけです"
+      },
+      "regions": {
+        "title": "複数リージョン",
+        "text": "最寄りのリージョンを選択。切り替えるとデバイスも自動で追従します"
+      }
+    },
+    "actions": {
+      "signIn": "SpaceRing にサインイン",
+      "openAgain": "サインインページをもう一度開く",
+      "cancel": "キャンセル",
+      "checkAgain": "再確認",
+      "signOut": "サインアウト",
+      "tryAgain": "再試行",
+      "console": "SpaceRing コンソール",
+      "more": "アカウント操作"
+    },
+    "manageOnComputer": {
+      "title": "SpaceRing アカウントはコンピューター上で管理してください",
+      "text": "SpaceRing へのサインイン・サインアウトは、直接開いた BeeCode（BeeCode が動いているコンピューター上、または直接アクセス）でのみ行えます。リレーやリモートウィンドウからは行えません。"
+    },
+    "readOnly": {
+      "signedOut": "このコンピューターは SRN にサインインしていません",
+      "pending": "コンピューターでサインイン中です",
+      "unreadable": "コンピューターでもう一度サインインしてください",
+      "manageOnComputer": "サインインと管理はコンピューターで行います"
+    }
+  },
+  "SrnCallback": {
+    "documentTitle": "SpaceRing サインイン",
+    "working": "サインインを完了しています…",
+    "success": "{name} としてサインインしました",
+    "successHint": "このタブは閉じてかまいません。",
+    "declined": "サインインが拒否されました。",
+    "invalid": "このサインインリンクは不完全か、すでに使用されています。設定からやり直してください。",
+    "failed": "サインインを完了できませんでした。",
+    "backToSettings": "設定に戻る",
+    "needsAccessToken": "このブラウザーでサインインを完了するには、この BeeCode のアクセストークンが必要です。設定からもう一度サインインしてください。"
   },
   "UsageLimits": {
     "tabLimits": "上限",
@@ -14165,7 +14853,7 @@
     "noneTitle": "確認できるアカウントがありません",
     "noneHint": "有効なエージェントはいずれも上限を取得できません。理由は下をご覧ください。",
     "masterTitle": "サブスクリプション上限を確認",
-    "masterHint": "このマシンで各エージェントが保存しているログインを読み取り、各ベンダーに上限を問い合わせます。認証情報はこのマシンの codeg バックエンドでのみ使用し、保存もアップロードもしません。",
+    "masterHint": "このマシンで各エージェントが保存しているログインを読み取り、各ベンダーに上限を問い合わせます。認証情報はこのマシンの BeeCode バックエンドでのみ使用し、保存もアップロードもしません。",
     "intervalTitle": "自動更新の間隔",
     "intervalHint": "利用枠タブかステータスバーの概要が表示されている間だけ自動更新します。Claude の利用枠 API はレート制限が厳しいため、最短 15 分です。",
     "intervalOption": "{minutes} 分",
@@ -14225,7 +14913,7 @@
       },
       "panel": {
         "unavailable": "このパネルは現在利用できません。",
-        "needsNewerCodeg": "このパネルには新しいバージョンの Codeg が必要です。"
+        "needsNewerCodeg": "このパネルには新しいバージョンの BeeCode が必要です。"
       }
     },
     "FR": {
@@ -14238,14 +14926,14 @@
         "description": "Windows では、リモートワークスペースのこの拡張機能パネルをデスクトップウィンドウでまだ表示できません。ブラウザでワークスペースを開いて使用してください。"
       },
       "stalled": {
-        "title": "このパネルはまだ Codeg に接続していません",
-        "description": "パネルのページが {seconds} 秒以内に Codeg との接続を開きませんでした。この接続を使わないパネルであれば無視してかまいません。",
-        "proxyHint": "Codeg の前段に認証プロキシ（Cloudflare Access など）がある場合、プロキシがパネルのファイルをブロックしている可能性があります。{path} への GET リクエストはプロキシのサインインなしで通してください。各リクエストは専用の短期アクセストークンを持ち、レスポンスはサンドボックス化されています。",
+        "title": "このパネルはまだ BeeCode に接続していません",
+        "description": "パネルのページが {seconds} 秒以内に BeeCode との接続を開きませんでした。この接続を使わないパネルであれば無視してかまいません。",
+        "proxyHint": "BeeCode の前段に認証プロキシ（Cloudflare Access など）がある場合、プロキシがパネルのファイルをブロックしている可能性があります。{path} への GET リクエストはプロキシのサインインなしで通してください。各リクエストは専用の短期アクセストークンを持ち、レスポンスはサンドボックス化されています。",
         "dismiss": "閉じる"
       },
       "openUrl": {
         "title": "このリンクを開きますか？",
-        "description": "{name} が Codeg の外でこのアドレスを開こうとしています：",
+        "description": "{name} が BeeCode の外でこのアドレスを開こうとしています：",
         "always": "{origin} を常に開くことを許可",
         "open": "開く",
         "cancel": "キャンセル",
@@ -14285,7 +14973,7 @@
         "pick": "拡張機能を選ぶと詳細が表示されます",
         "loadFailed": "拡張機能の一覧を読み込めませんでした。",
         "refreshFailed": "拡張機能の一覧を再読み込みできませんでした：{message}",
-        "unsupported": "この Codeg バックエンドはまだ拡張機能に対応していません。使うには更新してください。",
+        "unsupported": "この BeeCode バックエンドはまだ拡張機能に対応していません。使うには更新してください。",
         "retry": "再試行"
       },
       "row": {
@@ -14303,8 +14991,8 @@
       },
       "source": {
         "official": "公式拡張機能センター",
-        "approved": "Codeg の審査で承認済み",
-        "notApproved": "Codeg が承認を取り消しました",
+        "approved": "BeeCode の審査で承認済み",
+        "notApproved": "BeeCode が承認を取り消しました",
         "notReviewed": "公式の審査なし",
         "npm": "npm から",
         "github": "GitHub から",
@@ -14323,14 +15011,14 @@
         "approvalWithdrawn": "公式センターが承認を取り消しました",
         "consentMismatch": "権限が公式の登録内容と一致しません",
         "advisory": "公式センターが無効化を推奨しています（アドバイザリー {id}）",
-        "shownOnly": "お知らせのみです。Codeg はこれを理由に停止しません"
+        "shownOnly": "お知らせのみです。BeeCode はこれを理由に停止しません"
       },
       "status": {
         "pendingCleanup": "削除中…",
         "switching": "切り替え中…",
         "switchingTo": "{version} に更新中…",
         "stopping": "停止中…",
-        "needsNewerCodeg": "Codeg {required} が必要です",
+        "needsNewerCodeg": "BeeCode {required} が必要です",
         "unsupportedPlatform": "このプラットフォームには対応していません",
         "pausedForDevLink": "一時停止中 · 開発用リンクが代わりに動作中",
         "disabled": "オフ",
@@ -14396,7 +15084,7 @@
         "sessionOpen": "セッションを開く前：その MCP の有効化・無効化や指示の追加ができる",
         "prompt": "プロンプトを送る前：プロンプトの書き換え・追記・ブロックができる（あなたが入力したものも含む）",
         "permission": "権限リクエスト：エージェントの操作をあなたの代わりに許可・拒否できる",
-        "hostTool": "ファイル書き込み・ターミナル実行の前：Codeg がエージェントの代わりに行う操作を止められる",
+        "hostTool": "ファイル書き込み・ターミナル実行の前：BeeCode がエージェントの代わりに行う操作を止められる",
         "worktreeCreate": "ワークツリーを作る前：場所の変更や作成の中止ができる",
         "workspaceOpen": "フォルダーを開く前：別のパスを開く、または中止できる",
         "conversationCreate": "会話を作る前：タイトルを付けられる"
@@ -14491,7 +15179,7 @@
           "settings": "設定 {count} 項目",
           "darkOnly": "ダークモードのみ",
           "lightOnly": "ライトモードのみ",
-          "hint": "Codeg に追加するもの"
+          "hint": "BeeCode に追加するもの"
         },
         "data": "データ",
         "installedAt": "インストール日時",
@@ -14540,7 +15228,7 @@
           "title": "書ける形式",
           "npm": "npm:@scope/pkg、npm:@scope/pkg@1.2.3、npm:pkg@next、またはプレフィックスなしのパッケージ名",
           "github": "github:owner/repo[/サブフォルダー][#ref]、または https://github.com/owner/repo/tree/… のアドレス",
-          "dir": "Codeg のバックエンドが動くマシン上の絶対パス。スナップショットとしてコピーされます",
+          "dir": "BeeCode のバックエンドが動くマシン上の絶対パス。スナップショットとしてコピーされます",
           "archive": "https://…/x.zip または .tgz（http も可）。#sha256=… を付けられます"
         }
       },
@@ -14570,7 +15258,7 @@
         "agreeAgain": "もう一度同意が必要です：権限かコードが変わりました。同意しなければ今のバージョンのままです。",
         "runsCode": {
           "title": "コードを実行します。",
-          "body": "Codeg のバックエンドが動くマシン上で、あなたの権限でプロセスを動かします。Codeg は下の範囲でしか呼び出しに応じませんが、これは隔離ではありません。プロセスはあなたがアクセスできるものにアクセスできます。信頼できるソースだけをインストールしてください。"
+          "body": "BeeCode のバックエンドが動くマシン上で、あなたの権限でプロセスを動かします。BeeCode は下の範囲でしか呼び出しに応じませんが、これは隔離ではありません。プロセスはあなたがアクセスできるものにアクセスできます。信頼できるソースだけをインストールしてください。"
         },
         "attention": "注意が必要",
         "changes": "権限の変更",
@@ -14601,10 +15289,13 @@
       },
       "settings": {
         "autoAnswer": "権限に自動応答",
-        "autoAnswerHint": "この拡張機能が、エージェントの権限リクエストにあなたの代わりに応答できるようにします（フックと permissions/respond の両方）。オフにすると応答は一切反映されず、リクエストはいつも通りあなたに届きます。Codeg が提供します。",
+        "autoAnswerHint": "この拡張機能が、エージェントの権限リクエストにあなたの代わりに応答できるようにします（フックと permissions/respond の両方）。オフにすると応答は一切反映されず、リクエストはいつも通りあなたに届きます。BeeCode が提供します。",
         "autoAnswerFailed": "権限の自動応答を変更できませんでした",
+        "keepPages": "ページをバックグラウンドで開いたままにする",
+        "keepPagesHint": "別のページに移動しても、この拡張機能のページは離れたときの状態のまま残ります。その間も動作し、メモリを使用します。オフにすると、ページは離れた時点で閉じ、戻ったときに読み込み直します。",
+        "keepPagesFailed": "ページを開いたままにする設定を変更できませんでした",
         "noOtherSettings": "ほかの設定はありません。",
-        "fromCodeg": "Codeg が提供"
+        "fromCodeg": "BeeCode が提供"
       },
       "logs": {
         "runtimeWithPid": "{runtime} · pid {pid}",
@@ -14620,7 +15311,7 @@
         "empty": "ログはまだありません。",
         "gap": "この前の行の一部は破棄されました。最新の行だけが保持されます。",
         "failed": "ログを読み込めませんでした。",
-        "retention": "最新の 500 行（256 KB）をメモリに保持し、Codeg のログにも書き込みます。"
+        "retention": "最新の 500 行（256 KB）をメモリに保持し、BeeCode のログにも書き込みます。"
       },
       "sources": {
         "title": "拡張機能のソース",
@@ -14657,7 +15348,7 @@
           "clearToken": "消去",
           "saveToken": "保存",
           "tokenFailed": "トークンを変更できませんでした",
-          "hint": "ミラーにはないバージョンがあるかもしれません。見つからない場合は公式レジストリに戻してください。トークンは拡張機能ではなく Codeg 自身のキーストアに保存されます。"
+          "hint": "ミラーにはないバージョンがあるかもしれません。見つからない場合は公式レジストリに戻してください。トークンは拡張機能ではなく BeeCode 自身のキーストアに保存されます。"
         },
         "github": {
           "title": "GitHub",
@@ -14676,7 +15367,7 @@
         "placeholder": "/path/to/my-extension",
         "browse": "フォルダーを選ぶ",
         "localHint": "このコンピューター上のフォルダー。",
-        "serverHint": "Codeg のバックエンドが動くマシン上のパス。",
+        "serverHint": "BeeCode のバックエンドが動くマシン上のパス。",
         "explain": "フォルダーを読み込むと、その中のコードが実行されます。ファイルが変わると再起動し、改めて確認はしません。権限が変わったときだけもう一度確認します。",
         "next": "次へ",
         "reading": "フォルダーが求める権限を読み込み中…",
@@ -14709,13 +15400,13 @@
         "noMatch": "このインデックスに検索に一致する拡張機能はありません。",
         "loadFailed": "このインデックスを読み込めませんでした。",
         "switchOff": "拡張機能をインストールするには、設定 › 一般 で「試験運用：拡張機能」をオンにしてください。",
-        "catalogOff": "この Codeg で閉じているのは公式拡張機能センターだけです。インデックス、npm、GitHub、リンク、ローカルフォルダーからの拡張機能は引き続きインストールできます。",
+        "catalogOff": "この BeeCode で閉じているのは公式拡張機能センターだけです。インデックス、npm、GitHub、リンク、ローカルフォルダーからの拡張機能は引き続きインストールできます。",
         "searchLabel": "このインデックスを検索",
         "searchPlaceholder": "このインデックスの拡張機能を検索",
         "manage": "管理"
       },
       "channel": {
-        "official": "Codeg 公式拡張機能センター",
+        "official": "BeeCode 公式拡張機能センター",
         "npm": "npm",
         "github": "GitHub",
         "directory": "このコンピューターのフォルダー",
@@ -14736,7 +15427,7 @@
         "unknown": "不明",
         "disabled": "オフ",
         "needsSettings": "設定待ち",
-        "needsNewerCodeg": "Codeg の更新が必要",
+        "needsNewerCodeg": "BeeCode の更新が必要",
         "unsupported": "非対応",
         "paused": "一時停止",
         "cleaning": "整理中",
@@ -14874,14 +15565,14 @@
       "empty": "まだ表示する内容がありません。",
       "problem": {
         "title": "このパネルは表示できません",
-        "invalid": "レイアウトが Codeg で描画できる形式ではありません。",
-        "invalidElement": "レイアウトが Codeg で描画できる形式ではありません：要素「{element}」の形式が正しくないか、存在しない要素を参照しています。",
+        "invalid": "レイアウトが BeeCode で描画できる形式ではありません。",
+        "invalidElement": "レイアウトが BeeCode で描画できる形式ではありません：要素「{element}」の形式が正しくないか、存在しない要素を参照しています。",
         "forbidden": "保護されたプロパティに触れています：{path}",
         "cycle": "要素が互いを含み合い、ループになっています。",
         "tooManyElements": "要素が {max} 個を超えています。",
         "overBudget": "描画に必要な処理が多すぎます（上限は {max} ステップ）。",
         "crashed": "エラーで停止しました。",
-        "loadFailed": "パネルのコードを読み込めませんでした。Codeg を更新した直後なら、ウィンドウを再読み込みしてください。",
+        "loadFailed": "パネルのコードを読み込めませんでした。BeeCode を更新した直後なら、ウィンドウを再読み込みしてください。",
         "retry": "再試行",
         "reload": "ウィンドウを再読み込み"
       },
@@ -14917,8 +15608,8 @@
       },
       "darkOnly": "ダークのみ",
       "lightOnly": "ライトのみ",
-      "darkOnlyHint": "「{title}」はダークモード用のテーマです。ライトモードでは Codeg 標準の配色になります。",
-      "lightOnlyHint": "「{title}」はライトモード用のテーマです。ダークモードでは Codeg 標準の配色になります。",
+      "darkOnlyHint": "「{title}」はダークモード用のテーマです。ライトモードでは BeeCode 標準の配色になります。",
+      "lightOnlyHint": "「{title}」はライトモード用のテーマです。ダークモードでは BeeCode 標準の配色になります。",
       "switchToDark": "ダークモードにする",
       "switchToLight": "ライトモードにする"
     },
@@ -14979,11 +15670,11 @@
     "B5": {
       "openWith": "開く方法",
       "openedWith": "開く方法: {viewer}",
-      "codegView": "Codeg エディター",
+      "codegView": "BeeCode エディター",
       "fromExtension": "拡張機能 {name} から",
       "loading": "ファイルを読み込んでいます…",
-      "unavailable": "このビューアーは現在利用できません。Codeg エディターを選ぶとファイルの編集を続けられます。",
-      "loadFailed": "Codeg がこのファイルを読み込めないか保存できなかったため、ビューアーで表示できません。Codeg エディターを選ぶと理由を確認できます。"
+      "unavailable": "このビューアーは現在利用できません。BeeCode エディターを選ぶとファイルの編集を続けられます。",
+      "loadFailed": "BeeCode がこのファイルを読み込めないか保存できなかったため、ビューアーで表示できません。BeeCode エディターを選ぶと理由を確認できます。"
     },
     "B6": {
       "fromExtension": "拡張機能 {name} から",
@@ -15006,11 +15697,368 @@
     "SK": {
       "authoringSkill": {
         "name": "拡張機能の作成",
-        "description": "SDK で Codeg の拡張機能を書き、codeg-cli で検証して読み込む方法をエージェントに教えます。",
+        "description": "SDK で BeeCode の拡張機能を書き、codeg-cli で検証して読み込む方法をエージェントに教えます。",
         "usage": "入力欄に /codeg-extension-authoring と拡張機能にさせたいことを入力します。例: /codeg-extension-authoring 今日ブロックしたコマンドの数をステータスバーに表示して。Codex では $codeg-extension-authoring を使います。エージェントは codeg-cli extension validate で検証し、codeg-cli extension dev で読み込みます。後者には「コマンドラインアクセス」をオンにする必要があります。スキルは有効にした後に始めた会話で使えます。",
-        "nameTaken": "あなたの codeg-extension-authoring という名前のスキルが邪魔をしています。内蔵のものを使うには、スキル › Codeg 管理 でその名前を変えてください。"
+        "nameTaken": "あなたの codeg-extension-authoring という名前のスキルが邪魔をしています。内蔵のものを使うには、スキル › BeeCode 管理 でその名前を変えてください。"
       }
     },
     "W1": {}
+  },
+  "NativeShell": {
+    "saveFailed": "ファイルを保存できませんでした：{message}"
+  },
+  "Mobile": {
+    "tabs": {
+      "conversations": "セッション",
+      "assistant": "アシスタント",
+      "tasks": "タスク",
+      "settings": "設定"
+    },
+    "tabBar": "メインナビゲーション",
+    "back": "戻る",
+    "linkNotFound": "リンク先の会話が見つかりません",
+    "offer": {
+      "text": "タッチ操作の端末をお使いですか？モバイル版の画面が使いやすいです。",
+      "switch": "切り替える",
+      "dismiss": "閉じる"
+    },
+    "conversations": {
+      "groups": {
+        "needs_you": "対応が必要",
+        "running": "実行中",
+        "pinned": "ピン留め",
+        "unread": "新しい結果",
+        "recent": "最近"
+      },
+      "empty": "まだ会話はありません",
+      "loadFailed": "セッションを読み込めませんでした",
+      "retry": "再試行",
+      "untitled": "無題のセッション",
+      "unread": "未読",
+      "open": "開く",
+      "markRead": "既読にする",
+      "markReadFailed": "既読にできませんでした",
+      "delete": "削除",
+      "deleteTitle": "このセッションを削除しますか？",
+      "deleteText": "セッションとそのメッセージは削除されます。",
+      "deleteFailed": "セッションを削除できませんでした",
+      "cancel": "キャンセル",
+      "emptyFiltered": "このフィルターに一致する会話はありません",
+      "markAllRead": "すべて既読"
+    },
+    "conversation": {
+      "newTitle": "新しいセッション",
+      "untitled": "無題のセッション",
+      "chat": "チャット",
+      "files": "ファイルと変更",
+      "more": "その他の操作",
+      "newConversation": "新しいセッション",
+      "rename": "名前を変更",
+      "renameTitle": "セッション名を変更",
+      "renameFailed": "名前を変更できませんでした",
+      "save": "保存",
+      "cancel": "キャンセル",
+      "pin": "ピン留め",
+      "unpin": "ピン留めを解除",
+      "delete": "削除",
+      "deleteTitle": "このセッションを削除しますか？",
+      "deleteText": "セッションとそのメッセージは削除されます。",
+      "deleteFailed": "セッションを削除できませんでした",
+      "notFound": "このセッションはもう存在しません",
+      "folderNotFound": "そのフォルダーはワークスペースにありません",
+      "terminal": "ターミナル"
+    },
+    "files": {
+      "title": "ファイルと変更",
+      "close": "閉じる"
+    },
+    "me": {
+      "machine": "コンピューター",
+      "thisMachine": "このマシン",
+      "current": "現在",
+      "addMachine": "ほかのマシンを追加",
+      "addMachineHint": "ここで複数のコンピューターを切り替え",
+      "switchMachine": "コンピューターを切り替え",
+      "switchMachineHint": "ほかのコンピューターを開くか、追加します",
+      "comingSoon": "近日公開",
+      "workbench": "ワークベンチ",
+      "extensions": "拡張機能",
+      "status": "サービスの状態",
+      "projects": "プロジェクト",
+      "system": "システム",
+      "agentsModels": "エージェントとモデル",
+      "preferences": "環境設定"
+    },
+    "newConversation": "新しい会話",
+    "row": {
+      "needs": {
+        "permission": "承認待ち",
+        "question": "回答待ち",
+        "plan": "計画の確認待ち",
+        "other": "対応待ち"
+      },
+      "cancelled": "キャンセル"
+    },
+    "filter": {
+      "title": "フィルター",
+      "tags": "タグ",
+      "scope": "範囲",
+      "all": "すべての会話",
+      "chatHint": "プロジェクトなし",
+      "count": "{count} 件",
+      "branchWithWorktrees": "{branch} +{count} ワークツリー",
+      "ungrouped": "未分類"
+    },
+    "tasks": {
+      "modes": {
+        "todo": "ToDo",
+        "prs": "プルリクエスト",
+        "issues": "Issue"
+      },
+      "switchTo": "表示",
+      "closeMenu": "メニューを閉じる"
+    },
+    "split": {
+      "showList": "リストを表示",
+      "hideList": "リストを隠す",
+      "emptyConversations": "会話を選択",
+      "emptyConversationsHint": "リストから選ぶか、新しい会話を始めてください。",
+      "emptyAssistant": "アシスタントを選択",
+      "emptyAssistantHint": "リストから選んで話しかけてください。",
+      "emptySettings": "ページを選択",
+      "emptySettingsHint": "リストからページを選ぶと、ここに開きます。"
+    }
+  },
+  "MobileAgentSettings": {
+    "editOrder": "並べ替え",
+    "done": "完了",
+    "chooseAgent": "エージェントを選ぶと詳細が表示されます。"
+  },
+  "Voice": {
+    "button": {
+      "start": "音声入力",
+      "startWithShortcut": "音声入力（{shortcut}）",
+      "unavailable": "音声入力を利用できません：{reason}"
+    },
+    "bar": {
+      "label": "音声入力",
+      "discard": "破棄",
+      "finish": "完了",
+      "starting": "マイクを起動しています…",
+      "listening": "聞き取り中…",
+      "transcribing": "認識中…",
+      "polishing": "整形中…",
+      "skipPolish": "スキップ",
+      "cancel": "キャンセル",
+      "retry": "再試行",
+      "dismiss": "閉じる",
+      "elapsed": "録音時間 {time}",
+      "sendPending": "文字になり次第送信します",
+      "liveText": "ここまでに聞き取った内容"
+    },
+    "announce": {
+      "recording": "録音中",
+      "transcribing": "認識中",
+      "polishing": "整形中",
+      "inserted": "テキストを挿入しました",
+      "discarded": "録音を破棄しました"
+    },
+    "setup": {
+      "title": "音声入力の設定",
+      "description": "音声を文字にする方法を選んでください。あとから設定で変更できます。",
+      "local": "このコンピューター",
+      "localServer": "サーバー",
+      "localHint": "録音はこのコンピューターの外に出ません。{model}、ダウンロードサイズ {size}。",
+      "localServerHint": "録音の送信先はご自身の BeeCode サーバーだけです。{model}、ダウンロードサイズ {size}。",
+      "localReady": "{model} を使用できます。",
+      "localMissing": "インストールされている BeeCode には音声認識エンジンが含まれていません。",
+      "recommended": "おすすめ",
+      "download": "ダウンロード",
+      "downloading": "ダウンロード中 {received} / {total}",
+      "verifying": "ダウンロードしたファイルを確認しています…",
+      "cancelDownload": "キャンセル",
+      "retryDownload": "再試行",
+      "useIt": "使う",
+      "cloud": "クラウド",
+      "cloudHint": "録音は選択したモデルプロバイダーに送信されます。",
+      "cloudSetUp": "設定する",
+      "ready": "音声入力の準備ができました。マイクボタンを押すと始まります。",
+      "openSettings": "音声入力の設定"
+    },
+    "toasts": {
+      "silent": "音声が聞き取れませんでした。正しいマイクが選ばれているか確認してください。",
+      "micFellBack": "「{name}」が接続されていないため、「{current}」を使用しています。",
+      "interrupted": "マイクが中断されました。それまでに録音した内容は挿入しました。",
+      "cutShort": "録音の一部を認識できませんでした。テキストを確認してください。",
+      "maxLength": "10 分に達したため、録音を停止しました。",
+      "silenceStopped": "しばらく音声がなかったため、録音を停止しました。",
+      "notSent": "テキストは挿入しましたが、送信はしていません。",
+      "polishTimedOut": "整形に時間がかかりすぎたため、認識したままのテキストを挿入しました。",
+      "polishFailed": "整形に失敗したため、認識したままのテキストを挿入しました。",
+      "savedToDraft": "音声入力のテキストを、元の入力欄の下書きに追加しました。",
+      "composerGone": "入力欄がなくなりました。音声入力のテキスト：",
+      "copy": "コピー",
+      "copied": "コピーしました",
+      "openSettings": "設定",
+      "openMicSettings": "システム設定を開く"
+    },
+    "errors": {
+      "not_configured": "音声入力がまだ設定されていません。",
+      "engine_missing": "インストールされている BeeCode には音声認識エンジンが含まれていません。クラウドサービスを使うか、BeeCode を更新してください。",
+      "engine_missing_dev": "この開発ビルドには音声認識エンジンが含まれていません。",
+      "model_missing": "音声モデルがダウンロードされていません。",
+      "model_in_use": "モデルは使用中です。しばらくしてからもう一度お試しください。",
+      "out_of_memory": "このモデルを動かすための空きメモリが足りません。小さいモデルかクラウドサービスを選んでください。",
+      "engine_failed": "音声認識エンジンが停止しました。再試行するか、別のモデルを選んでください。",
+      "timed_out": "認識に時間がかかりすぎました。",
+      "session_gone": "サーバー上の録音が失われました。もう一度お試しください。",
+      "now_cloud": "音声認識がクラウドに切り替わったため、この録音は送信していません。再試行するとクラウドに送信されます。",
+      "audio_incomplete": "録音の一部が届きませんでした。もう一度お試しください。",
+      "audio_too_long": "録音が長すぎます。",
+      "unauthorized": "プロバイダーがこの API キーを受け付けませんでした。",
+      "forbidden": "プロバイダーに拒否されました。利用枠を使い切ったか、このキーではこのモデルを使えません。",
+      "cloud_not_found": "プロバイダーにこのアドレスまたはモデルがありません。",
+      "rate_limited": "プロバイダーへのリクエストが多すぎます。しばらくしてからもう一度お試しください。",
+      "audio_too_large": "録音が大きすぎて、プロバイダーで処理できません。",
+      "cloud_rejected": "プロバイダーがリクエストを処理できませんでした。",
+      "network": "接続できませんでした。ネットワークを確認して、もう一度お試しください。",
+      "disk_full": "ディスク容量が足りません。",
+      "checksum_mismatch": "ダウンロードしたファイルが壊れています。もう一度お試しください。",
+      "cancelled": "キャンセルしました。",
+      "polish_not_configured": "先に整形に使うエージェントを選んでください。",
+      "polish_failed": "整形に失敗しました。",
+      "internal": "音声入力に失敗しました。詳細はログを確認してください。",
+      "mic_insecure": "通常の http ページでは、ブラウザがマイクの使用を許可しません。HTTPS、リレー、またはモバイルアプリから BeeCode を開いてください。",
+      "mic_unsupported": "このブラウザは録音に対応していません。",
+      "mic_app_outdated": "マイクを使うには BeeCode アプリを更新してください。",
+      "mic_denied": "BeeCode にマイクの使用が許可されていません。システム設定またはブラウザの設定で許可してください。",
+      "mic_missing": "マイクが見つかりませんでした。",
+      "mic_busy": "マイクを起動できませんでした。ほかのアプリが使用中の可能性があります。",
+      "mic_silent": "音声が聞き取れませんでした。"
+    }
+  },
+  "VoiceSettings": {
+    "sectionTitle": "音声入力",
+    "sectionDescription": "会話、アシスタント、タスク、オートメーションの入力欄に音声で入力できます。",
+    "loadFailed": "音声入力の設定を読み込めませんでした。",
+    "saveFailed": "音声入力の設定を保存できませんでした。",
+    "retry": "再試行",
+    "remoteWindow": "音声入力はリモートワークスペースではなく、このコンピューターで動作します。ここに表示されているのはこのコンピューターの設定です。",
+    "remoteLimited": "クラウドのプロバイダーと整形用エージェントは、このコンピューター自身のワークスペースから開いた設定ウィンドウで選んでください。",
+    "engine": {
+      "enable": "音声入力を有効にする",
+      "enableHint": "入力欄にマイクボタンを表示し、タイピングの代わりに話して入力できます。",
+      "title": "認識方法",
+      "description": "音声を文字にする方法です。",
+      "local": "このコンピューター",
+      "localServer": "サーバー",
+      "localHint": "録音はこのコンピューターの外に出ません。",
+      "localServerHint": "録音の送信先はご自身の BeeCode サーバーだけです。",
+      "cloud": "クラウド",
+      "cloudHint": "録音はモデルプロバイダーに送信されます。"
+    },
+    "local": {
+      "title": "音声モデル",
+      "engineMissing": "インストールされている BeeCode には音声認識エンジンが含まれていません。",
+      "engineMissingDev": "この開発ビルドには音声認識エンジンが含まれていません。「pnpm tauri:prepare-sidecars --speech」でビルドしてください。",
+      "recommended": "おすすめ",
+      "nanoHint": "迷ったらこれ。正確で速く、BeeCode が対応するすべての表示言語を認識できます。",
+      "qwenHint": "中国語や複数言語が混ざった話し方をより正確に認識し、聞き取りの段階で用語集を使います。グラフィックスカードがある環境に最適です。",
+      "senseHint": "サイズもメモリ使用量も最小です。中国語、英語、日本語向けです。",
+      "size": "{size}",
+      "languages": "{count, plural, one {# 言語} other {# 言語}}",
+      "knowsTerms": "用語集に対応",
+      "license": "ライセンス：{license}",
+      "source": "配布元",
+      "download": "ダウンロード",
+      "downloading": "{received} / {total}",
+      "verifying": "確認中…",
+      "cancel": "キャンセル",
+      "retry": "再試行",
+      "use": "使う",
+      "inUse": "使用中",
+      "delete": "削除",
+      "deleteTitle": "{model} を削除しますか？",
+      "deleteDescription": "{size} の空きができます。いつでもダウンロードし直せます。",
+      "gpu": "グラフィックスアクセラレーション",
+      "gpuHint": "グラフィックスカードがあれば、それを使って認識します。認識に失敗したり文字化けしたりする場合はオフにしてください。",
+      "runningOn": "実行環境：{backend}",
+      "idle": "メモリを解放するまでの時間",
+      "idleHint": "次に録音するときにモデルを読み込み直します。",
+      "idleMinutes": "{count, plural, one {# 分} other {# 分}}",
+      "idleNever": "解放しない"
+    },
+    "cloud": {
+      "title": "クラウドサービス",
+      "provider": "モデルプロバイダー",
+      "providerPlaceholder": "プロバイダーを選択",
+      "providerHint": "プロバイダーの OpenAI 互換アドレスとキーを使います。",
+      "noProviders": "OpenAI 互換アドレスが設定されたモデルプロバイダーがまだありません。",
+      "manageProviders": "プロバイダーを管理",
+      "model": "モデル",
+      "modelPlaceholder": "gpt-4o-mini-transcribe",
+      "sentTo": "録音は {host} に送信されます。",
+      "test": "テスト",
+      "testing": "テスト中…",
+      "testOk": "正常に動作しています。認識結果：「{text}」",
+      "testEmpty": "サービスから応答はありましたが、何も認識されませんでした。"
+    },
+    "text": {
+      "title": "テキスト",
+      "language": "話す言語",
+      "languageHint": "通常は自動で問題ありません。よく間違われる場合は言語を選んでください。",
+      "languageAuto": "自動",
+      "removeFillers": "フィラーを取り除く",
+      "removeFillersHint": "「えーと」「あのー」などを取り除きます。",
+      "terms": "用語集",
+      "termsHint": "1 行に 1 語ずつ入力します。「=」のあとに、よくある聞き間違いをカンマ区切りで追加できます：worktree = word tree, work tree",
+      "termsPlaceholder": "worktree = word tree",
+      "termsTooMany": "登録できる用語は最大 {count} 個です。",
+      "termsTooLong": "「{word}」は {count} 文字を超えているため、途中で切り詰められます。",
+      "termsTooManyHeard": "「{word}」に登録できる聞き間違いは最大 {count} 個です。"
+    },
+    "polish": {
+      "title": "エージェントで整形",
+      "description": "テキストを挿入する前に、エージェントが句読点や数字、話の途中での言い直しを整えます。数秒長くかかり、エージェントの利用枠を消費します。",
+      "enabled": "音声入力のテキストを整形する",
+      "agent": "エージェントとモデル",
+      "agentHint": "小さくて速いモデルを選んでください。",
+      "instructions": "追加の指示",
+      "instructionsPlaceholder": "バージョン番号は数字で書く。",
+      "consentTitle": "音声入力のテキストを {agent} に送信しますか？",
+      "consentDescription": "認識したテキストと、入力欄でその前後にあるそれぞれ最大 500 文字が {agent}（{model}）に送信されます。録音は送信されません。",
+      "consentDefaultModel": "デフォルトモデル",
+      "consentAccept": "オンにする",
+      "consentCancel": "キャンセル"
+    },
+    "microphone": {
+      "title": "マイクとショートカット",
+      "deviceNote": "このデバイスにのみ保存されます。",
+      "device": "マイク",
+      "deviceDefault": "システムデフォルト",
+      "deviceMissing": "{name}（未接続）",
+      "allow": "マイクを許可",
+      "openSystemSettings": "システム設定を開く",
+      "shortcutMode": "ショートカット",
+      "shortcutModeAuto": "自動",
+      "shortcutModeAutoHint": "押している間だけ話すか、1 回押して開始し、もう 1 回押して終了します。",
+      "shortcutModeHold": "押している間だけ話す",
+      "shortcutModeToggle": "押して開始・終了",
+      "changeShortcut": "ショートカットを変更"
+    },
+    "tryIt": {
+      "title": "試してみる",
+      "description": "最長 10 秒録音して、各段階の結果を確認できます。",
+      "record": "録音",
+      "stop": "停止",
+      "recording": "録音中… {seconds} 秒",
+      "playback": "録音した音声",
+      "recognized": "認識結果",
+      "cleaned": "テキスト処理後",
+      "polished": "整形後",
+      "polishOff": "整形はオフです。",
+      "took": "{seconds} 秒",
+      "nothing": "何も認識されませんでした。"
+    }
   }
 }
