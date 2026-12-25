@@ -718,6 +718,7 @@ mod tests {
                             exit_code: Some(2),
                             output: "verification failed".into(),
                         }),
+                        swarm_workers: Vec::new(),
                     }),
                 }),
                 ..Default::default()

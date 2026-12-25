@@ -5150,6 +5150,7 @@ mod tests {
                     actions: vec![],
                     resolved: false,
                     echoed_in_reply: false,
+                    echoed_text: None,
                 },
             }).await;
         }

@@ -34378,6 +34378,7 @@ mod tests {
             actions: Vec::new(),
             resolved,
             echoed_in_reply: false,
+            echoed_text: None,
         };
         // Antigravity 把失败回合伪装成 `end_turn`，只靠终态错误记录识别。
         let failed = record("error", false);
@@ -68184,6 +68185,8 @@ mod tests {
             Some(crate::acp::question::RegisteredQuestion {
                 question_id: "q-fixed".to_string(),
                 answer_rx: rx,
+                upstream_closed: Default::default(),
+                deadline: None,
             })
         }
 
@@ -68196,7 +68199,9 @@ mod tests {
                 .await
         }
 
-        async fn cancel_question(&self, _parent_connection_id: &str, _question_id: &str) {}
+        async fn cancel_question(&self, _parent_connection_id: &str, _question_id: &str) -> bool {
+            false
+        }
 
         async fn cancel_questions_by_parent(&self, _parent_connection_id: &str) {}
     }
@@ -68214,6 +68219,7 @@ mod tests {
         ask_config
             .set(crate::acp::question::QuestionConfig {
                 enabled: ask_enabled,
+                ..Default::default()
             })
             .await;
         let access: Option<(
@@ -68698,7 +68704,10 @@ mod tests {
         let questions = Arc::new(UnansweredQuestions::default());
         let ask_config = crate::acp::question::QuestionRuntimeConfig::new();
         ask_config
-            .set(crate::acp::question::QuestionConfig { enabled: true })
+            .set(crate::acp::question::QuestionConfig {
+                enabled: true,
+                ..Default::default()
+            })
             .await;
         let access: Option<(
             Arc<dyn crate::acp::question::SessionQuestionAccess>,
@@ -68750,10 +68759,11 @@ mod tests {
             .expect("a cancel response, not an error");
         client.abort();
         assert_eq!(response["action"], "cancel", "{response}");
+        assert!(questions.canceled.lock().unwrap().is_empty());
         assert_eq!(
-            questions.canceled.lock().unwrap().as_slice(),
+            questions.abandoned.lock().unwrap().as_slice(),
             ["q-1"],
-            "the withdrawn question card must be cancelled"
+            "宿主撤回普通提问后保留卡片供用户补答"
         );
         let events: Vec<AcpEvent> = state
             .read()
