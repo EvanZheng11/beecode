@@ -9,7 +9,7 @@ import {
   THEME_COLOR_PREVIEW,
   type ThemeColor,
 } from "./theme-presets"
-import { useCustomStyle, useWorkspaceBackground } from "@/hooks/use-appearance"
+import { useCustomStyle, useWorkspaceTranslucent } from "@/hooks/use-appearance"
 import { observeEditorFonts } from "./monaco-font-metrics"
 import { toHexColor } from "./custom-style"
 import { themeColorHex } from "./theme-color-hex"
@@ -863,7 +863,7 @@ function useIslandSurfaceHex(enabled: boolean): string | null {
 // state and re-runs this with the instance.
 export function useMonacoWorkspaceTheme(monaco: Monaco | null): string {
   const baseTheme = useMonacoThemeSync()
-  const { workspaceBgEnabled } = useWorkspaceBackground()
+  const translucent = useWorkspaceTranslucent()
   const { activeTokenOverrides } = useCustomStyle()
   const isMobile = useIsMobile()
   const pathname = usePathname()
@@ -892,13 +892,13 @@ export function useMonacoWorkspaceTheme(monaco: Monaco | null): string {
       baseTheme,
       customCanvas ?? EDITOR_CANVAS_BG[color][dark ? "dark" : "light"],
       customLine ?? EDITOR_LINE_HIGHLIGHT[color][dark ? "dark" : "light"],
-      workspaceBgEnabled ? WSBG_CANVAS_ALPHA : undefined,
+      translucent ? WSBG_CANVAS_ALPHA : undefined,
       customAccent ?? undefined
     )
   }
 
   // Off, or monaco not available yet → the opaque base theme (zero regression).
-  if (!workspaceBgEnabled || !monaco) return baseTheme
+  if (!translucent || !monaco) return baseTheme
 
   // The resolved name is derived state, computed in render (not an effect) so a
   // theme (color / dark) change re-applies via the `theme` prop with no setState

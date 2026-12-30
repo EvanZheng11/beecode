@@ -122,7 +122,7 @@ impl NativeQuestion {
                                 &self.registered.question_id,
                             )
                             .await;
-                        tracing::warn!(
+                        tracing::warn!(target: "codeg_lib::acp::native_question",
                             connection_id = %self.connection_id,
                             question_id = %self.registered.question_id,
                             elapsed_ms = started.elapsed().as_millis() as u64,
@@ -137,7 +137,7 @@ impl NativeQuestion {
                     }
                     answer = &mut self.registered.answer_rx => {
                         if answer.is_err() {
-                            tracing::debug!(connection_id = %self.connection_id, question_id = %self.registered.question_id, "原生提问注册表已取消（Stop/回合结束/断连）");
+                            tracing::debug!(target: "codeg_lib::acp::native_question", connection_id = %self.connection_id, question_id = %self.registered.question_id, "原生提问注册表已取消（Stop/回合结束/断连）");
                         }
                         if answer.is_ok() {
                             // 同时就绪的上游撤回优先于将答案视为已送达。
@@ -169,7 +169,7 @@ impl NativeQuestion {
                     }
                 }
             }
-            tracing::info!(
+            tracing::info!(target: "codeg_lib::acp::native_question",
                 connection_id = %self.connection_id,
                 question_id = %self.registered.question_id,
                 round,

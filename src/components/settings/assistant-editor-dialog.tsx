@@ -177,6 +177,7 @@ function AssistantEditorBody({
 
   const { gate, probe } = useRequiredOptionsGate({
     agentType,
+    source: assistant?.agent_type === agentType ? assistant.agent_instance ?? null : null,
     selection,
     unavailable: agentUnavailable,
   })

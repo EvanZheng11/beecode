@@ -11,11 +11,15 @@
  * `get_conversation` parses any session by its native id (the sidebar hides
  * sub-agent sessions in `build_summary`; direct opens still resolve). Reading
  * that file on a timer is therefore a real live view of a running child, and
- * the same call serves a finished one.
+ * the same call serves a finished one. The transcript is read as items — by
+ * the child's conversation when it has one (`getConversationTranscript`),
+ * else by its native session id (`getSessionTranscript`, a Grok child has no
+ * conversation row) — then `transcriptFromSnapshot` → per-turn views, adapted
+ * like the main thread's.
  *
  * Deliberately NOT `LiveTranscriptView`/`MessageListView`: those are bound to a
  * codeg conversation row and a live ACP connection, and a grok sub-agent has
- * neither. This renders the parsed turns directly with the shared
+ * neither. This renders the transcript's turns directly with the shared
  * `ContentPartsRenderer`, which is what the main thread uses for each turn's
  * body anyway.
  *
@@ -40,6 +44,10 @@ import {
   useTranscriptSearch,
 } from "@/components/message/transcript-search"
 import { DelegationStatusIndexProvider } from "@/components/message/delegation-status-index-context"
+import {
+  TurnAgentProvider,
+  useTurnAgent,
+} from "@/components/message/turn-agent-context"
 import { useHistoryBackDismiss } from "@/hooks/use-history-back-dismiss"
 import {
   Drawer,
@@ -50,19 +58,33 @@ import {
 } from "@/components/ui/drawer"
 import { SidePanelResizeHandle } from "@/components/ui/side-panel-resize"
 import {
-  adaptMessageTurns,
+  createTimelineAdapter,
+  type AdaptContext,
   type AdaptedMessage,
 } from "@/lib/adapters/ai-elements-adapter"
 import { getConversation } from "@/lib/api"
 import { normalizeCommandOutput } from "@/lib/activity/command"
 import { toErrorMessage } from "@/lib/app-error"
+import { timelineViewsOf } from "@/lib/adapters/timeline-views"
+import { legacyTurnOfMessage } from "@/lib/adapters/timeline-turns"
+import {
+  getConversationTranscript,
+  getConversationTranscriptItems,
+  getSessionTranscript,
+  getSessionTranscriptItems,
+} from "@/lib/api/history-transcript"
+import type { AgentInstanceId, Item, ItemId } from "@/lib/agent-contract"
+import {
+  replaceItems,
+  transcriptFromSnapshot,
+  type ClientTranscript,
+} from "@/stores/conversation-runtime/transcript"
 import {
   collectDelegationStatusTasks,
   createDelegationStatusIndexer,
 } from "@/lib/delegation-status-index"
 import { usePageHandoffName } from "@/lib/browser/use-page-handoff-name"
-import { toolStatusUnsettled } from "@/lib/tool-call-lifecycle"
-import type { AgentType, ContentBlock, MessageTurn } from "@/lib/types"
+import type { AgentType, MessageTurn } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 /** 抽屉打开期间的轮询间隔（毫秒）。子智能体持续写入磁盘转录时，按此节奏增量重读。 */
@@ -70,35 +92,6 @@ export const LIVE_REFRESH_MS = 2000
 
 /** `live=false` 时连续无转录变化超过该时长（毫秒）则停止跟随轮询。 */
 export const FOLLOW_IDLE_TIMEOUT_MS = 30_000
-
-function blockSignature(block: ContentBlock | undefined): string {
-  if (!block) return ""
-  switch (block.type) {
-    case "text":
-    case "thinking":
-      return `${block.type}:${block.text.length}`
-    case "tool_use":
-      return `${block.type}:${block.tool_use_id ?? ""}:${block.status ?? ""}:${block.input_preview?.length ?? 0}`
-    case "tool_result":
-      return `${block.type}:${block.tool_use_id ?? ""}:${block.is_error ? 1 : 0}:${block.output_preview?.length ?? 0}:${block.agent_transcript?.length ?? 0}`
-    case "image_generation":
-      return `${block.type}:${block.status ?? ""}:${block.image ? 1 : 0}:${block.output_text?.length ?? 0}`
-    case "turn_error":
-      return `${block.type}:${block.message.length}`
-    case "plan":
-      return `${block.type}:${block.entries.length}`
-    case "image":
-      return `${block.type}:${block.data.length}`
-  }
-}
-
-/** 计算转录的轻量签名，仅关注回合数与末尾块状态/长度，避免深比较整份转录。 */
-function transcriptSignature(turns: MessageTurn[]): string {
-  if (turns.length === 0) return "0"
-  const lastTurn = turns[turns.length - 1]!
-  const lastBlock = lastTurn.blocks[lastTurn.blocks.length - 1]
-  return `${turns.length}|${lastTurn.id}|${lastTurn.blocks.length}|${lastTurn.completed_at ?? ""}|${blockSignature(lastBlock)}`
-}
 
 function backgroundCommandTurns(turns: MessageTurn[], toolCallId: string) {
   return turns.flatMap((turn) => {
@@ -110,48 +103,19 @@ function backgroundCommandTurns(turns: MessageTurn[], toolCallId: string) {
   })
 }
 
-/**
- * Calls the transcript itself says are still working, per turn index.
- *
- * Reading a RUNNING session's file is exactly the case the adapter's "a
- * `tool_use` with no `tool_result` means the conversation ended, so it
- * completed" rule gets wrong — and here it doesn't even apply: the grok parser
- * pairs every call with a placeholder result and backfills it, so an unfinished
- * call arrives MATCHED and lands in the settled branch. The parser's own
- * `status` is the only honest signal, and it is used affirmatively: absent (any
- * other agent) or already terminal leaves the call exactly where it was.
- *
- * Gated on `live` by the caller — a child that was interrupted keeps whatever
- * status it was last given, so once the parent card settles the transcript's
- * stale `in_progress` must stop producing a spinner nothing will ever clear.
- */
-function inProgressToolCallsByTurn(
-  turns: MessageTurn[]
-): Map<number, Set<string>> {
-  const out = new Map<number, Set<string>>()
-  turns.forEach((turn, i) => {
-    const pending = new Set<string>()
-    for (const block of turn.blocks) {
-      if (
-        block.type === "tool_use" &&
-        block.tool_use_id &&
-        toolStatusUnsettled(block.status)
-      ) {
-        pending.add(block.tool_use_id)
-      }
-    }
-    if (pending.size > 0) out.set(i, pending)
-  })
-  return out
-}
-
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The child's native session id (`agent_stats.child_session_id`, or the live
-   *  `meta.grokSubagentSession.childSessionId`). */
+  /** The child's native session id (`subagent.child_session_id`): what the
+   *  transcript is read by when there is no `conversationId`. */
   sessionId: string
+  /** The child session's conversation, when it has one: the transcript is
+   *  read by it, ahead of the session id. */
+  conversationId?: number | null
   agentType: AgentType
+  /** The source the session is kept on; absent for the agent's own
+   *  settings. */
+  instance?: AgentInstanceId
   /** The sub-agent's declared type ("general-purpose", "explore", …) — the
    *  dialog's subtitle, since a child session has no user-set title. */
   subagentType?: string | null
@@ -167,6 +131,8 @@ export function SubagentSessionDialog({
   onOpenChange,
   sessionId,
   agentType,
+  instance,
+  conversationId = null,
   subagentType,
   description,
   live = false,
@@ -184,7 +150,6 @@ export function SubagentSessionDialog({
   // it, the back gesture unloads the whole page instead of closing the dialog.
   useHistoryBackDismiss(open, () => onOpenChange(false))
   const pageHandoffName = usePageHandoffName()
-  const [messages, setMessages] = useState<AdaptedMessage[] | null>(null)
   const [rawTranscript, setRawTranscript] = useState<{
     sessionId: string
     turns: MessageTurn[]
@@ -199,22 +164,8 @@ export function SubagentSessionDialog({
     !live && commandOutput?.type === "tool_result"
       ? commandOutput.exit_code
       : null
-  const searchRows = useMemo(
-    () =>
-      rawTranscript?.sessionId === sessionId
-        ? rawTranscript.turns.map((turn) => [turn])
-        : [],
-    [rawTranscript, sessionId]
-  )
-  const search = useTranscriptSearch({ scope: sessionId, rows: searchRows })
-  const searchHit = search.hit
-  const hitRef = useRef<HTMLDivElement>(null)
   const searchBodyRef = useRef<HTMLDivElement>(null)
-  const searchTargetIndex = searchHit?.index
-  useEffect(() => {
-    if (searchTargetIndex !== undefined)
-      hitRef.current?.scrollIntoView({ block: "start" })
-  }, [searchTargetIndex, search.jump])
+  const [transcript, setTranscript] = useState<ClientTranscript | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Only the FIRST load blanks the body: a refresh that lands mid-read must not
   // flash the transcript away and bounce the scroll position.
@@ -232,6 +183,10 @@ export function SubagentSessionDialog({
   // has been superseded drops its result instead of applying it.
   const inFlightRef = useRef(false)
   const seqRef = useRef(0)
+  // The tool calls a snapshot trimmed that were read whole, which the next
+  // snapshot trims again.
+  const wholeRef = useRef(new Map<ItemId, Item>())
+  const [timelineAdapter] = useState(createTimelineAdapter)
 
   useEffect(() => {
     mountedRef.current = true
@@ -248,15 +203,50 @@ export function SubagentSessionDialog({
       inFlightRef.current = true
       if (initial) setLoading(true)
       try {
-        const detail = await getConversation(agentType, sessionId)
+        if (backgroundToolCallId) {
+          // 后台命令不是子会话：它的输出是父会话里的一个 tool_result，
+          // 仍从父轨迹读取并按发起调用筛选。
+          const detail = await getConversation(agentType, sessionId)
+          if (
+            !mountedRef.current ||
+            !openRef.current ||
+            seq !== seqRef.current
+          )
+            return
+          const turns = backgroundCommandTurns(
+            detail.turns,
+            backgroundToolCallId
+          )
+          const sig = JSON.stringify(turns.map((turn) => turn.blocks))
+          const changed =
+            lastSignatureRef.current === null ||
+            sig !== lastSignatureRef.current
+          if (changed) {
+            lastSignatureRef.current = sig
+            lastChangeAtRef.current = Date.now()
+          }
+          const idleTimedOut =
+            !initial &&
+            !liveRef.current &&
+            !changed &&
+            Date.now() - lastChangeAtRef.current >= FOLLOW_IDLE_TIMEOUT_MS
+          if (idleTimedOut) setFollowing(false)
+          setRawTranscript({ sessionId, turns })
+          setTranscript(null)
+          setError(null)
+          return
+        }
+        // 会话型子智能体只有一条读取路径：按会话行号或原生会话 id 读条目转录。
+        const snapshot =
+          conversationId != null
+            ? await getConversationTranscript(conversationId)
+            : await getSessionTranscript(agentType, sessionId, instance)
         if (!mountedRef.current || !openRef.current || seq !== seqRef.current)
           return
-        const turns = backgroundToolCallId
-          ? backgroundCommandTurns(detail.turns, backgroundToolCallId)
-          : detail.turns
-        const sig = backgroundToolCallId
-          ? JSON.stringify(turns.map((turn) => turn.blocks))
-          : transcriptSignature(turns)
+        const sig = JSON.stringify({
+          turns: snapshot.turns ?? [],
+          items: snapshot.items ?? [],
+        })
         const changed =
           lastSignatureRef.current === null || sig !== lastSignatureRef.current
         if (changed) {
@@ -268,25 +258,13 @@ export function SubagentSessionDialog({
           !liveRef.current &&
           !changed &&
           Date.now() - lastChangeAtRef.current >= FOLLOW_IDLE_TIMEOUT_MS
-        if (idleTimedOut) {
-          setFollowing(false)
-        }
-        const stillFollowing = liveRef.current || !idleTimedOut
-        setRawTranscript({ sessionId, turns })
-        setMessages(
-          backgroundToolCallId
-            ? []
-            : adaptMessageTurns(
-                turns,
-                {
-                  attachedResources: sharedT("attachedResources"),
-                  toolCallFailed: sharedT("toolCallFailed"),
-                  pageHandoffName,
-                },
-                undefined,
-                stillFollowing ? inProgressToolCallsByTurn(turns) : undefined
-              )
+        if (idleTimedOut) setFollowing(false)
+        const fresh = transcriptFromSnapshot(snapshot, null)
+        const whole = [...fresh.trimmed].flatMap(
+          (id) => wholeRef.current.get(id) ?? []
         )
+        setTranscript(replaceItems(fresh, whole))
+        setRawTranscript(null)
         setError(null)
       } catch (err) {
         if (!mountedRef.current || !openRef.current || seq !== seqRef.current)
@@ -309,13 +287,21 @@ export function SubagentSessionDialog({
         if (mountedRef.current && initial) setLoading(false)
       }
     },
-    [agentType, sessionId, sharedT, pageHandoffName, backgroundToolCallId]
+    [
+      agentType,
+      sessionId,
+      instance,
+      conversationId,
+      sharedT,
+      pageHandoffName,
+      backgroundToolCallId,
+      timelineAdapter,
+    ]
   )
 
   useEffect(() => {
     openRef.current = open
     if (!open) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- 关闭时立即停止跟随状态
       setFollowing(false)
       return
     }
@@ -329,7 +315,7 @@ export function SubagentSessionDialog({
     liveRef.current = live
     if (!open || !live) return
     lastChangeAtRef.current = Date.now()
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- live 由 false 变为 true 时恢复跟随
+
     setFollowing(true)
   }, [open, live])
 
@@ -338,6 +324,92 @@ export function SubagentSessionDialog({
     const timer = window.setInterval(() => void load(false), LIVE_REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [open, live, following, load])
+
+  // Once it finishes, one more read: its last words came after the last tick.
+  // A read still outstanding may have begun before them, so this one replaces
+  // it.
+  const wasLiveRef = useRef(live)
+  useEffect(() => {
+    const finished = wasLiveRef.current && !live
+    wasLiveRef.current = live
+    if (!open || !finished) return
+    inFlightRef.current = false
+
+    void load(false)
+  }, [open, live, load])
+
+  // Adapted like the main thread: one adapter for the dialog's lifetime, so a
+  // refresh that changed one turn re-adapts that turn only. While the parent
+  // card says the child is at work, its open turn streams.
+  const messages = useMemo<AdaptedMessage[] | null>(() => {
+    if (!transcript) return null
+    const ctx: AdaptContext = {
+      text: {
+        attachedResources: sharedT("attachedResources"),
+        toolCallFailed: sharedT("toolCallFailed"),
+        pageHandoffName,
+      },
+      trimmed: transcript.trimmed,
+    }
+    return timelineViewsOf(
+      transcript.items,
+      transcript.turns,
+      live || following
+    ).flatMap((view) => timelineAdapter.adapt(view, ctx))
+  }, [
+    timelineAdapter,
+    transcript,
+    live,
+    following,
+    sharedT,
+    pageHandoffName,
+  ])
+
+  // 搜索按渲染出的消息行定位，索引与 messages 一一对应。
+  const searchRows = useMemo(
+    () =>
+      backgroundToolCallId
+        ? []
+        : (messages ?? []).map((message) => [
+            legacyTurnOfMessage(message, null),
+          ]),
+    [backgroundToolCallId, messages]
+  )
+  const search = useTranscriptSearch({ scope: sessionId, rows: searchRows })
+  const searchHit = search.hit
+  const hitRef = useRef<HTMLDivElement>(null)
+  const searchTargetIndex = searchHit?.index
+  useEffect(() => {
+    if (searchTargetIndex !== undefined)
+      hitRef.current?.scrollIntoView({ block: "start" })
+  }, [searchTargetIndex, search.jump])
+
+  // The trimmed calls load their payload, as many at a time as an answer has:
+  // the ones left are asked for once those are in the transcript.
+  const expandingRef = useRef(false)
+  useEffect(() => {
+    if (!transcript || transcript.trimmed.size === 0) return
+    if (expandingRef.current) return
+    expandingRef.current = true
+    const ids = [...transcript.trimmed]
+    const read =
+      conversationId != null
+        ? getConversationTranscriptItems(conversationId, ids)
+        : getSessionTranscriptItems(agentType, sessionId, instance, ids)
+    void read.then(
+      ({ items = [] }) => {
+        expandingRef.current = false
+        for (const item of items) wholeRef.current.set(item.id, item)
+        if (!mountedRef.current) return
+        setTranscript((current) =>
+          current ? replaceItems(current, items) : current
+        )
+      },
+      () => {
+        expandingRef.current = false
+      }
+    )
+  }, [transcript, conversationId, agentType, sessionId, instance])
 
   // The child's status rows answer to its own transcript's index, not to the
   // thread this drawer is opened from (`@/lib/delegation-status-index`). The
@@ -353,6 +425,13 @@ export function SubagentSessionDialog({
         )
       ),
     [indexDelegationStatus, messages]
+  )
+
+  // The sub-agents it started in turn are its agent's, and kept where it is.
+  const thread = useTurnAgent()
+  const childThread = useMemo(
+    () => ({ ...thread, agentType, accountOf: () => instance ?? null }),
+    [thread, agentType, instance]
   )
 
   const subtitle = [subagentType, description].filter(Boolean).join(" · ")
@@ -443,32 +522,34 @@ export function SubagentSessionDialog({
               )}
             </>
           ) : messages && messages.length > 0 ? (
-            <DelegationStatusIndexProvider value={delegationStatusIndex}>
-              <div className="flex flex-col gap-4">
-                {messages.map((message, i) => (
-                  <div
-                    key={`${message.id ?? "turn"}-${i}`}
-                    className={cn(
-                      "flex flex-col gap-2",
-                      // The kickoff prompt (and any later user turn) reads as
-                      // an aside — the child's own work is the content here.
-                      message.role === "user" &&
-                        "rounded-lg bg-muted/50 px-3 py-2 text-sm"
-                    )}
-                  >
-                    {searchHit?.index === i && (
-                      <div ref={hitRef}>
-                        <SearchExcerpt hit={searchHit} />
-                      </div>
-                    )}
-                    <ContentPartsRenderer
-                      parts={message.content}
-                      role={message.role}
-                    />
-                  </div>
-                ))}
-              </div>
-            </DelegationStatusIndexProvider>
+            <TurnAgentProvider value={childThread}>
+              <DelegationStatusIndexProvider value={delegationStatusIndex}>
+                <div className="flex flex-col gap-4">
+                  {messages.map((message, i) => (
+                    <div
+                      key={`${message.id ?? "turn"}-${i}`}
+                      className={cn(
+                        "flex flex-col gap-2",
+                        // The kickoff prompt (and any later user turn) reads as
+                        // an aside — the child's own work is the content here.
+                        message.role === "user" &&
+                          "rounded-lg bg-muted/50 px-3 py-2 text-sm"
+                      )}
+                    >
+                      {searchHit?.index === i && (
+                        <div ref={hitRef}>
+                          <SearchExcerpt hit={searchHit} />
+                        </div>
+                      )}
+                      <ContentPartsRenderer
+                        parts={message.content}
+                        role={message.role}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </DelegationStatusIndexProvider>
+            </TurnAgentProvider>
           ) : (
             <p className="text-xs text-muted-foreground">
               {t("agentSessionEmpty")}

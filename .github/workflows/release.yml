@@ -825,6 +825,7 @@ jobs:
       # helper（先内后外）；DMG 之后不再改动 app。hardenedRuntime 显式开启（不依赖
       # 配置默认值），门禁要求主程序也带 runtime flag。
       - name: 构建自签名免费安装包（macOS）
+        id: tauri_macos
         if: contains(matrix.target, 'apple-darwin')
         uses: tauri-apps/tauri-action@v0.6.1
         env:
@@ -891,8 +892,7 @@ jobs:
             fi
           fi
 
-      # Linux arm64 只打 deb/rpm，按设计不产出 updater 资产；其余桌面目标
-      # 必须在这里就看到非空的 updater .sig，避免未签名包走到发布。
+      # 校验 updater 产物已签名（保留 BeeCode 签名门禁）。
       # 产物名对照 tauri-cli 2.11.4 / tauri-action v0.6.1：createUpdaterArtifacts
       # 为 bool true 即 v2 模式，直接签原包——macOS 在 bundle/macos 签
       # BeeCode.app.tar.gz，Linux 在 bundle/appimage 签 *.AppImage、bundle/deb 签
@@ -931,9 +931,49 @@ jobs:
             echo "已生成 updater 签名：$sig"
           done
 
+      # The bundles tauri-action built (its `artifactPaths`: exactly what it
+      # uploads to a release, plus the macOS `.app`) as a workflow artifact:
+      # `check-desktop` starts them, and a rehearsal, which uploads nothing to
+      # a release, hands them out this way.
+      - id: bundles
+        name: Collect desktop bundles
+        shell: bash
+        env:
+          ARTIFACT_PATHS: ${{ steps.tauri_linux_arm64.outputs.artifactPaths || steps.tauri_windows.outputs.artifactPaths || steps.tauri_linux_x64.outputs.artifactPaths || steps.tauri_macos.outputs.artifactPaths }}
+        run: |
+          node -e '
+            const fs = require("fs")
+            const paths = JSON.parse(process.env.ARTIFACT_PATHS || "[]")
+            if (paths.length === 0) {
+              console.error("tauri-action reported no bundles")
+              process.exit(1)
+            }
+            if (process.platform === "darwin") {
+              const fingerprint = process.env.CODEG_COMPUTER_CERT_SHA1
+              if (!/^[0-9A-F]{40}$/.test(fingerprint || "")) throw new Error("缺少签名证书指纹")
+              const dmg = paths.find(path => path.endsWith(".dmg"))
+              if (!dmg) throw new Error("缺少 DMG")
+              fs.writeFileSync(`${dmg}.cert-sha1`, fingerprint)
+              paths.push(`${dmg}.cert-sha1`)
+            }
+            for (const path of paths) console.log(path)
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `paths<<__CODEG_PATHS__\n${paths.join("\n")}\n__CODEG_PATHS__\n`
+            )
+          '
+
+      - name: Upload desktop bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          path: ${{ steps.bundles.outputs.paths }}
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 7 || 1 }}
+          overwrite: true
+
       # 保留包结构、严格签名、无权限扩展、hardened runtime 及符号黑名单门禁；证书模式按 SHA-1 指纹双向验签通过。
       - name: 检查自签名包签名、结构与符号（macOS）
-
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
         run: |
@@ -1211,6 +1251,126 @@ jobs:
         shell: bash
         run: bash scripts/import-macos-self-signed-certificate.sh cleanup
 
+  # Every desktop package is installed on a clean machine and has to start
+  # (scripts/check-desktop-package.sh). A job of its own rather than steps of
+  # build-tauri: it has no secrets and may write nothing, arm64 packages are
+  # cross-built and start only on arm64, and it can be run again without
+  # another build. publish-release waits for it, so a package that doesn't
+  # start keeps the draft from going out.
+  check-desktop:
+    needs:
+      - create-draft-release
+      - build-tauri
+    name: Start on ${{ matrix.name }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # On Apple silicon, under Rosetta.
+          - name: "macOS x64"
+            runner: "macos-latest"
+            target: "x86_64-apple-darwin"
+          - name: "macOS arm64"
+            runner: "macos-latest"
+            target: "aarch64-apple-darwin"
+          - name: "Linux x64"
+            runner: "ubuntu-22.04"
+            target: "x86_64-unknown-linux-gnu"
+          - name: "Linux arm64"
+            runner: "ubuntu-22.04-arm"
+            target: "aarch64-unknown-linux-gnu"
+          - name: "Windows x64"
+            runner: "windows-2022"
+            target: "x86_64-pc-windows-msvc"
+          - name: "Windows arm64"
+            runner: "windows-11-arm"
+            target: "aarch64-pc-windows-msvc"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.create-draft-release.outputs.source_ref }}
+          persist-credentials: false
+
+      - name: Download desktop bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          path: desktop
+
+      # Each of the packages is tried, whatever became of the one before.
+      # The AppImage goes first: with the libraries the .deb brings already
+      # there, nobody would notice what the AppImage lacks.
+      - name: Start the AppImage
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(find desktop -name '*.AppImage')"
+          scripts/check-desktop-package.sh "$package" "$RUNNER_TEMP/check/appimage"
+
+      - name: Install and start the .deb on Ubuntu 22.04
+        if: ${{ !cancelled() && contains(matrix.target, 'linux') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(find desktop -name '*.deb')"
+          scripts/check-desktop-package.sh "$package" "$RUNNER_TEMP/check/deb"
+
+      # A newer Ubuntu and Fedora, where the libraries the packages ask for
+      # may be gone or have other names. The .rpm is left out for a release
+      # candidate, which has none.
+      - name: Install and start the .deb on Ubuntu 26.04
+        if: ${{ !cancelled() && contains(matrix.target, 'linux') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(find desktop -name '*.deb')"
+          mkdir -p "$RUNNER_TEMP/check"
+          docker run --rm --init --shm-size 1g -e CI=true \
+            -v "$PWD:/codeg:ro" -v "$RUNNER_TEMP/check:/check" ubuntu:26.04 \
+            bash /codeg/scripts/check-desktop-package.sh "/codeg/$package" /check/deb-newer
+
+      - name: Install and start the .rpm on Fedora 45
+        if: ${{ !cancelled() && contains(matrix.target, 'linux') && !contains(needs.create-draft-release.outputs.tag, '-') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(find desktop -name '*.rpm')"
+          mkdir -p "$RUNNER_TEMP/check"
+          docker run --rm --init --shm-size 1g -e CI=true \
+            -v "$PWD:/codeg:ro" -v "$RUNNER_TEMP/check:/check" fedora:45 \
+            bash /codeg/scripts/check-desktop-package.sh "/codeg/$package" /check/rpm
+
+      - name: Install and start the app from the .dmg
+        if: contains(matrix.target, 'apple-darwin')
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(find desktop -name '*.dmg')"
+          scripts/check-desktop-package.sh "$package" "$RUNNER_TEMP/check/dmg"
+
+      - name: Install and start with the Windows installer
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        run: |
+          $package = (Get-ChildItem desktop -Recurse -Filter '*-setup.exe').FullName
+          ./scripts/check-desktop-package.ps1 -Package $package -Out "$env:RUNNER_TEMP/check/nsis"
+
+      # A picture of the screen, Codeg's logs, the processes.
+      - name: Upload what the failed check saw
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-desktop-${{ matrix.target }}
+          path: ${{ runner.temp }}/check
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
   build-server:
     needs: [create-draft-release, build-frontend, speech]
     name: Server ${{ matrix.name }}
@@ -1370,7 +1530,7 @@ jobs:
             echo "::error::CODEG_COMPUTER_CERT_SHA1 不是 40 位十六进制 SHA-1（导入脚本未正常导出）。"
             exit 1
           fi
-          helper_req="identifier \"app.codeg.computer-helper\" and certificate leaf = H\"$sha1\""
+          helper_req="identifier \"codeg-computer-helper\" and certificate leaf = H\"$sha1\""
           peer_req="(identifier \"app.codeg\" or identifier \"codeg-server\") and certificate leaf = H\"$sha1\""
           csreq -r="$helper_req" -t >/dev/null
           csreq -r="$peer_req" -t >/dev/null
@@ -1392,6 +1552,8 @@ jobs:
 
       # 固定证书和标识使 macOS 权限授权跨更新保持稳定，避免 ad-hoc 签名随构建改变。
       # 沿用已配置的自签名证书；helper 标识与编译期双向验签条件保持一致。
+      # 服务器 helper 按 SERVER_HELPER_SIGNING_ID 签名，与桌面 helper 的
+      # app.codeg.computer-helper 身份隔离，避免桌面权限被服务器包借用。
       - name: 用自签名证书严格签服务器二进制（macOS）
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
@@ -1408,7 +1570,7 @@ jobs:
           codesign "${sign[@]}" -i codeg-server "$dir/codeg-server"
           codesign "${sign[@]}" -i codeg-mcp "$dir/codeg-mcp"
           codesign "${sign[@]}" -i codeg-cli "$dir/codeg-cli"
-          codesign "${sign[@]}" -i app.codeg.computer-helper "$dir/codeg-computer-helper"
+          codesign "${sign[@]}" -i codeg-computer-helper "$dir/codeg-computer-helper"
           codesign --verify --strict -R="$CODEG_COMPUTER_PEER_REQUIREMENT" "$dir/codeg-server"
           req_mcp="identifier \"codeg-mcp\" and certificate leaf = H\"$sha1\""
           req_cli="identifier \"codeg-cli\" and certificate leaf = H\"$sha1\""
@@ -1416,7 +1578,7 @@ jobs:
           codesign --verify --strict -R="$req_cli" "$dir/codeg-cli"
           codesign --verify --strict -R="$CODEG_COMPUTER_HELPER_REQUIREMENT" "$dir/codeg-computer-helper"
           # 四个二进制都验签名标识与 hardened runtime；标识不对或缺 runtime 不得发出。
-          for pair in codeg-server:codeg-server codeg-mcp:codeg-mcp codeg-cli:codeg-cli codeg-computer-helper:app.codeg.computer-helper; do
+          for pair in codeg-server:codeg-server codeg-mcp:codeg-mcp codeg-cli:codeg-cli codeg-computer-helper:codeg-computer-helper; do
             bin="${pair%%:*}"
             ident="${pair#*:}"
             info="$(codesign -dv "$dir/$bin" 2>&1)"
@@ -1429,19 +1591,22 @@ jobs:
               exit 1
             fi
           done
-          # The speech engine, the same way. It opens no microphone (codeg
-          # hands it the audio), so it needs no entitlement either.
+          # 语音引擎同样用固定证书签名，避免更新后系统权限失效；不得携带权限扩展。
           speech="artifacts/codeg-speech/codeg-speech"
           chmod +x "$speech"
-          codesign --force --options runtime --digest-algorithm=sha256 \
-            --identifier codeg-speech \
-            --sign "$APPLE_SIGNING_IDENTITY" "$speech"
+          codesign "${sign[@]}" --identifier codeg-speech "$speech"
           codesign --verify --strict -R="identifier \"codeg-speech\" and certificate leaf = H\"$sha1\"" "$speech"
           if codesign -d --entitlements - --xml "$speech" 2>/dev/null | grep -q '<key>'; then
             echo "FATAL: codeg-speech carries entitlements; the server's executables must carry none"
             exit 1
           fi
           "$dir/codeg-server" --version
+          code=0
+          "$dir/codeg-computer-helper" < /dev/null || code=$?
+          if [ "$code" -ne 2 ]; then
+            echo "FATAL: codeg-computer-helper does not start, or does not check its caller (exit $code)"
+            exit 1
+          fi
 
       - name: Package (Unix)
         if: runner.os != 'Windows'
@@ -1869,6 +2034,8 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       DOCKERHUB_ENABLED: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+    # The arm64 image is built under QEMU.
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
@@ -1946,6 +2113,63 @@ jobs:
           docker run --rm codeg-smoke:local sh -c \
             '/usr/local/bin/codeg-speech/codeg-speech --self-test; test "$?" -eq 1'
 
+      # A newer image comes in a new container, and only the volumes go along.
+      # With the repository's docker-compose.yml and the image just built, one
+      # container is given a setting, a file of an agent's and a package from
+      # npm, as the agents installed with it are; another made in its place
+      # has to have them all.
+      - name: Make the container anew and find everything again (amd64)
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export CODEG_TOKEN=recreate
+          printf 'services:\n  beecode:\n    image: codeg-smoke:local\n' > "$RUNNER_TEMP/image.yml"
+          compose() {
+            docker compose -p codeg-recreate -f docker-compose.yml -f "$RUNNER_TEMP/image.yml" "$@"
+          }
+          finish() {
+            code=$?
+            if [ "$code" -ne 0 ]; then compose logs || true; fi
+            compose down -v || true
+            exit "$code"
+          }
+          trap finish EXIT
+          fatal() {
+            echo "FATAL: $1"
+            exit 1
+          }
+          api() {
+            curl -fsS -H "Authorization: Bearer $CODEG_TOKEN" -H 'Content-Type: application/json' \
+              -d "$2" "http://127.0.0.1:3080/api/$1"
+          }
+          start() {
+            # A volume without a name isn't there for a user's next container.
+            compose up -d --no-build --force-recreate --renew-anon-volumes
+            for _ in $(seq 1 60); do
+              if api health '{}'; then return; fi
+              sleep 2
+            done
+            fatal "the server did not answer /api/health"
+          }
+          inside() {
+            compose exec -T beecode "$@"
+          }
+
+          start
+          first="$(compose ps -q beecode)"
+          api set_delegation_settings '{"settings":{"enabled":true,"depth_limit":2}}'
+          inside sh -c 'mkdir -p ~/.claude && echo kept > ~/.claude/marker'
+          inside npm install -g --no-audit --no-fund semver@7.7.3
+
+          start
+          [ "$(compose ps -q beecode)" != "$first" ] || fatal "it is still the same container"
+          settings="$(api get_delegation_settings '{}')"
+          grep -F '"depth_limit":2' <<< "$settings" || fatal "BeeCode 的设置丢失：$settings"
+          inside grep -Fx kept /root/.claude/marker || fatal "the agents' files are gone"
+          # As the server starts it, and as a login shell does.
+          inside semver 1.2.3 | grep -Fx 1.2.3 || fatal "what npm installed is gone"
+          inside bash -lc 'semver 1.2.3' | grep -Fx 1.2.3 || fatal "a login shell doesn't find what npm installed"
+
       - name: 规范化 Docker 版本与镜像路径
         id: version
         shell: bash
@@ -1984,14 +2208,18 @@ jobs:
     needs:
       - create-draft-release
       - build-tauri
+      - check-desktop
       - build-server
       - build-docker
       - verify-macos-signature
       - generate-updater-manifest
+      # 手动 workflow_dispatch 仅构建 Artifacts，没有草稿发布可发布。
     if: >-
-      ${{ !cancelled() && needs.create-draft-release.outputs.release_id != ''
-      && needs.build-tauri.result == 'success' && needs.build-server.result == 'success'
-      && needs.build-docker.result == 'success' && needs.verify-macos-signature.result == 'success'
+      ${{ !cancelled() && github.event_name != 'workflow_dispatch'
+      && needs.create-draft-release.outputs.release_id != ''
+      && needs.build-tauri.result == 'success' && needs.check-desktop.result == 'success'
+      && needs.build-server.result == 'success' && needs.build-docker.result == 'success'
+      && needs.verify-macos-signature.result == 'success'
       && needs.generate-updater-manifest.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:

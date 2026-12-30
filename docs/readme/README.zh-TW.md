@@ -1,5 +1,7 @@
 # BeeCode
 
+BeeCode 透過 Claude Code、Codex、Pi、OpenCode 和 ZCode 自己的程式執行它們，透過 [Agent Client Protocol](https://agentclientprotocol.com) 與其他智慧體溝通，所以每一個都能用上同一套結構化介面。內建二十一個，其中大部分 BeeCode 都能替你安裝、鎖定版本並更新.
+
 也支援 [MiniMax Code](../agents/minimax-code.md)、[ZCode](../agents/zcode.md) 技能套件管理與技能批次匯入。
 
 [下載 BeeCode](https://github.com/EvanZheng11/beecode/releases/latest) · [伺服器安裝腳本](https://github.com/EvanZheng11/beecode/blob/main/install.sh)

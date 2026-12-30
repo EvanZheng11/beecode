@@ -25,7 +25,9 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
+import { toErrorMessage } from "@/lib/app-error"
 import { cn } from "@/lib/utils"
+import { useLeave } from "@/components/settings/agents/page/confirm-dialog"
 import { FetchedModelPicker } from "@/components/settings/provider-models"
 import { useProviderModels } from "@/hooks/use-provider-models"
 import {
@@ -132,10 +134,19 @@ export function OpenCodeConnectDialog({
     setError(null)
   }
 
+  const { leave, question } = useLeave(
+    apiKey !== "" ||
+      Object.values(answers).some(Boolean) ||
+      baseUrlOverride !== initialBaseUrl,
+    () => {
+      reset()
+      onOpenChange(false)
+    }
+  )
   const handleOpenChange = (next: boolean) => {
     if (submitting) return
-    if (!next) reset()
-    onOpenChange(next)
+    if (next) onOpenChange(true)
+    else leave()
   }
 
   const isEditMode = Boolean(editProviderId)
@@ -225,7 +236,7 @@ export function OpenCodeConnectDialog({
       reset()
       onOpenChange(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(toErrorMessage(err))
     } finally {
       setSubmitting(false)
     }
@@ -418,6 +429,7 @@ export function OpenCodeConnectDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {question}
     </Dialog>
   )
 }
@@ -513,10 +525,18 @@ export function OpenCodeCustomProviderDialog({
     setError(null)
   }
 
+  const { leave, question } = useLeave(
+    [customId, customName, customBaseUrl, customModels, apiKey].some(Boolean) ||
+      customNpm !== DEFAULT_OPENAI_COMPATIBLE_NPM,
+    () => {
+      reset()
+      onOpenChange(false)
+    }
+  )
   const handleOpenChange = (next: boolean) => {
     if (submitting) return
-    if (!next) reset()
-    onOpenChange(next)
+    if (next) onOpenChange(true)
+    else leave()
   }
 
   const customModelIds = useMemo(
@@ -579,7 +599,7 @@ export function OpenCodeCustomProviderDialog({
       reset()
       onOpenChange(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(toErrorMessage(err))
     } finally {
       setSubmitting(false)
     }
@@ -717,6 +737,7 @@ export function OpenCodeCustomProviderDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {question}
     </Dialog>
   )
 }

@@ -17,6 +17,7 @@ import type {
   AdaptedContentPart,
   AdaptedToolCallPart,
 } from "@/lib/adapters/ai-elements-adapter"
+import type { AgentInstanceId } from "@/lib/agent-contract"
 import type { AgentToolCall, AgentType } from "@/lib/types"
 import { useElapsedLabel } from "@/hooks/use-elapsed-label"
 import { extractJsonField, tryParseJson } from "@/lib/activity/json"
@@ -24,6 +25,7 @@ import {
   isAsyncLaunchAckText,
   parseBackgroundTaskMarker,
 } from "@/lib/background-agent"
+import { STOPPED_STATUSES } from "@/lib/background-task"
 import {
   parseSubagentDetails,
   piSubagentInvocation,
@@ -32,9 +34,12 @@ import {
 } from "@/lib/pi-subagent"
 import { useRunningBackgroundAgents } from "./running-background-agents-context"
 import { useSessionViewerHost } from "./session-viewer-host-context"
+import { childAccountOf, useTurnAgent } from "./turn-agent-context"
 
 /** Convert AgentToolCall[] to tool-call parts: the sub-agent's own steps, as
- *  its nested timeline draws them. */
+ *  its nested timeline draws them, for a card built without items (which
+ *  carries no `agentChildParts`). A recorded call has no state beyond
+ *  failed-or-not, so this reads every other one as settled. */
 function adaptToolCalls(
   calls: AgentToolCall[],
   parentId: string
@@ -116,78 +121,23 @@ function parseTaskOutcomeEnvelope(
   return null
 }
 
-interface GrokSubagentProgress {
-  durationMs: number | null
-  turnCount: number | null
-  toolCallCount: number | null
-  contextUsagePct: number | null
-}
-
-/**
- * Grok's live sub-agent progress, forwarded by the backend as
- * `meta.grokSubagentProgress` on the launching Agent tool call
- * (`connection.rs::map_grok_subagent_notification`, from grok 0.2.11x's
- * `subagent_progress` ext notification). Grok never streams a child's chunks
- * or tool calls over ACP, so this ticker is the only live signal of what the
- * child is doing. `null` for any other meta shape.
- */
-function parseGrokSubagentProgress(
-  meta: Record<string, unknown> | null | undefined
-): GrokSubagentProgress | null {
-  if (!meta || typeof meta !== "object") return null
-  const raw = (meta as Record<string, unknown>).grokSubagentProgress
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
-  const obj = raw as Record<string, unknown>
-  const num = (v: unknown): number | null =>
-    typeof v === "number" && Number.isFinite(v) ? v : null
-  const progress: GrokSubagentProgress = {
-    durationMs: num(obj.durationMs),
-    turnCount: num(obj.turnCount),
-    toolCallCount: num(obj.toolCallCount),
-    contextUsagePct: num(obj.contextUsagePct),
-  }
-  return progress.durationMs != null ||
-    progress.turnCount != null ||
-    progress.toolCallCount != null ||
-    progress.contextUsagePct != null
-    ? progress
-    : null
-}
-
 /**
  * The child's own session, when the sub-agent ran as a standalone session on
- * disk. Three agents do this, and for the same reason: the child is a full
- * session that streams its transcript to disk while none of it is forwarded
- * over ACP, so opening that session is the ONLY way to see the child's work.
+ * disk. Grok, Codex and Antigravity do this: the child writes its transcript
+ * to disk while none of it reaches the parent's stream, so opening that
+ * session is the ONLY way to see the child's work.
  *
- * Grok, live, arrives as `meta.grokSubagentSession.childSessionId`
- * (`connection.rs::grok_subagent_meta`, re-sent on every progress tick because
- * meta is replaced wholesale); in history it comes off the parsed
- * `agent_stats.child_session_id` (`parsers/grok.rs::subagent_stats`).
- *
- * Codex needs neither, because its child's thread id IS its rollout's id and
- * the card already carries it as `agent_id` — the badge and the session key are
- * the same string. Both of its paths already write it
- * (`connection.rs::classify_codex_subagent_activity` live,
- * `parsers/codex.rs::inject_agent_id_into_input` on reload), alongside the
- * launch marker that identifies the producer.
- *
- * Google Antigravity is the third: each `invoke_subagent` child is a
- * conversation of its own beside the parent's trajectory. It names the child
- * in `meta.antigravitySubagent.childSessionId` on BOTH paths — the history
- * parser stamps the launch's `ToolUse` (`parsers/antigravity.rs`), the live
- * path the launch's completion frame (`connection.rs::antigravity_live_stamps`)
- * — rather than in `agent_stats.child_session_id`, which is read as grok's.
- *
- * The agent type is pinned per branch rather than read from the conversation:
- * the card has no conversation-level agent type of its own, and a parent's
- * child is a session of the parent's own kind in every case. A fourth producer
- * of `child_session_id` is the line to revisit.
+ * The live path stamps the child on the tool call's `meta`
+ * (`grokSubagentSession` / `antigravitySubagent`), while history carries it on
+ * the `subagent` item (`agentStats.child_session_id`). A Codex child's thread
+ * id is its `agent_id`, which the card already carries. Each producer pins its
+ * agent type — a parent's child is a session of the parent's own kind.
  */
-function parseChildSessionId(
+function childSessionOf(
   meta: Record<string, unknown> | null | undefined,
   statsChildSessionId: string | null | undefined,
-  codexSubagentId: string | null
+  codexSubagentId: string | null,
+  threadAgentType: AgentType | null
 ): { sessionId: string; agentType: AgentType } | null {
   const childOf = (key: string): string | null => {
     const raw = meta?.[key]
@@ -199,8 +149,8 @@ function parseChildSessionId(
   if (antigravity) return { sessionId: antigravity, agentType: "antigravity" }
   const grok = childOf("grokSubagentSession")
   if (grok) return { sessionId: grok, agentType: "grok" }
-  if (statsChildSessionId && statsChildSessionId.length > 0) {
-    return { sessionId: statsChildSessionId, agentType: "grok" }
+  if (statsChildSessionId && threadAgentType) {
+    return { sessionId: statsChildSessionId, agentType: threadAgentType }
   }
   return codexSubagentId
     ? { sessionId: codexSubagentId, agentType: "codex" }
@@ -271,15 +221,10 @@ export function useAgentCallModel(
   )
   const outcomeError = taskOutcome?.error ?? null
   const outcomeBackground = taskOutcome?.isBackground === true
-  // Grok live sub-agent ticker — the only live signal of the child's work
-  // (grok forwards no child chunks/tool calls). Shown while the child runs:
-  // in-turn for a blocking spawn, alongside the "running in background" state
-  // for a background one (its ticks reach the promoted card out of turn, as
-  // `background_task_progress`). Frozen values disappear with those states.
-  const grokProgress = useMemo(
-    () => parseGrokSubagentProgress(part.meta),
-    [part.meta]
-  )
+  // How far the child is, on its `subagent` item only while it runs. Grok
+  // reports it: it streams none of the child's text or tool calls, so this is
+  // the only live sign of the child's work.
+  const agentProgress = part.agentProgress ?? null
   const runningBackgroundAgents = useRunningBackgroundAgents()
   // Running in the background: the launch ack still stands for the card, or
   // the card holds the cold parse's pending marker but its child has ticked
@@ -291,10 +236,15 @@ export function useAgentCallModel(
       isAsyncLaunchAckText(part.output)) ||
     (backgroundLifecycle !== null &&
       backgroundLifecycle.status == null &&
-      (grokProgress !== null || runningBackgroundAgents.has(part.toolCallId)))
+      (agentProgress !== null || runningBackgroundAgents.has(part.toolCallId)))
   const backgroundSettled = backgroundLifecycle?.status != null
+  const backgroundStopped = STOPPED_STATUSES.has(
+    backgroundLifecycle?.status ?? ""
+  )
   const backgroundFailed =
-    backgroundSettled && backgroundLifecycle?.status !== "completed"
+    backgroundSettled &&
+    !backgroundStopped &&
+    backgroundLifecycle?.status !== "completed"
 
   // The child's timeline: the live transcript while it is attached (it stays
   // attached at settle), the parsed `agent_stats.timeline` once history
@@ -434,7 +384,7 @@ export function useAgentCallModel(
   }, [subagentType, description, t])
 
   const statusLabel = backgroundLifecycle
-    ? backgroundFailed
+    ? backgroundFailed || backgroundStopped
       ? tBg("cardFinishedWithStatus", {
           status: backgroundLifecycle.status ?? "",
         })
@@ -467,23 +417,47 @@ export function useAgentCallModel(
                 : tTool("status.outputError")
 
   const agentStats = part.agentStats ?? null
+  // The sub-agent's steps, by the index the timeline's markers use: the
+  // parts its items adapted to (each with its own id and state, its edits,
+  // approval, exit code and notices), else rebuilt from the recorded calls.
+  const childCallParts = useMemo<AdaptedContentPart[][]>(
+    () =>
+      part.agentChildParts ??
+      adaptToolCalls(agentStats?.tool_calls ?? [], part.toolCallId).map(
+        (call) => [call]
+      ),
+    [part.agentChildParts, agentStats?.tool_calls, part.toolCallId]
+  )
   const adaptedToolCalls = useMemo(
-    () => adaptToolCalls(agentStats?.tool_calls ?? [], part.toolCallId),
-    [agentStats?.tool_calls, part.toolCallId]
+    () =>
+      childCallParts.flatMap((parts) =>
+        parts.filter(
+          (child): child is AdaptedToolCallPart => child.type === "tool-call"
+        )
+      ),
+    [childCallParts]
   )
 
-  // The child's own session, when it has one (grok, codex). Available live —
-  // from the spawn notification's meta / id — as well as in history, so a
-  // running child can be watched while it works instead of only after it
-  // reports back.
+  // The child's own session, when it has one (grok, codex, antigravity).
+  // Available live as well as in history, so a running child can be watched
+  // while it works instead of only after it reports back.
+  const thread = useTurnAgent()
+  const threadAgentType = thread.agentType
   const childSession = useMemo(
     () =>
-      parseChildSessionId(
+      childSessionOf(
         part.meta,
         agentStats?.child_session_id,
-        isCodexSubagent ? agentId : null
+        isCodexSubagent ? agentId : null,
+        threadAgentType
       ),
-    [part.meta, agentStats?.child_session_id, isCodexSubagent, agentId]
+    [
+      part.meta,
+      agentStats?.child_session_id,
+      isCodexSubagent,
+      agentId,
+      threadAgentType,
+    ]
   )
   // 正文：子任务自己的正文/思考/工具调用，按到达顺序。single 派发会把唯一的
   // 那一条直接铺开，parallel / chain 每条各一张 Agent 卡片（见 lib/pi-subagent）。
@@ -499,28 +473,27 @@ export function useAgentCallModel(
   )
   const viewerHost = useSessionViewerHost()
   const [sessionOpen, setSessionOpen] = useState(false)
-  const grokProgressLine = useMemo(() => {
-    if (!grokProgress) return null
+  const [sessionInstance, setSessionInstance] = useState<AgentInstanceId>()
+  const progressLine = useMemo(() => {
+    if (!agentProgress) return null
     const pieces: string[] = []
-    if (grokProgress.toolCallCount != null) {
-      pieces.push(
-        t("agentProgressTools", { count: grokProgress.toolCallCount })
-      )
+    if (agentProgress.tool_calls != null) {
+      pieces.push(t("agentProgressTools", { count: agentProgress.tool_calls }))
     }
-    if (grokProgress.turnCount != null) {
-      pieces.push(t("agentProgressTurns", { count: grokProgress.turnCount }))
+    if (agentProgress.turns != null) {
+      pieces.push(t("agentProgressTurns", { count: agentProgress.turns }))
     }
-    const took = elapsedLabel(grokProgress.durationMs)
+    const took = elapsedLabel(agentProgress.duration_ms)
     if (took) pieces.push(took)
-    if (grokProgress.contextUsagePct != null) {
+    if (agentProgress.context_percent != null) {
       pieces.push(
         t("agentProgressContext", {
-          pct: Math.round(grokProgress.contextUsagePct),
+          pct: Math.round(agentProgress.context_percent),
         })
       )
     }
     return pieces.length > 0 ? pieces.join(" · ") : null
-  }, [grokProgress, t, elapsedLabel])
+  }, [agentProgress, t, elapsedLabel])
 
   const durationSuffix = elapsedLabel(
     agentStats?.total_duration_ms || taskOutcome?.durationMs
@@ -532,28 +505,37 @@ export function useAgentCallModel(
   // to expand. Same handler as the body version it replaces.
   const openChildSession = useMemo(() => {
     if (!childSession) return null
-    return () =>
+    return () => {
+      const { sessionId, agentType } = childSession
+      const instance = childAccountOf(thread, part.toolCallId, agentType)
       // Preferred: the transcript-level host, which survives this card
       // scrolling out of the virtual list. Falls back to owning the drawer here
       // when there is no host (this part also renders inside the grok child
       // transcript, which is not virtualized).
-      viewerHost
-        ? viewerHost.open({
-            kind: "agentSession",
-            sessionId: childSession.sessionId,
-            agentType: childSession.agentType,
-            subagentType,
-            description,
-            // Keep re-reading the child's transcript from disk while its launch
-            // call is unsettled or the background child is still out. A snapshot
-            // once handed over — see the note on `AgentSessionRequest.live`.
-            // 发起调用已经结束但子线程状态未知时，子会话抽屉自己的跟随策略会
-            // 在转录变化时继续读取，并在一段时间无变化后停止。
-            live: isRunning || isLiveBackgroundLaunch,
-          })
-        : setSessionOpen(true)
+      if (viewerHost) {
+        viewerHost.open({
+          kind: "agentSession",
+          sessionId,
+          agentType,
+          instance,
+          subagentType,
+          description,
+          // Keep re-reading the child's transcript from disk while its launch
+          // call is unsettled or the background child is still out. A snapshot
+          // once handed over — see the note on `AgentSessionRequest.live`.
+          // 发起调用已经结束但子线程状态未知时，子会话抽屉自己的跟随策略会
+          // 在转录变化时继续读取，并在一段时间无变化后停止。
+          live: isRunning || isLiveBackgroundLaunch,
+        })
+        return
+      }
+      setSessionInstance(instance)
+      setSessionOpen(true)
+    }
   }, [
     childSession,
+    thread,
+    part.toolCallId,
     viewerHost,
     subagentType,
     description,
@@ -593,6 +575,7 @@ export function useAgentCallModel(
     isLiveBackgroundLaunch,
     backgroundSettled,
     backgroundFailed,
+    backgroundStopped,
     transcript,
     hasTimeline,
     subagentType,
@@ -606,16 +589,17 @@ export function useAgentCallModel(
     title,
     statusLabel,
     agentStats,
+    childCallParts,
     adaptedToolCalls,
     piSubagent,
     piSubagentParts,
     piSummary,
-    grokProgress,
     childSession,
     viewerHost,
     sessionOpen,
     setSessionOpen,
-    grokProgressLine,
+    sessionInstance,
+    progressLine,
     durationSuffix,
     openChildSession,
     openTimeline,
@@ -629,23 +613,41 @@ export type AgentCallModel = ReturnType<typeof useAgentCallModel>
  * 时用实时/历史转录（正文、思考、按序号取到的工具调用）；否则只有它的工具调用。
  * Agent 卡片的嵌套时间线和实时查看抽屉共用这一份。
  */
+/** Whether `report` is what the sub-agent said in `message`, or that below a
+ *  note on how it ended. Blanks at the ends of lines may have been lost on
+ *  the way back. */
+function isReportOf(report: string, message: string): boolean {
+  const [whole, said] = [report, message].map((text) =>
+    text
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n")
+      .trim()
+  )
+  return said !== "" && (whole === said || whole.endsWith(`\n${said}`))
+}
+
 export function agentChildParts(
   m: Pick<
     AgentCallModel,
     | "piSubagentParts"
     | "hasTimeline"
     | "transcript"
-    | "adaptedToolCalls"
+    | "childCallParts"
     | "isRunning"
-  >
+  > & { report?: string | null }
 ): AdaptedContentPart[] {
   if (m.piSubagentParts.length > 0) return m.piSubagentParts
   const parts: AdaptedContentPart[] = []
   if (m.hasTimeline) {
+    const last = m.transcript[m.transcript.length - 1]
+    const reported =
+      !!m.report && last.type === "text" && isReportOf(m.report, last.text)
     m.transcript.forEach((entry, at) => {
+      if (reported && entry === last) return
       if (entry.type === "tool_call") {
-        const call = m.adaptedToolCalls[entry.childIndex]
-        if (call) parts.push(call)
+        const call = m.childCallParts[entry.childIndex]
+        if (call) parts.push(...call)
       } else if (entry.type === "thinking") {
         if (entry.text.trim()) {
           parts.push({
@@ -659,7 +661,7 @@ export function agentChildParts(
       }
     })
   } else {
-    parts.push(...m.adaptedToolCalls)
+    for (const call of m.childCallParts) parts.push(...call)
   }
   return parts
 }

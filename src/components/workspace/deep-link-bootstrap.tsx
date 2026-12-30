@@ -13,7 +13,10 @@ import type { AgentType } from "@/lib/types"
 
 /**
  * Handles `/workspace?folderId=X&conversationId=Y&agent=Z` URLs. Runs once,
- * after the workspace has loaded everything the link is checked against.
+ * after the workspace has loaded everything the link is checked against. Only
+ * the conversation has to be right: it may have been moved to another folder,
+ * or gone on with another agent, since the link was made, and it opens as it
+ * is now.
  *
  * On Windows and Linux this is also where a cold-start `codeg://session/<id>`
  * arrives: the URL comes in on argv, so the backend can resolve it and point
@@ -55,7 +58,6 @@ export function DeepLinkBootstrap() {
     const params = new URLSearchParams(window.location.search)
     const rawFolderId = params.get("folderId")
     const rawConversationId = params.get("conversationId")
-    const rawAgent = params.get("agent") as AgentType | null
 
     if (!rawFolderId && !rawConversationId) return
 
@@ -81,7 +83,6 @@ export function DeepLinkBootstrap() {
         const conversationId = rawConversationId
           ? Number(rawConversationId)
           : null
-        let agent = rawAgent
         // 远程卡片只传远端会话 ID；这里的 store 已由远程窗口传输加载，
         // 只能从该远端会话解析项目和智能体，不查询本机同号会话。
         if (params.has("remoteConnectionId") && conversationId != null) {
@@ -92,22 +93,27 @@ export function DeepLinkBootstrap() {
             )
           if (remote) {
             folderId = remote.folder_id
-            agent = remote.agent_type
           }
         }
         if (folderId == null || !Number.isFinite(folderId)) return
         if (conversationId == null || !Number.isFinite(conversationId)) return
-        if (!agent) return
+        // 远程卡片只传远端会话 ID；远端连接身份由 URL 参数携带，智能体
+        // 以解析到的远端会话行为准（它可能与卡片生成时的 `agent` 不同）。
+        // 普通链接只需会话存在：会话可能已换项目或换智能体，按当前行打开。
+        const findRow = () =>
+          useAppWorkspaceStore
+            .getState()
+            .conversations.find((c) => c.id === conversationId)
 
         // Read at run time: this effect fires once when hydration completes,
         // and getState() sees exactly the lists as of that moment.
         const { folders, addFolderToWorkspaceById } =
           useAppWorkspaceStore.getState()
 
-        let folder = folders.find((f) => f.id === folderId)
-        if (!folder) {
+        const home = findRow()?.folder_id ?? folderId
+        if (!folders.some((f) => f.id === home)) {
           try {
-            folder = await addFolderToWorkspaceById(folderId)
+            await addFolderToWorkspaceById(home)
           } catch (err) {
             console.error("[DeepLinkBootstrap] open folder failed:", err)
             toast.error("Unable to open linked folder")
@@ -117,21 +123,13 @@ export function DeepLinkBootstrap() {
 
         // Re-read after the await: opening a folder refreshes the workspace,
         // and a snapshot taken before it is stale by definition.
-        const hasConv = useAppWorkspaceStore
-          .getState()
-          .conversations.some(
-            (c) =>
-              c.id === conversationId &&
-              c.folder_id === folderId &&
-              c.agent_type === agent
-          )
-        if (!hasConv) {
+        const row = findRow()
+        if (!row) {
           toast.error("Linked conversation not found")
           return
         }
-
         openConversations?.()
-        openTab(folderId, conversationId, agent, true)
+        openTab(row.folder_id, conversationId, row.agent_type, true)
       } finally {
         clearUrl()
       }

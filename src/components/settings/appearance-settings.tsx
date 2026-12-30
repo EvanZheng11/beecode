@@ -58,6 +58,7 @@ import {
 import { PetManagerSection } from "./pet-manager-section"
 import { FontSettingsSection } from "./font-settings-section"
 import { useMobileUi } from "@/contexts/mobile-ui-context"
+import { ThemeDecorOptions } from "./theme-decor-options"
 import { WorkspaceBackgroundSection } from "./workspace-background-section"
 import { IslandGapSection } from "./island-gap-section"
 import { CustomStyleSection } from "./custom-style-section"
@@ -393,6 +394,9 @@ export function AppearanceSettings() {
           </div>
 
           <ExtensionThemeOptions choices={extensionThemes} />
+          {/* Not on the phone: a theme's scene lies behind the desktop
+              workspace's islands. */}
+          {mobileUi ? null : <ThemeDecorOptions />}
 
           <p className="text-2xs text-muted-foreground">
             {t("themeColor.current", {

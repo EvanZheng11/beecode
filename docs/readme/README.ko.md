@@ -1,5 +1,7 @@
 # BeeCode
 
+Codeg는 Claude Code, Codex, Pi, OpenCode, ZCode를 각자의 프로그램으로 직접 실행하고 나머지 에이전트와는 [Agent Client Protocol](https://agentclientprotocol.com)로 통신하므로, 에이전트마다 같은 구조화된 인터페이스를 갖습니다. 스물한 개가 기본 내장되어 있으며, 그중 대부분은 Codeg가 대신 설치하고, 버전을 고정하고, 업데이트합니다.
+
 [MiniMax Code](../agents/minimax-code.md), [ZCode](../agents/zcode.md) 스킬 패키지 관리와 스킬 일괄 가져오기도 지원합니다.
 
 [BeeCode 다운로드](https://github.com/EvanZheng11/beecode/releases/latest) · [서버 설치](https://github.com/EvanZheng11/beecode/blob/main/install.sh)

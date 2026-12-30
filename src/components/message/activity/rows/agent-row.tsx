@@ -52,12 +52,15 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
   const { renderNested } = useActivityRender()
   const m = useAgentCallModel(step.part)
   const live = m.isRunning || m.isLiveBackgroundLaunch || m.outcomeBackground
-  const failed = m.isError || m.backgroundFailed || m.outcomeError != null
-  // A codex native sub-agent's card settles when codex acknowledges the
-  // launch, not when the child ends; how it ended arrives (if ever) as a
-  // separate state. An interrupted one is drawn as interrupted.
-  const codexInterrupted =
-    m.isCodexSubagent && m.codexSubagentState === "interrupted"
+  // One the user stopped didn't fail. (A codex launch's card settles when
+  // codex acknowledges it, not when the child ends; how that ended arrives, if
+  // ever, as a separate state.)
+  const stopped =
+    step.part.itemStatus === "cancelled" ||
+    m.backgroundStopped ||
+    (m.isCodexSubagent && m.codexSubagentState === "interrupted")
+  const failed =
+    !stopped && (m.isError || m.backgroundFailed || m.outcomeError != null)
   // …and until codex says, the panel explains why the outcome is unknown.
   const launchCaveat =
     m.isCodexSubagent && !m.isRunning && m.codexSubagentState === null
@@ -65,7 +68,7 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
     ? "running"
     : failed
       ? "failed"
-      : codexInterrupted
+      : stopped
         ? "cancelled"
         : "succeeded"
   const [open, setOpen] = useDisclosure(step.key, {
@@ -79,8 +82,24 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
       ? formatClock(elapsed)
       : null
 
+  // A background launch's lifecycle marker stands for its output: the result
+  // it settled with, or none — never the marker itself, which is what
+  // `part.output` holds then. A settle may carry no result at all (OpenCode's,
+  // for a sub-agent that ended without writing a reply).
+  const output = m.backgroundLifecycle
+    ? m.backgroundLifecycle.result
+    : ((m.taskOutcome || m.isLiveBackgroundLaunch ? null : step.part.output) ??
+      null)
+  // The report a finished sub-agent left, though its call failed.
+  const recovered =
+    m.isError && m.agentStats?.status === "completed"
+      ? (m.agentStats.recovered_result ?? null)
+      : null
+  const report = m.isError ? recovered : output
+
   // The sub-agent's own steps, as a timeline: its transcript in arrival order
-  // when there is prose to interleave, else its tool calls alone.
+  // when there is prose to interleave, else its tool calls alone. The message
+  // it ended on is mostly its report, which the panel shows below the steps.
   const childModel = useMemo(() => {
     // pi 原生 subagent：正文就是它的子任务记录（single 派发直接铺开，parallel /
     // chain 每条一张卡片）。和 transcript 一样交给 `buildActivity` 画，嵌套的
@@ -89,8 +108,9 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
       piSubagentParts: m.piSubagentParts,
       hasTimeline: m.hasTimeline,
       transcript: m.transcript,
-      adaptedToolCalls: m.adaptedToolCalls,
+      childCallParts: m.childCallParts,
       isRunning: m.isRunning,
+      report,
     })
     return parts.length > 0
       ? buildActivity(parts, { isStreaming: m.isRunning, keepAnswer: true })
@@ -99,8 +119,9 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
     m.piSubagentParts,
     m.hasTimeline,
     m.transcript,
-    m.adaptedToolCalls,
+    m.childCallParts,
     m.isRunning,
+    report,
   ])
 
   // Its finished steps, one segment each, from the calls it recorded.
@@ -126,16 +147,8 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
     [m.adaptedToolCalls]
   )
 
-  // Pi 结果已在子任务时间线展示；后台生命周期只展示结果，不回退到标记文本。
-  const output = m.piSubagent
-    ? null
-    : m.backgroundLifecycle
-      ? m.backgroundLifecycle.result
-      : ((m.taskOutcome || m.isLiveBackgroundLaunch
-          ? null
-          : step.part.output) ?? null)
   const latest = live
-    ? (m.grokProgressLine ??
+    ? (m.progressLine ??
       (m.hasTimeline
         ? previewLine(
             [...m.transcript].reverse().find((e) => e.type !== "tool_call")
@@ -144,12 +157,16 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
           )
         : null))
     : null
+  // What it said last is its result when nothing else brought one back
+  // (codex's sub-agents answer their parent in a message of their own).
+  const lastEntry = m.transcript[m.transcript.length - 1]
+  const lastWords = lastEntry?.type === "text" ? lastEntry.text : null
   const summaryLine = live
     ? latest
-    : failed
+    : failed || stopped
       ? null
       : previewLine(
-          m.piSummary ?? output ?? m.backgroundLifecycle?.summary,
+          m.piSummary ?? output ?? m.backgroundLifecycle?.summary ?? lastWords,
           RESULT_PREVIEW_CHARS
         )
   const prompt = m.prompt?.trim() || null
@@ -179,6 +196,7 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
           !!childModel ||
           !!output ||
           failed ||
+          (m.isError && !!step.part.errorText) ||
           launchCaveat ||
           !!m.backgroundLifecycle
         }
@@ -200,12 +218,12 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
             ) : clock ? (
               <span aria-hidden="true">{clock}</span>
             ) : null
+          ) : stopped ? (
+            <StatusFigure status="cancelled" />
           ) : m.isCodexSubagent ? (
             // Never a quiet "done" for a launch codex has not reported on.
             m.codexSubagentState === "completed" ? (
               tActivity("metric.done")
-            ) : codexInterrupted ? (
-              <StatusFigure status="cancelled" />
             ) : (
               tActivity("metric.outcomeUnknown")
             )
@@ -277,17 +295,13 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
                 </pre>
               </DetailBox>
             ) : null}
-            {m.isError &&
-            m.agentStats?.status === "completed" &&
-            m.agentStats.recovered_result ? (
+            {recovered ? (
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">
                   {t("agentRecoveredNote")}
                 </p>
                 <div className="prose prose-sm dark:prose-invert max-w-none text-sm">
-                  <MessageResponse>
-                    {m.agentStats.recovered_result}
-                  </MessageResponse>
+                  <MessageResponse>{recovered}</MessageResponse>
                 </div>
               </div>
             ) : null}
@@ -370,6 +384,7 @@ export const AgentRow = memo(function AgentRow({ step }: { step: ToolStep }) {
           onOpenChange={m.setSessionOpen}
           sessionId={m.childSession.sessionId}
           agentType={m.childSession.agentType}
+          instance={m.sessionInstance}
           subagentType={m.subagentType}
           description={m.description}
           live={m.isRunning || m.isLiveBackgroundLaunch}

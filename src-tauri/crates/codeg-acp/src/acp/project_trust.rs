@@ -157,6 +157,17 @@ fn env_value(env: &BTreeMap<String, String>, key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// 视图可能在首次授权前创建。启动和审批都直接指向原档案的信任文件。
+pub(crate) fn gemini_trust_file(env: &BTreeMap<String, String>, cwd: &Path) -> PathBuf {
+    if let Some(path) = env_value(env, "GEMINI_CLI_TRUSTED_FOLDERS_PATH") {
+        return cwd.join(path);
+    }
+    let home = env_value(env, "GEMINI_CLI_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config::pi_child_home(env));
+    cwd.join(home).join(".gemini/trustedFolders.json")
+}
+
 fn inspect_target(
     agent: AgentType,
     cwd: &Path,
@@ -173,13 +184,7 @@ fn inspect_target(
             trust_file: config::pi_agent_dir_in_workspace(env, &cwd).join("trust.json").to_string_lossy().into_owned(),
         }),
         AgentType::Gemini => {
-            let home = env_value(env, "GEMINI_CLI_HOME")
-                .map(PathBuf::from).unwrap_or_else(|| config::pi_child_home(env));
-            let home = if home.is_absolute() { home } else { cwd.join(home) };
-            // 与 Gemini 0.60 原生 Storage.getTrustedFoldersPath 一致：覆盖变量优先，否则 home/.gemini。
-            let trust_file = env_value(env, "GEMINI_CLI_TRUSTED_FOLDERS_PATH")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".gemini/trustedFolders.json"));
+            let trust_file = gemini_trust_file(env, &cwd);
             let mut resources = Vec::new();
             // Gemini 可读取目录链上的项目设置/指令，展示实际存在的资源。
             for parent in cwd.ancestors() {
@@ -304,6 +309,29 @@ impl ProjectTrustBroker {
             })
             .unwrap_or(false);
         Ok(verdict != Some(true) || !acknowledged)
+    }
+
+    pub(crate) async fn request_for_launch(
+        &self,
+        agent: AgentType,
+        mut env: BTreeMap<String, String>,
+        launch_cwd: &Path,
+        cwd: &Path,
+        emitter: &EventEmitter,
+    ) -> Result<Option<bool>, AcpError> {
+        // 授权范围是申请目录，档案路径始终相对于调用进程的启动目录。
+        if agent == AgentType::Pi {
+            let profile = config::pi_agent_dir_in_workspace(&env, launch_cwd);
+            env.insert("PI_CODING_AGENT_DIR".into(), profile.to_string_lossy().into_owned());
+        } else if agent == AgentType::Gemini {
+            let file = gemini_trust_file(&env, launch_cwd);
+            env.insert("GEMINI_CLI_TRUSTED_FOLDERS_PATH".into(), file.to_string_lossy().into_owned());
+        }
+        let verdict = self.native_refusal_or_unneeded(agent, cwd, &env)?;
+        if verdict == Some(true) {
+            self.before_launch(agent, cwd, &env, emitter).await?;
+        }
+        Ok(verdict)
     }
 
     /// 运行中申请前的原生状态：`Some(false)` 原生已拒绝，`None` 无项目资源无需信任。
@@ -614,7 +642,7 @@ async fn runtime_env(
     let setting = crate::db::service::agent_setting_service::get_by_agent_type(&db.conn, agent)
         .await
         .map_err(|e| AcpError::protocol(format!("读取智能体环境失败：{e}")))?;
-    let local = config::load_agent_local_config_json(agent);
+    let local = config::load_agent_local_config_json(agent, &config::setting_env_overlay(setting.as_ref()));
     Ok(config::build_runtime_env_from_setting(
         agent,
         setting.as_ref(),
@@ -898,6 +926,180 @@ mod tests {
         );
         assert!(f.broker.needs_approval(&second).unwrap());
         assert!(!f._tmp.path().join(".pi/agent/trust.json").exists());
+    }
+
+    #[tokio::test]
+    async fn running_project_trust_uses_only_the_calling_instances_store() {
+        use codeg_protocol::agent::AgentInstanceId;
+        use crate::db::service::{
+            agent_instance_service::{self, NewInstance},
+            agent_setting_service::{self, AgentDefaultInput},
+        };
+
+        for (agent, home_var, filename, native_denial) in [
+            (
+                AgentType::Pi,
+                "PI_CODING_AGENT_DIR",
+                "trust.json",
+                serde_json::json!(false),
+            ),
+            (
+                AgentType::Gemini,
+                "GEMINI_CLI_HOME",
+                ".gemini/trustedFolders.json",
+                serde_json::json!("DO_NOT_TRUST"),
+            ),
+        ] {
+            let f = Fixture::new(Duration::from_secs(5));
+            let data_dir = f._tmp.path();
+            let db = crate::db::test_helpers::fresh_in_memory_db().await;
+            let default_home = data_dir.join("default-account");
+            let caller_home = data_dir.join("calling-account");
+            let default_file = default_home.join(filename);
+            let caller_file = caller_home.join(filename);
+            let env_for = |home: &Path, file: &Path| {
+                let mut env =
+                    BTreeMap::from([(home_var.to_owned(), home.to_string_lossy().into_owned())]);
+                if agent == AgentType::Gemini {
+                    env.extend([
+                        (
+                            "GEMINI_CLI_TRUSTED_FOLDERS_PATH".into(),
+                            file.to_string_lossy().into_owned(),
+                        ),
+                        ("GEMINI_RESTRICTED_MODE".into(), "false".into()),
+                        ("GEMINI_CLI_TRUST_WORKSPACE".into(), "true".into()),
+                    ]);
+                }
+                env
+            };
+            agent_setting_service::ensure_defaults(
+                &db.conn,
+                &[AgentDefaultInput {
+                    agent_type: agent,
+                    registry_id: agent.as_wire().into_owned(),
+                    default_sort_order: 0,
+                }],
+            )
+            .await
+            .unwrap();
+            let default_env = env_for(&default_home, &default_file);
+            agent_setting_service::update_preferences(
+                &db.conn,
+                agent,
+                true,
+                Some(serde_json::to_string(&default_env).unwrap()),
+            )
+            .await
+            .unwrap();
+            agent_instance_service::create(
+                &db.conn,
+                NewInstance {
+                    home_dir: Some(caller_home.to_string_lossy().into_owned()),
+                    env: env_for(&caller_home, &caller_file),
+                    ..NewInstance::login(agent, "calling-account")
+                },
+            )
+            .await
+            .unwrap();
+            let instance = AgentInstanceId::new(agent, "calling-account").unwrap();
+            let launch = config::resolve_launch_for_instance(
+                &db, &instance, crate::agents::resolver::LaunchCommand::default(),
+                None, data_dir, false,
+            ).await.unwrap();
+            let default_target = inspect_target(agent, &f.cwd, &default_env).unwrap();
+            let mut denial = serde_json::Map::new();
+            denial.insert(default_target.workspace.clone(), native_denial);
+            write_object(&default_file, &denial).unwrap();
+            let before = std::fs::read(&default_file).unwrap();
+
+            // 默认实例的原生拒绝不得拦住发起申请的独立实例。
+            let emitter = EventEmitter::Noop;
+            let (result, target) = tokio::join!(
+                f.broker
+                    .request_for_launch(agent, config::launch_env_map(&launch), data_dir, &f.cwd, &emitter),
+                async {
+                    let request = f.request().await;
+                    let target = request.targets.into_iter().next().unwrap();
+                    assert_eq!(Path::new(&target.trust_file), caller_file);
+                    f.broker.resolve(request.request_id, true).await.unwrap();
+                    target
+                }
+            );
+            assert_eq!(result.unwrap(), Some(true));
+            assert_eq!(decision(&target).unwrap(), Some(true));
+            assert_eq!(std::fs::read(&default_file).unwrap(), before);
+            assert_eq!(decision(&default_target).unwrap(), Some(false));
+        }
+    }
+
+    #[tokio::test]
+    async fn running_project_trust_anchors_relative_profiles_at_launch() {
+        for (agent, key, value, file) in [
+            (AgentType::Pi, "PI_CODING_AGENT_DIR", "profile", "profile/trust.json"),
+            (AgentType::Gemini, "GEMINI_CLI_TRUSTED_FOLDERS_PATH", "profile/trust.json", "profile/trust.json"),
+            (AgentType::Gemini, "GEMINI_CLI_HOME", "profile", "profile/.gemini/trustedFolders.json"),
+        ] {
+            let f = Fixture::new(Duration::from_secs(5));
+            let launch = f._tmp.path().join("launch");
+            std::fs::create_dir_all(&launch).unwrap();
+            let mut env = f.env.clone();
+            env.insert("GEMINI_CLI_TRUSTED_FOLDERS_PATH".into(), String::new());
+            env.insert(key.into(), value.into());
+            let emitter = EventEmitter::Noop;
+            let (result, ()) = tokio::join!(
+                f.broker.request_for_launch(agent, env, &launch, &f.cwd, &emitter),
+                async {
+                    let request = f.request().await;
+                    assert_eq!(Path::new(&request.targets[0].trust_file), launch.join(file));
+                    assert_eq!(Path::new(&request.targets[0].workspace), canonical_dir(&f.cwd).unwrap());
+                    f.broker.resolve(request.request_id, true).await.unwrap();
+                }
+            );
+            assert_eq!(result.unwrap(), Some(true));
+            assert!(launch.join(file).is_file());
+            assert!(!f.cwd.join(file).exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn running_project_trust_gemini_view_sees_first_grant() {
+        use crate::acp::dialect::{dialect_for, Launch, LaunchChannel};
+        let f = Fixture::new(Duration::from_secs(5));
+        let launch_dir = f._tmp.path().join("launch");
+        let view = f._tmp.path().join("view");
+        std::fs::create_dir_all(&launch_dir).unwrap();
+        std::fs::create_dir_all(&view).unwrap();
+        let mut env = f.env.clone();
+        env.insert("GEMINI_CLI_HOME".into(), "profile".into());
+        env.insert("GEMINI_CLI_TRUSTED_FOLDERS_PATH".into(), String::new());
+        env.insert(crate::agents::home_view::LAUNCH_KEY.into(), view.to_string_lossy().into_owned());
+        let mut child: Vec<_> = env.clone().into_iter().collect();
+        let launch = Launch {
+            agent: AgentType::Gemini,
+            family: AgentType::Gemini,
+            channel: LaunchChannel::Npx,
+            knob_env: &env,
+            runtime_env: &env,
+            cwd: &launch_dir,
+        };
+        assert!(dialect_for(AgentType::Gemini).launch_env(&launch, &mut child));
+        let child: BTreeMap<_, _> = child.into_iter().collect();
+        let file = Path::new(&child["GEMINI_CLI_TRUSTED_FOLDERS_PATH"]);
+        assert_eq!(file, launch_dir.join("profile/.gemini/trustedFolders.json"));
+        assert!(!file.exists());
+        let emitter = EventEmitter::Noop;
+        let (result, ()) = tokio::join!(
+            f.broker.request_for_launch(AgentType::Gemini, env, &launch_dir, &f.cwd, &emitter),
+            async {
+                let request = f.request().await;
+                assert_eq!(Path::new(&request.targets[0].trust_file), file);
+                f.broker.resolve(request.request_id, true).await.unwrap();
+            }
+        );
+        assert_eq!(result.unwrap(), Some(true));
+        let target = inspect_target(AgentType::Gemini, &f.cwd, &child).unwrap();
+        assert_eq!(decision(&target).unwrap(), Some(true));
+        assert!(!view.join(".gemini/trustedFolders.json").exists());
     }
 
     #[tokio::test]

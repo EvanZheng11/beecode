@@ -1,5 +1,7 @@
 # BeeCode
 
+BeeCode führt Claude Code, Codex, Pi, OpenCode und ZCode über ihre eigenen Programme aus und spricht mit allen anderen Agenten über das [Agent Client Protocol](https://agentclientprotocol.com), sodass jeder dieselbe strukturierte Oberfläche bekommt. Einundzwanzig sind eingebaut, und die meisten davon installiert, fixiert und aktualisiert BeeCode für dich.
+
 BeeCode unterstützt auch [MiniMax Code](../agents/minimax-code.md) und die Verwaltung von [ZCode](../agents/zcode.md)-Skill-Paketen sowie den gesammelten Import von Skills.
 
 [BeeCode herunterladen](https://github.com/EvanZheng11/beecode/releases/latest) · [Server installieren](https://github.com/EvanZheng11/beecode/blob/main/install.sh)

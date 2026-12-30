@@ -32,6 +32,7 @@ import {
 import { useTabStore } from "@/contexts/tab-context"
 import type { BrowserWorkspaceTab } from "@/contexts/workspace-context"
 import { useIsMac } from "@/hooks/use-is-mac"
+import { toErrorMessage } from "@/lib/app-error"
 import {
   browserPageCapture,
   browserPageConsole,
@@ -217,7 +218,7 @@ export function BrowserSendToChatControl({
 
   const failed = useCallback(
     (error: unknown) => {
-      toast.error(t("failed"), { description: String(error) })
+      toast.error(t("failed"), { description: toErrorMessage(error) })
     },
     [t]
   )

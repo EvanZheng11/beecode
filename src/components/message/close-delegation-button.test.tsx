@@ -27,6 +27,7 @@ const model: DelegationCardModel = {
   task: "Review",
   taskId: "task-historical",
   status: "running",
+  pausedUntil: null,
   errorCode: undefined,
   childConversationId: 20,
   childConnectionId: null,
@@ -55,7 +56,7 @@ it("records the server's result for a historical task and refreshes its parent",
   expect(screen.getByRole("alertdialog")).toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: "End subtask" }))
   await waitFor(() =>
-    expect(refetchDetail).toHaveBeenCalledWith(-10, { preserveLive: true })
+    expect(refetchDetail).toHaveBeenCalledWith(-10)
   )
   expect(closeLocalDelegation).toHaveBeenCalledExactlyOnceWith({
     parent_conversation_id: 10,

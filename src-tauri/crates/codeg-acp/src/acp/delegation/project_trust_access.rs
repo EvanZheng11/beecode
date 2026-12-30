@@ -1,13 +1,14 @@
 //! 运行中的 MCP 调用只为调用者自身申请目录信任，不能选其他智能体或直接授权。
 use super::listener::ParentSessionLookup;
-use crate::{acp::manager::ConnectionManager, db::AppDatabase};
+use crate::{
+    acp::{connection::session_host, manager::ConnectionManager, project_trust},
+    models::agent::AgentType,
+};
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 pub struct ProjectTrustParentLookup {
     pub manager: Arc<ConnectionManager>,
-    pub db: AppDatabase,
-    pub data_dir: PathBuf,
 }
 
 #[async_trait::async_trait]
@@ -19,43 +20,23 @@ impl ParentSessionLookup for ProjectTrustParentLookup {
     }
 
     async fn request_project_trust(&self, connection_id: &str, workspace: &str) -> Value {
-        let Some((state, emitter)) = self.manager.get_state_and_emitter(connection_id).await else {
+        let Some((_, emitter)) = self.manager.get_state_and_emitter(connection_id).await else {
             return json!({"approved": false, "message": "调用者会话已结束"});
         };
-        let (agent, session_id) = {
-            let snapshot = state.read().await;
-            (snapshot.agent_type, snapshot.external_id.clone())
+        let Some(host) = session_host::of(connection_id) else {
+            return json!({"approved": false, "message": "调用者会话已结束"});
         };
+        if host.has_ended() || host.is_moving() {
+            return json!({"approved": false, "message": "调用者会话已结束或正在切换"});
+        }
+        let (agent, env) = host.trust_launch();
         // Kimi 等尚无持久化原生信任存储，不能把“未适配”误报为“已批准”。
-        if !matches!(
-            agent,
-            crate::models::agent::AgentType::Pi | crate::models::agent::AgentType::Gemini
-        ) {
+        if !matches!(agent, AgentType::Pi | AgentType::Gemini) {
             return json!({"approved": false, "message": "此智能体尚无目录信任适配器，请使用其原生权限确认机制；未写入任何授权"});
         }
-        // 与当前会话相同的环境构造器，包含 session profile；不接受模型自选 profile。
-        let result = async {
-            let env = crate::commands::acp::build_session_runtime_env(
-                &self.db,
-                agent,
-                session_id.as_deref(),
-                &self.data_dir,
-            )
-            .await?;
-            let broker = crate::acp::project_trust::broker();
-            let cwd = PathBuf::from(workspace);
-            // 原生已拒绝或无需信任时如实返回，不能报告为“已批准”。
-            match broker.native_refusal_or_unneeded(agent, &cwd, &env)? {
-                Some(false) => return Ok(Some(false)),
-                None => return Ok(None),
-                Some(true) => {}
-            }
-            broker
-                .before_launch(agent, &cwd, &env, &emitter)
-                .await
-                .map(|_| Some(true))
-        }
-        .await;
+        let result = project_trust::broker()
+            .request_for_launch(agent, env, &host.launch_cwd, Path::new(workspace), &emitter)
+            .await;
         match result {
             Ok(Some(false)) => json!({
                 "approved": false,

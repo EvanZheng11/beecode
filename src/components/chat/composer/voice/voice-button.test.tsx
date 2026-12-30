@@ -272,7 +272,7 @@ describe("the first-use panel", () => {
     env.desktop = false
     await showSetup()
     expect(screen.getByText("On the server")).toBeInTheDocument()
-    expect(screen.getByText(/go to your Codeg server/)).toBeInTheDocument()
+    expect(screen.getByText(/go to your BeeCode server/)).toBeInTheDocument()
   })
 
   it("downloads, shows how far it is, and uses the model", async () => {

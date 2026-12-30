@@ -255,7 +255,7 @@ impl DelegationMetaWriter for ConnectionManagerMetaWriter {
         payload: serde_json::Value,
     ) {
         if !is_remote_delegation_event(event_name) {
-            tracing::warn!(
+            tracing::warn!(target: "codeg_lib::acp::delegation::meta_writer",
                 event_name,
                 parent_connection_id,
                 "[委托][远程] 未知事件名，丢弃"
@@ -547,7 +547,7 @@ pub fn build_remote_delegation_meta(
             }
             Err(error) => {
                 // 只会发生在 RemoteTaskInfo 无法序列化这种编译期就该发现的问题。
-                tracing::warn!("[委托][远程] 远程任务信息序列化失败: {error}");
+                tracing::warn!(target: "codeg_lib::acp::delegation::meta_writer", "[委托][远程] 远程任务信息序列化失败: {error}");
             }
         }
     }
@@ -692,6 +692,8 @@ mod tests {
         // resurrect the id.
         state.write().await.apply_event(&AcpEvent::TurnComplete {
             origin: Default::default(),
+            agents_at_work: false,
+            failure: None,
             session_id: "ext".into(),
             stop_reason: "end_turn".into(),
             agent_type: "claude_code".into(),
@@ -891,6 +893,8 @@ mod tests {
             )
             .await;
         state.write().await.apply_event(&AcpEvent::TurnComplete {
+            agents_at_work: false,
+            failure: None,
             origin: crate::acp::types::TurnCompletionOrigin::Prompt,
             session_id: "ext".into(),
             stop_reason: "end_turn".into(),
@@ -926,7 +930,7 @@ mod tests {
             Some("run-1")
         );
         // 既有约束不变：父工具调用仍然被 TurnComplete 清空，不会冒出幻影卡片。
-        assert!(snapshot.active_tool_calls.is_empty());
+        assert!(state.read().await.active_tool_calls.is_empty());
     }
 
     /// 未知事件名不落快照、不广播：这个通道只认三个远程事件。

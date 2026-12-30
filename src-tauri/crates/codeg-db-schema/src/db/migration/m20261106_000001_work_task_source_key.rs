@@ -183,7 +183,7 @@ mod tests {
         );
 
         // 模拟回填已落盘、但迁移版本尚未记账时退出；再次启动必须能继续，且不覆盖来源行。
-        conn.execute(Statement::from_sql_and_values(
+        conn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "DELETE FROM seaql_migrations WHERE version = ?",
             [super::Migration.name().into()],

@@ -198,7 +198,7 @@ fn cli_is_ours_to_replace(target: &Path) -> bool {
 
 // ─── staged-upgrade marker ────────────────────────────────────────────────
 //
-// A completed swap drops this marker next to the server binary. It does two
+// A completed swap drops this marker next to the server binary. It does three
 // jobs:
 //   1. Tells the supervisor that the *next* worker launch is the trial of a
 //      newly-swapped version (so it is put on probation and auto-rolled-back
@@ -207,8 +207,10 @@ fn cli_is_ours_to_replace(target: &Path) -> bool {
 //   2. Makes a second `perform_update` refuse before the first has been
 //      applied by a restart; re-swapping would overwrite the `.bak` with the
 //      already-new files and destroy rollback to the original version.
+//   3. Names the copy of the database this very upgrade made before it changed
+//      the database, on its second line: what a failed trial puts back.
 
-fn upgrade_marker_path() -> Option<PathBuf> {
+pub(crate) fn upgrade_marker_path() -> Option<PathBuf> {
     crate::update::runtime::self_exe()
         .parent()
         .map(|d| d.join(".codeg-upgrade-staged"))
@@ -225,22 +227,26 @@ pub fn upgrade_staged() -> bool {
 /// swap is not safely committed, so the caller must undo the swap rather than
 /// report success.
 fn mark_upgrade_staged() -> Result<(), AppCommandError> {
-    use std::io::Write;
-    let p = upgrade_marker_path()
+    let marker = upgrade_marker_path()
         .ok_or_else(|| AppCommandError::io_error("Cannot resolve upgrade marker path"))?;
+    write_upgrade_marker(&marker, "staged\n").map_err(AppCommandError::io)
+}
+
+fn write_upgrade_marker(p: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
     // Write to a temp file, fsync it, then atomically rename it into place.
     // A failed/partial write must never leave the *real* marker visible — a
     // stray marker would refuse every future update as "already staged" until
     // a restart consumed it.
-    let mut tmp = p.clone().into_os_string();
+    let mut tmp = p.to_path_buf().into_os_string();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     let _ = std::fs::remove_file(&tmp);
     let write = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(b"staged\n")?;
+        f.write_all(content.as_bytes())?;
         f.sync_all()?;
-        std::fs::rename(&tmp, &p)?;
+        std::fs::rename(&tmp, p)?;
         // fsync the directory so the marker's rename survives power loss — the
         // marker is what makes a return of success mean "durably staged".
         if let Some(parent) = p.parent() {
@@ -248,11 +254,38 @@ fn mark_upgrade_staged() -> Result<(), AppCommandError> {
         }
         Ok(())
     })();
-    if let Err(e) = write {
+    if write.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(AppCommandError::io(e));
     }
-    Ok(())
+    write
+}
+
+/// The upgrade on trial, if this is one, copied the database to `copy` and is
+/// about to change it. A copy that another program on the same data directory
+/// made, or an earlier upgrade, is never noted, and so never put back. If it
+/// can't be noted, the upgrade must fail before it changes anything.
+pub fn note_database_copy(copy: &Path) -> std::io::Result<()> {
+    match upgrade_marker_path() {
+        Some(marker) => note_copy_in(&marker, copy),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn note_copy_in(marker: &Path, copy: &Path) -> std::io::Result<()> {
+    if !marker.exists() {
+        return Ok(());
+    }
+    write_upgrade_marker(marker, &format!("staged\n{}\n", copy.display()))
+}
+
+/// What [`note_database_copy`] noted for the upgrade that is on trial.
+pub fn noted_database_copy() -> Option<PathBuf> {
+    copy_noted_in(&upgrade_marker_path()?)
+}
+
+pub(crate) fn copy_noted_in(marker: &Path) -> Option<PathBuf> {
+    let marker = std::fs::read_to_string(marker).ok()?;
+    marker.lines().nth(1).map(PathBuf::from)
 }
 
 /// Consume the staged-upgrade marker, returning whether it was present.
@@ -2392,8 +2425,8 @@ mod tests {
                 "{kind:?}"
             );
             assert_eq!(
-                err.i18n_params,
-                Some(BTreeMap::from([(
+                err.i18n_params.as_deref(),
+                Some(&BTreeMap::from([(
                     "path".to_string(),
                     "/usr/local/bin".to_string()
                 )])),
@@ -2417,8 +2450,8 @@ mod tests {
             Some("SystemSettings.updateErrors.targetWriteFailed")
         );
         assert_eq!(
-            err.i18n_params,
-            Some(BTreeMap::from([
+            err.i18n_params.as_deref(),
+            Some(&BTreeMap::from([
                 ("path".to_string(), "/usr/local/bin".to_string()),
                 ("reason".to_string(), os_err.to_string()),
             ]))
@@ -3381,8 +3414,9 @@ mod tests {
         );
     }
 
-    /// macOS 权限依赖固定的证书和签名标识。服务器包沿用本仓自签名证书，
-    /// helper 在编译时配置双向验签条件；四个程序须在归档前签名并严格验签。
+    /// macOS 权限依赖固定的证书和签名标识：沿用本仓自签名证书，服务器包
+    /// 与桌面 helper 用不同 identifier 隔离权限，双向验签条件在编译前配置；
+    /// 四个程序及语音引擎须在归档前签名并严格验签。
     #[test]
     fn the_release_signs_the_macos_server_with_its_certificate_before_archiving_it() {
         fn run_of(step: &serde_yaml::Value) -> &str {
@@ -3406,7 +3440,7 @@ mod tests {
                 let run = run_of(step);
                 run.contains("codesign") && run.contains("--sign \"$APPLE_SIGNING_IDENTITY\"")
             })
-            .expect("build-server signs nothing with the Developer ID");
+            .expect("服务器缺少使用发布证书的签名步骤");
         let script = run_of(&steps[sign]);
         assert_eq!(
             steps[sign]["if"].as_str(),
@@ -3426,7 +3460,7 @@ mod tests {
             ("codeg-cli", "codeg-cli", "req_cli"),
             (
                 "codeg-computer-helper",
-                "app.codeg.computer-helper",
+                crate::computer::local::SERVER_HELPER_SIGNING_ID,
                 "CODEG_COMPUTER_HELPER_REQUIREMENT",
             ),
         ] {
@@ -3476,7 +3510,16 @@ mod tests {
         // The speech engine too, which is archived from where it is signed.
         let engine = "artifacts/codeg-speech/codeg-speech";
         assert!(script.contains(&format!("speech=\"{engine}\"")), "{script}");
-        assert!(script.contains("--sign \"$APPLE_SIGNING_IDENTITY\" \"$speech\""));
+        let signing = script
+            .find(r#"sign=(--force --sign "$APPLE_SIGNING_IDENTITY""#)
+            .expect("服务器签名参数未绑定发布证书");
+        let speech_sign = script
+            .find(r#"codesign "${sign[@]}" --identifier codeg-speech "$speech""#)
+            .expect("语音引擎未使用统一签名参数和固定标识");
+        let speech_verify = script
+            .find(r#"codesign --verify --strict -R="identifier \"codeg-speech\" and certificate leaf = H\"$sha1\"" "$speech""#)
+            .expect("语音引擎未严格校验签名标识及证书指纹");
+        assert!(signing < speech_sign && speech_sign < speech_verify);
         assert!(run_of(&steps[archive]).contains("cp -r artifacts/codeg-speech "));
     }
 }

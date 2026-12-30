@@ -128,6 +128,26 @@ test("桌面和服务器复用同一份静态前端，服务器仍安装签名�
   )
 })
 
+test("macOS 服务器和桌面的 Helper 分别使用独立签名身份", () => {
+  const jobs = parse(workflow).jobs
+  const desktopTrust = readFileSync(
+    new URL("./configure-macos-release-trust.sh", import.meta.url),
+    "utf8"
+  )
+  const server = jobs["build-server"].steps
+  const pins = server.filter((s) =>
+    s.run?.includes("CODEG_COMPUTER_HELPER_REQUIREMENT=")
+  )
+  assert.equal(pins.length, 1)
+  const signing = server.find((s) => s.run?.includes("-i codeg-computer-helper "))
+  assert.ok(signing)
+  assert.ok(server.indexOf(pins[0]) < server.indexOf(signing))
+  assert.ok(desktopTrust.includes('identifier \\"app.codeg.computer-helper\\"'))
+  assert.ok(pins[0].run.includes('identifier \\"codeg-computer-helper\\"'))
+  assert.ok(!pins[0].run.includes("app.codeg.computer-helper"))
+  assert.ok(signing.run.includes('codesign --verify --strict -R="$CODEG_COMPUTER_HELPER_REQUIREMENT" "$dir/codeg-computer-helper"'))
+})
+
 test("macOS arm64 证书测试并行编译并验证同次运行的签名 helper", () => {
   const jobs = parse(workflow).jobs
   const buildTest = jobs["build-macos-signature-test"]
@@ -552,7 +572,7 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   const config = JSON.parse(read("src-tauri/tauri.conf.json"))
   const cargo = read("src-tauri/Cargo.toml")
   assert.equal(pkg.name, "beecode")
-  assert.equal(pkg.version, "0.60.1")
+  assert.equal(pkg.version, "0.61.1")
   assert.equal(config.version, pkg.version)
   assert.equal(config.productName, "BeeCode")
   assert.equal(config.mainBinaryName, "codeg")
@@ -565,11 +585,11 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   assert.deepEqual(config.plugins.updater.endpoints, [
     "https://github.com/EvanZheng11/beecode/releases/latest/download/latest.json",
   ])
-  assert.match(cargo, /\[workspace\.package\]\n(?:#.*\n)*version = "0\.60\.1"/)
+  assert.match(cargo, /\[workspace\.package\]\n(?:#.*\n)*version = "0\.61\.1"/)
   assert.match(cargo, /\[package\]\nname = "codeg"\nversion\.workspace = true/)
   assert.match(
     read("src-tauri/Cargo.lock"),
-    /name = "codeg"\nversion = "0\.60\.1"/
+    /name = "codeg"\nversion = "0\.61\.1"/
   )
   assert.match(cargo, /default-run = "codeg"/)
   const lock = read("src-tauri/Cargo.lock")
@@ -608,6 +628,18 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
   const server = jobs["build-server"]
   assert.equal(server.strategy["fail-fast"], false)
   assert.equal(server.strategy.matrix.include.length, 5)
+  const startup = jobs["check-desktop"]
+  assert.equal(startup.strategy["fail-fast"], false)
+  assert.deepEqual(
+    startup.strategy.matrix.include.map((cell) => cell.target).sort(),
+    desktop.strategy.matrix.include.map((cell) => cell.target).sort()
+  )
+  const bundles = desktop.steps.find((step) => step.id === "bundles")
+  for (const action of desktop.steps.filter((step) =>
+    step.uses?.startsWith("tauri-apps/tauri-action@")
+  )) {
+    assert.ok(action.id && bundles.env.ARTIFACT_PATHS.includes(`steps.${action.id}.outputs.artifactPaths`))
+  }
   const docker = jobs["build-docker"]
   assert.equal(docker.if, "needs.create-draft-release.outputs.release_id != ''")
   for (const name of [
@@ -633,6 +665,7 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
   }
   for (const need of [
     "build-tauri",
+    "check-desktop",
     "build-server",
     "build-docker",
     "verify-macos-signature",

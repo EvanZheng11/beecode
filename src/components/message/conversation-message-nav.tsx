@@ -933,8 +933,15 @@ const NavSubAgent = memo(function NavSubAgent({
   const t = useTranslations("Folder.chat.delegation")
   const tActivity = useTranslations("Folder.chat.activity")
   const viewerHost = useSessionViewerHost()
-  const { identity, task, status, errorCode, childConversationId, remote } =
-    useDelegationCardModel(source)
+  const {
+    identity,
+    task,
+    status,
+    errorCode,
+    pausedUntil,
+    childConversationId,
+    remote,
+  } = useDelegationCardModel(source)
   const remoteAvailability = useRemoteConnectionAvailability(
     remote?.connectionId ?? null
   )
@@ -976,7 +983,11 @@ const NavSubAgent = memo(function NavSubAgent({
             </span>
           ) : null}
           <span className="ms-auto shrink-0 text-2xs text-muted-foreground">
-            <DelegationStatusWord status={status} errorCode={errorCode} />
+            <DelegationStatusWord
+              status={status}
+              errorCode={errorCode}
+              pausedUntil={pausedUntil}
+            />
           </span>
           {/* The arrow's place is kept on a line that can't open, so the
               status words of every line end in one column. */}

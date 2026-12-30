@@ -1,3 +1,5 @@
+"use client"
+
 /**
  * Resolves a delegation binding by `parent_tool_use_id` (or, for a
  * `resume_delegation` card, by the broker task id) and fetches the child

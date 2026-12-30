@@ -1,5 +1,7 @@
 # BeeCode
 
+BeeCode は Claude Code・Codex・Pi・OpenCode・ZCode をそれぞれのプログラムで直接動かし、その他のエージェントとは [Agent Client Protocol](https://agentclientprotocol.com) で通信するため、どのエージェントにも同じ構造化されたインターフェースが用意されます。21 種を内蔵し、その多くは BeeCode がインストール・バージョン固定・更新まで面倒を見ます.
+
 [MiniMax Code](../agents/minimax-code.md)、[ZCode](../agents/zcode.md) のスキルパッケージ管理、スキルの一括インポートにも対応しています。
 
 [BeeCode をダウンロード](https://github.com/EvanZheng11/beecode/releases/latest) · [サーバーのインストール](https://github.com/EvanZheng11/beecode/blob/main/install.sh)

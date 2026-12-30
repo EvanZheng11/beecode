@@ -166,10 +166,10 @@ async fn hello_connection(
         .send()
         .await
         .map_err(|error| {
-            tracing::warn!("[remote-mention] connection_id={} route=cli_hello elapsed_ms={} error_code=network_error", conn.id, start.elapsed().as_millis());
+            tracing::warn!(target: "codeg_lib::remote_gateway", "[remote-mention] connection_id={} route=cli_hello elapsed_ms={} error_code=network_error", conn.id, start.elapsed().as_millis());
             network_error(error)
         })?;
-    tracing::info!(
+    tracing::info!(target: "codeg_lib::remote_gateway",
         "[remote-mention] connection_id={} route=cli_hello status={} elapsed_ms={} bytes={}",
         conn.id,
         response.status().as_u16(),
@@ -273,7 +273,7 @@ async fn send(
     }
     let start = Instant::now();
     let response = request.send().await.map_err(|error| {
-        tracing::warn!(
+        tracing::warn!(target: "codeg_lib::remote_gateway",
             "[remote-mention] connection_id={} route={} elapsed_ms={} error_code=network_error",
             conn.id,
             if ALLOWED_ROUTES.contains(&command) {
@@ -286,7 +286,7 @@ async fn send(
         network_error(error)
     })?;
     // 不记录 URL、参数、正文或错误 detail，避免认证信息和文件内容进入日志。
-    tracing::info!(
+    tracing::info!(target: "codeg_lib::remote_gateway",
         "[remote-mention] connection_id={} route={} status={} elapsed_ms={} bytes={}",
         conn.id,
         if ALLOWED_ROUTES.contains(&command) {
@@ -325,10 +325,13 @@ async fn decode_response(response: reqwest::Response) -> Result<Value, AppComman
         let body = response.text().await.unwrap_or_default();
         return Err(map_error(status, &body));
     }
-    response
-        .json()
-        .await
-        .map_err(|_| AppCommandError::network("Failed to parse remote response"))
+    response.json().await.map_err(|error| {
+        if std::error::Error::source(&error).is_some_and(|cause| cause.is::<serde_json::Error>()) {
+            AppCommandError::network("Failed to parse remote response")
+        } else {
+            network_error(error)
+        }
+    })
 }
 
 fn map_error(status: StatusCode, body: &str) -> AppCommandError {

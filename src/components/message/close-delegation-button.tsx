@@ -69,8 +69,7 @@ export function CloseDelegationButton({
           (result.status === "canceled" ? "canceled" : undefined)
       )
       void refetchDetail(
-        viewerHost?.parentRuntimeKey ?? params.parent_conversation_id,
-        { preserveLive: true }
+        viewerHost?.parentRuntimeKey ?? params.parent_conversation_id
       )
     } catch (error) {
       toast.error(t("closeLocalFailed"), { description: toErrorMessage(error) })

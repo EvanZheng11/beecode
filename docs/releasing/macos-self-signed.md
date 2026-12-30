@@ -85,8 +85,9 @@ macOS 的两个 job（桌面 build-tauri、服务器 build-server）在编译前
      - `CODEG_MACOS_KEYCHAIN`、`CODEG_MACOS_KEYCHAIN_LIST_FILE` = 清理记录。
 2. 由 SHA-1 生成两条 requirement 写入 `GITHUB_ENV`
    （绝**不**写 `CODEG_COMPUTER_TEAM_ID` —— 自签名证书没有 Team ID）：
-   - `CODEG_COMPUTER_HELPER_REQUIREMENT`：
-     `identifier "app.codeg.computer-helper" and certificate leaf = H"<sha1>"`
+   - `CODEG_COMPUTER_HELPER_REQUIREMENT`：桌面端用
+     `identifier "app.codeg.computer-helper" and certificate leaf = H"<sha1>"`，
+     独立服务器用 `identifier "codeg-computer-helper" and certificate leaf = H"<sha1>"`。
    - `CODEG_COMPUTER_PEER_REQUIREMENT`：
      `(identifier "app.codeg" or identifier "codeg-server") and certificate leaf = H"<sha1>"`
 3. 构建（签名都在 staging、DMG 生成之前完成）：
@@ -133,8 +134,13 @@ macOS 的两个 job（桌面 build-tauri、服务器 build-server）在编译前
 
 - 首次打开可能被 **Gatekeeper** 阻止：右键 → 打开，或系统设置里手动允许。
   应用每次更新后签名身份不变（同一张证书 + 相同标识），一般不必重复授权。
-- 需要辅助功能的权限（TCC，如屏幕录制 / 辅助功能）按正常流程手动授权；
-  授权挂在固定签名身份（`app.codeg.computer-helper`）上，签名不变则延续。
+- 从 BeeCode 0.61.1 起，桌面端保留 `app.codeg.computer-helper`，独立服务器改用
+  `codeg-computer-helper`。两者使用同一张证书，但不共享屏幕录制和辅助功能权限。
+- 从旧版升级独立服务器后，首次使用电脑操作时可能需要重新授权。打开 macOS
+  「系统设置 → 隐私与安全性」，分别在「屏幕与系统音频录制」和「辅助功能」中
+  允许服务器安装目录里的 `codeg-computer-helper`，然后重启服务器并重新共享目标窗口。
+  验收时先只授权桌面端，确认服务器仍需单独授权；授权服务器后验证窗口操作，
+  再撤销服务器权限，确认桌面端仍可使用。
 - 自签名包**未经 Apple 公证**；自动更新用独立的 minisign 签名（见 [updater-signing.md](./updater-signing.md)），与 Apple 公证无关；
   不存在“被 Apple 系统信任、静默无提示启动”的效果。
 

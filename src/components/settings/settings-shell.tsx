@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { AppToaster } from "@/components/ui/app-toaster"
 import { cn } from "@/lib/utils"
+import { ThemeScene } from "@/components/theme-scene"
 import { AppTitleBar } from "@/components/layout/app-title-bar"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
@@ -120,7 +121,8 @@ export function SettingsShell({ children }: SettingsShellProps) {
   )
 
   return (
-    <div className="app-backdrop flex h-screen flex-col overflow-hidden text-foreground">
+    <div className="app-backdrop relative isolate flex h-screen flex-col overflow-hidden text-foreground">
+      <ThemeScene scope="page" />
       <AppTitleBar
         left={
           isMobile ? (

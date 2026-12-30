@@ -208,7 +208,7 @@ fn click_through(window: WebviewWindow) -> Option<WebviewWindow> {
             return None;
         }
         if window.set_ignore_cursor_events(true).is_err() {
-            tracing::warn!(
+            tracing::warn!(target: "codeg_lib::computer::marker",
                 "[computer] 动作标记窗口未能设置输入穿透，已保持隐藏，避免挡住点击"
             );
             overlay::hide(&window);
@@ -237,7 +237,7 @@ fn linux_gdk_window_ready(window: &WebviewWindow) -> bool {
         })
         .is_err()
     {
-        tracing::warn!(
+        tracing::warn!(target: "codeg_lib::computer::marker",
             "[computer] 动作标记窗口无法排入主线程完成 realize，已保持隐藏，避免挡住点击"
         );
         return false;
@@ -245,7 +245,7 @@ fn linux_gdk_window_ready(window: &WebviewWindow) -> bool {
     match rx.recv() {
         Ok(ready) => ready,
         Err(_) => {
-            tracing::warn!(
+            tracing::warn!(target: "codeg_lib::computer::marker",
                 "[computer] 动作标记窗口在主线程准备输入穿透时中断，已保持隐藏，避免挡住点击"
             );
             false
@@ -261,7 +261,7 @@ fn realize_hidden_marker(window: &WebviewWindow) -> bool {
     let gtk_window = match window.gtk_window() {
         Ok(gtk_window) => gtk_window,
         Err(e) => {
-            tracing::warn!(
+            tracing::warn!(target: "codeg_lib::computer::marker",
                 "[computer] 动作标记窗口无法取得 GTK 窗口，已保持隐藏，避免挡住点击: {e}"
             );
             return false;
@@ -271,13 +271,13 @@ fn realize_hidden_marker(window: &WebviewWindow) -> bool {
         gtk_window.realize();
     }
     if gtk_window.is_visible() {
-        tracing::warn!("[computer] 动作标记窗口在 realize 后处于可见状态，已重新隐藏");
+        tracing::warn!(target: "codeg_lib::computer::marker", "[computer] 动作标记窗口在 realize 后处于可见状态，已重新隐藏");
         gtk_window.hide();
     }
     if gtk_window.window().is_some() {
         true
     } else {
-        tracing::warn!(
+        tracing::warn!(target: "codeg_lib::computer::marker",
             "[computer] 动作标记窗口未能获得 GdkWindow，已保持隐藏，避免挡住点击"
         );
         false

@@ -8,22 +8,28 @@
  *   delegation and resumed-delegation rows and the top-right
  *   `SubAgentOverlay`, so they never disagree on what a sub-agent is doing.
  *
- * Pure parsing lives in `@/lib/delegation-card`; this hook adds the two
- * React-state reads it can't do on its own: the live binding
- * (`useDelegatedSubSession`) and whether the child connection is parked on a
- * decision (so the card can badge "waiting").
+ * Pure parsing lives in `@/lib/delegation-card`; this hook adds the React-state
+ * reads it can't do on its own: the live binding
+ * (`useDelegatedSubSession`), whether the child connection is parked on a
+ * decision (so the card can badge "waiting"), whether it has replied and only
+ * a command it started still runs ("replied"), and until when a usage limit
+ * holds the child.
  */
 
-import { useCallback, useMemo, useSyncExternalStore } from "react"
+import { useMemo } from "react"
 
 import { type AgentType, type RemoteDelegationStatus } from "@/lib/types"
 import type { ToolCallState } from "@/lib/adapters/ai-elements-adapter"
-import {
-  useConnectionStore,
-  type ConnectionState,
-} from "@/contexts/acp-connections-context"
+import { useOptionalDelegation } from "@/contexts/delegation-context"
 import { useDelegatedSubSession } from "@/hooks/use-delegated-sub-session"
-import { blockingPrompts } from "@/lib/blocking-prompts"
+import { usePausedUntil } from "@/hooks/use-paused-until"
+import {
+  selectOpenRequests,
+  selectTimelineView,
+} from "@/stores/conversation-runtime/selectors"
+import type { ConversationRuntimeState } from "@/stores/conversation-runtime/shape"
+import { useConversationRuntimeStore } from "@/stores/conversation-runtime/store"
+import { transcriptBackgroundTasks } from "@/lib/live-runs"
 import {
   isAffirmedResume,
   parseDelegateTaskId,
@@ -114,6 +120,9 @@ export interface DelegationCardModel {
   taskId: string | null
   status: DelegationCardStatus
   errorCode: string | undefined
+  /** When the sub-agent, stopped by a usage limit, goes on by itself; its
+   *  status is "running" then. */
+  pausedUntil: string | null
   childConversationId: number | null
   childConnectionId: string | null
   closeConnectionId?: string | null
@@ -126,29 +135,20 @@ export interface DelegationCardModel {
   hasModel: boolean
 }
 
-/**
- * Subscribe to the child connection's `ConnectionState` (live message,
- * pending permission, etc.) from the shared connections store. Returns
- * `undefined` while no synthetic entry exists yet. Re-renders on every state
- * change via `useSyncExternalStore`.
- */
-function useDelegationChildLive(
-  childConnectionId: string | null
-): ConnectionState | undefined {
-  const store = useConnectionStore()
-  const subscribe = useCallback(
-    (cb: () => void) => {
-      if (!childConnectionId) return () => {}
-      return store.subscribeKey(childConnectionId, cb)
-    },
-    [store, childConnectionId]
-  )
-  const getSnapshot = useCallback(
-    () =>
-      childConnectionId ? store.getConnection(childConnectionId) : undefined,
-    [store, childConnectionId]
-  )
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+/** Whether a conversation's agent has ended its turn while a command it
+ *  started still runs. */
+function commandOutlivesReply(
+  runtime: ConversationRuntimeState,
+  conversationId: number
+): boolean {
+  const transcript = runtime.byConversationId.get(conversationId)?.transcript
+  // A history's open item says nothing about now.
+  if (!transcript || transcript.connectionId === null) return false
+  const last = transcript.turns[transcript.turns.length - 1]
+  if (last?.stop_reason !== "end_turn") return false
+  return transcriptBackgroundTasks(
+    selectTimelineView(runtime, conversationId)
+  ).some((task) => task.task_type === "shell" || task.task_type === "monitor")
 }
 
 export function useDelegationCardModel(
@@ -288,9 +288,6 @@ export function useDelegationCardModel(
   // ack output (the synthetic-id path that emits no binding/meta).
   // 远程任务没有本机子连接/子会话：两个 id 一律为空，任何「按 child 查本机」的
   // 路径（加载子会话、订阅子连接、看子会话）都自然落空，不会误开本机会话。
-  const childConnectionId = remote
-    ? null
-    : (binding?.childConnectionId ?? parsedMeta?.childConnectionId ?? null)
   const childConversationId = remote
     ? null
     : (binding?.childConversationId ??
@@ -298,15 +295,16 @@ export function useDelegationCardModel(
       toolOutput?.childConversationId ??
       null)
 
-  const recordedStatus = binding?.status ?? parsedMeta?.status
-  const childLive = useDelegationChildLive(
-    recordedStatus === "ok" || recordedStatus === "err"
-      ? null
-      : childConnectionId
+  // 上游 0.61.0：只要子会话有任何未答复请求就算等待用户输入；本机连接仍按
+  // `blockingPrompts` 取待答详情（权限卡展示用）。远程任务没有本机连接。
+  const childConnectionIdLive = remote
+    ? null
+    : (binding?.childConnectionId ?? parsedMeta?.childConnectionId ?? null)
+  const childAwaitingUser = useConversationRuntimeStore(
+    (runtime) =>
+      childConversationId != null &&
+      selectOpenRequests(runtime, childConversationId).length > 0
   )
-  // Parked on ANY decision — a permission, a question, a plan approval — as
-  // the backend's `blocked_on` and the `get_delegation_status` row count it.
-  const childAwaitingUser = blockingPrompts(childLive) != null
 
   // The assistant the task runs as: the live binding → the call's own
   // `assistant_id` → the broker report → the historical meta. Its name comes
@@ -349,7 +347,7 @@ export function useDelegationCardModel(
   // 远程状态优先：它区分了本机三态表达不了的「等远程处理 / 无法连接 / 取消未
   // 确认」。来源没给状态时回落到通用解析（此时 binding/meta 的三态仍有效）。
   const remoteStatus = remoteCardStatus(remote?.status)
-  const status =
+  const resolved =
     remoteStatus ??
     resolveDelegationStatus({
       binding,
@@ -360,16 +358,41 @@ export function useDelegationCardModel(
       childAwaitingUser,
       ended,
     })
+  // A restart leaves the record of a child that waits looking canceled, but
+  // it goes on.
+  const pausedUntil = usePausedUntil(
+    resolved === "ok" || resolved === "waiting" ? null : childConversationId
+  )
+  const status = pausedUntil ? "running" : resolved
+  const replied = useConversationRuntimeStore(
+    (runtime) =>
+      status === "running" &&
+      !pausedUntil &&
+      childConversationId != null &&
+      commandOutlivesReply(runtime, childConversationId)
+  )
+  // What is read back from the saved conversation names the child but not the
+  // connection it runs on; while it runs, its live binding does. Its status is
+  // not taken from there: a binding whose end was missed stays running.
+  const delegations = useOptionalDelegation()
+  const runningChild =
+    childConversationId !== null &&
+    (status === "running" || status === "waiting")
+      ? delegations?.findByChildConversationId(childConversationId)
+      : undefined
+  const childConnectionId =
+    childConnectionIdLive ?? runningChild?.childConnectionId ?? null
   // The report is the only source for a call refused before any delegation
   // started (`assistant_not_found`, the companion's local refusals): no
   // binding, no meta.
-  const errorCode =
+  const reportedError =
     remote?.errorCode ??
     binding?.errorCode ??
     parsedMeta?.errorCode ??
     toolOutput?.errorCode ??
     ended?.errorCode ??
     undefined
+  const errorCode = pausedUntil ? undefined : reportedError
   const resolvedTaskId =
     taskId ?? taskIdHint ?? binding?.taskId ?? parsedMeta?.taskId ?? null
   const closeConnectionId = binding?.childConnectionId ?? null
@@ -383,15 +406,16 @@ export function useDelegationCardModel(
     // (Cursor), covering live / refresh-mid-run / persisted respectively.
     task: parsed.task ?? binding?.task ?? parsedMeta?.task ?? null,
     taskId: resolvedTaskId,
-    status,
+    status: replied ? "replied" : status,
     errorCode,
+    pausedUntil,
     childConversationId,
     childConnectionId:
       status === "ok" || status === "err" ? null : childConnectionId,
     closeConnectionId,
     closeStartedSeq: binding?.startedSeq,
     recordClosed: recordLocalEnd
-      ? (status, errorCode) =>
+      ? (finalStatus, finalErrorCode) =>
           recordLocalEnd(
             {
               parentToolUseId,
@@ -400,7 +424,7 @@ export function useDelegationCardModel(
               childConnectionId: closeConnectionId,
             },
             binding,
-            { status, errorCode }
+            { status: finalStatus, errorCode: finalErrorCode }
           )
       : undefined,
     remote,

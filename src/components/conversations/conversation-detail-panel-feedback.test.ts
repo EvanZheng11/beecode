@@ -55,10 +55,9 @@ const flushStart = source.indexOf(
   "  useEffect(() => {",
   source.indexOf("// Flush queued messages whenever the agent")
 )
-const flushEnd = source.indexOf(
-  "\n\n  // Mirror the connection's liveMessage",
-  flushStart
-)
+// 上游已移除 `liveMessage` 镜像 effect；flush 的收尾以依赖数组结束为准。
+const flushDeps = source.indexOf("\n  }, [\n    readyToSend,", flushStart)
+const flushEnd = source.indexOf("\n  ])", flushDeps) + 5
 expect(handlerStart).toBeGreaterThan(-1)
 expect(handlerEnd).toBeGreaterThan(handlerStart)
 expect(flushStart).toBeGreaterThan(-1)
@@ -73,8 +72,9 @@ const usePanelQueueActions = runInNewContext(
       editInFlight, editInFlightRef,
       setAppendingQueuedId, notify, toErrorMessage, buildSteerPayload, tabId, tCmp,
       deliverQueuedSteer, toast, draftFromDisplayCopy,
-      connectionReady, connectionReadyRef, queueBlocked, queueBlockedRef, runtimeSyncState, resendsPending, flushRetryDelayMs,
+      readyToSend, readyToSendRef, queueBlocked, queueBlockedRef, runtimeSyncState, resendsPending, flushRetryDelayMs,
       lastFlushBounceAtRef, autoSendQueueRef, handleSendRef, selectedModeIdRef,
+      nextAgentBlocked, agentSwitch, askForMode, isActive, stopped, queueHeadInEdit,
       setTimeout, clearTimeout }) {
       ${source.slice(handlerStart, handlerEnd)}
       ${source.slice(flushStart, flushEnd)}
@@ -114,13 +114,19 @@ function snapshot(native = true): LiveSessionSnapshot {
   } as unknown as LiveSessionSnapshot
 }
 
+let feedbackTestOwnerSeq = 0
+
 function useQueuePanelHarness({
   connectionReady = false,
   waitingForAnswer = false,
   questionTimedOut = false,
   accountSwitchPending = false,
 } = {}) {
-  const queue = useMessageQueue()
+  const [owner] = useState<`draft:${string}`>(() => {
+    feedbackTestOwnerSeq += 1
+    return `draft:feedback-test-${feedbackTestOwnerSeq}`
+  })
+  const queue = useMessageQueue(owner)
   const feedback = useSessionFeedback({
     connectionId: "c1",
     connStatus: "prompting",
@@ -136,12 +142,12 @@ function useQueuePanelHarness({
   )
   const appendingQueuedIdRef = useRef<string | null>(null)
   const editInFlightRef = useRef(false)
-  const connectionReadyRef = useRef(connectionReady)
+  const readyToSendRef = useRef(connectionReady)
   const queueBlocked =
     waitingForAnswer || questionTimedOut || accountSwitchPending
   const queueBlockedRef = useRef(queueBlocked)
   useLayoutEffect(() => {
-    connectionReadyRef.current = connectionReady
+    readyToSendRef.current = connectionReady
     queueBlockedRef.current = queueBlocked
   }, [connectionReady, queueBlocked])
   const lastFlushBounceAtRef = useRef(0)
@@ -171,8 +177,8 @@ function useQueuePanelHarness({
     draftFromDisplayCopy,
     tabId: "tab-1",
     tCmp,
-    connectionReady,
-    connectionReadyRef,
+    readyToSend: connectionReady,
+    readyToSendRef,
     queueBlocked,
     queueBlockedRef,
     runtimeSyncState: "idle",
@@ -183,6 +189,12 @@ function useQueuePanelHarness({
     autoSendQueueRef,
     handleSendRef,
     selectedModeIdRef,
+    nextAgentBlocked: false,
+    agentSwitch: { held: false, waitsInSettings: false },
+    askForMode: () => {},
+    isActive: true,
+    stopped: false,
+    queueHeadInEdit: false,
     setTimeout,
     clearTimeout,
   })
@@ -292,7 +304,9 @@ describe("ConversationDetailPanel 追加队列反馈行为", () => {
       expect(mockSubmit).toHaveBeenCalledWith(
         "c1",
         attachmentDraft.displayText,
-        attachmentDraft.blocks
+        attachmentDraft.blocks,
+        expect.any(String),
+        expect.any(AbortSignal)
       )
       expect(mockSubmit.mock.calls[0][2]).toBe(attachmentDraft.blocks)
       expect(result.current.queue.queue.map((item) => item.draft)).toEqual([
@@ -461,7 +475,9 @@ describe("ConversationDetailPanel 追加队列反馈行为", () => {
     expect(mockSubmit).toHaveBeenCalledWith(
       "c1",
       editedDraft.displayText,
-      editedDraft.blocks
+      editedDraft.blocks,
+      expect.any(String),
+      expect.any(AbortSignal)
     )
     expect(result.current.requeueFront).toHaveBeenCalledWith(
       editedDraft,

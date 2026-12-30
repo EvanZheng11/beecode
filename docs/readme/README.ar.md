@@ -1,5 +1,7 @@
 # BeeCode
 
+يشغّل BeeCode كلًّا من Claude Code وCodex وPi وOpenCode وZCode عبر برامجها الخاصة، ويتواصل مع بقية الوكلاء عبر [Agent Client Protocol](https://agentclientprotocol.com)، فيحصل كلٌّ منهم على الواجهة المنظَّمة نفسها. ويأتي بواحد وعشرين وكيلاً مدمجًا، يتولّى تثبيت معظمهم وتثبيت إصداراتهم وتحديثهم نيابةً عنك.
+
 يدعم BeeCode أيضًا [MiniMax Code](../agents/minimax-code.md) وإدارة حزم مهارات [ZCode](../agents/zcode.md)، مع الاستيراد الدفعي للمهارات.
 
 [تنزيل BeeCode](https://github.com/EvanZheng11/beecode/releases/latest) · [تثبيت الخادم](https://github.com/EvanZheng11/beecode/blob/main/install.sh)

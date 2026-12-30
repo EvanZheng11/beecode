@@ -25,9 +25,11 @@ import {
   type WorkspaceActionsValue,
 } from "@/contexts/workspace-context"
 import {
-  adaptMessageTurn,
+  adaptTimelineTurn,
   type AdaptedContentPart,
 } from "@/lib/adapters/ai-elements-adapter"
+import type { Item } from "@/lib/agent-contract"
+import { adaptLegacyTurn } from "@/lib/adapters/__fixtures__/legacy-turn"
 import {
   MOCKUP_ADAPTER_TEXT,
   MOCKUP_ASSISTANT_TURN,
@@ -132,7 +134,7 @@ function turn(blocks: ContentBlock[], id = "t"): MessageTurn {
 }
 
 function parts(t: MessageTurn, live = false, inProgress?: string[]) {
-  return adaptMessageTurn(
+  return adaptLegacyTurn(
     t,
     MOCKUP_ADAPTER_TEXT,
     live,
@@ -996,7 +998,7 @@ describe("a command group in a reply being written", () => {
         expect(header()).toHaveAccessibleName(/^Running 2 commands/)
         const member = rowOf("pnpm test")
         expect(member).toHaveAttribute("data-status", "running")
-        expect(within(member).getByText("background")).toBeTruthy()
+        expect(within(member).getByText("background · #bg-c2")).toBeTruthy()
         // A step follows it: no command joins it now.
         expect(footOf()).toHaveAttribute("data-marker", "foot")
         expect(within(footOf()!).getByRole("button")).toBe(fold())
@@ -1765,5 +1767,103 @@ describe("pi's native subagent", () => {
     // 没有详情就没有内部时间线，但结果不能因此消失，也不许编造一层空的。
     expect(row.textContent).toContain("Found it.")
     expect(within(row).queryByText("reviewer")).toBeNull()
+  })
+})
+
+describe("an MCP server's sign-in link", () => {
+  const url =
+    "https://auth.example.test/authorize?state=a%2Bb&code_challenge=x_y&redirect_uri=http%3A%2F%2F127.0.0.1%3A43127%2Fcallback"
+  /** The call waiting on the sign-in, and the notice the agent raised under
+   *  it with the link (Kimi's MCP OAuth). */
+  function signInParts(): AdaptedContentPart[] {
+    const items: Item[] = [
+      {
+        id: "oauth",
+        turn_id: "t",
+        status: "in_progress",
+        type: "tool_call",
+        name: "mcp__notion__authenticate",
+        canonical: "mcp",
+        input: {},
+      },
+      {
+        id: "oauth-link",
+        turn_id: "t",
+        parent_id: "oauth",
+        status: "completed",
+        type: "notice",
+        severity: "info",
+        text: `Open this URL in your browser to authorize "notion": ${url}`,
+      },
+    ]
+    const [message] = adaptTimelineTurn(
+      { key: "t", turn: { turn_id: "t", attempt: 1 }, items, live: true },
+      { text: MOCKUP_ADAPTER_TEXT }
+    )
+    return message?.content ?? []
+  }
+
+  it("offers the full URL and opens it only on an explicit click", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    try {
+      renderUi(<Round parts={signInParts()} completed={false} />)
+      const link = screen.getByRole("link", { name: url })
+      expect(link).toHaveAttribute("href", url)
+      expect(open).not.toHaveBeenCalled()
+      fireEvent.click(link)
+      expect(open).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noreferrer")
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it("reports native opener failure without leaking its error and allows retry", async () => {
+    const platform = await import("@/lib/platform")
+    const opener = vi
+      .spyOn(platform, "openUrl")
+      .mockRejectedValueOnce(new Error("private authorization parameters"))
+      .mockResolvedValueOnce()
+    vi.stubGlobal("__TAURI_INTERNALS__", {})
+    try {
+      renderUi(<Round parts={signInParts()} completed={false} />)
+      const link = screen.getByRole("link", { name: url })
+      expect(opener).not.toHaveBeenCalled()
+      await act(async () => {
+        fireEvent.click(link)
+      })
+      expect(opener).toHaveBeenLastCalledWith(url)
+      expect(screen.getByText(/Could not open the browser/)).toBeInTheDocument()
+      expect(
+        screen.queryByText(/private authorization parameters/)
+      ).not.toBeInTheDocument()
+      expect(link).toHaveAttribute("href", url)
+      await act(async () => {
+        fireEvent.click(link)
+      })
+      expect(opener).toHaveBeenCalledTimes(2)
+      expect(
+        screen.queryByText(/Could not open the browser/)
+      ).not.toBeInTheDocument()
+    } finally {
+      opener.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("never exposes a link from ordinary MCP output", () => {
+    renderUi(
+      <Round
+        parts={parts(
+          turn([
+            toolUse("ordinary", "mcp__notion__fetch", {}),
+            toolResult(
+              "ordinary",
+              `Open this URL in your browser to authorize "notion":\n\n${url}`
+            ),
+          ])
+        )}
+      />
+    )
+    expect(screen.queryByRole("link", { name: url })).not.toBeInTheDocument()
   })
 })

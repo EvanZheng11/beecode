@@ -116,6 +116,7 @@ import {
 import { RemoteWorkspaceManageDialog } from "./remote-workspace-manage-dialog"
 import { SidebarSectionOrderControl } from "./sidebar-section-order-control"
 import { SessionDirectoryButton } from "./session-directory-dialog"
+import { IslandSeam } from "./island-seam"
 import { IslandTab, IslandTabStrip } from "./island-tab"
 import { SidebarListTools } from "./sidebar-list-tools"
 import { cn } from "@/lib/utils"
@@ -629,7 +630,10 @@ export function Sidebar() {
   const headerTools = (
     <div className="flex items-center gap-0.5">
       <SessionDirectoryButton />
-      <SidebarTagFilterButton filter={tagFilter} onChange={handleSetTagFilter} />
+      <SidebarTagFilterButton
+        filter={tagFilter}
+        onChange={handleSetTagFilter}
+      />
       <SidebarListTools {...listTools} />
     </div>
   )
@@ -681,6 +685,7 @@ export function Sidebar() {
             </IslandTab>
           </IslandTabStrip>
         )}
+        {isMobile ? null : <IslandSeam />}
       </div>
 
       {/* 顶栏以下左右分栏：左侧是 45px 图标主菜单栏（仅桌面），右侧是二级

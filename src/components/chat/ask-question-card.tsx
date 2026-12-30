@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslations } from "next-intl"
 import {
   Check,
@@ -27,16 +27,58 @@ import {
   BlockingCardCollapseButton,
   useBlockingCardCollapse,
 } from "@/components/chat/blocking-card-collapse"
+import type { RequestResponder } from "@/components/chat/permission-dialog"
 import { splitRecommended } from "@/lib/ask-question"
 import {
   formatQuestionCountdown,
   questionDeadlineMs,
 } from "@/lib/question-deadline"
+import {
+  questionRequestAnswer,
+  questionStateOf,
+  type QuestionRequest,
+} from "@/lib/permission-request"
 import type {
   PendingQuestionState,
   QuestionAnswer,
   QuestionSpec,
 } from "@/lib/types"
+
+/**
+ * An open question request as the multiple-choice card: the set is the
+ * request's, a submission answers it (`answers`, a typed "Other" among the
+ * labels) and Skip declines it. The card stays disabled once an answer went
+ * through, until the request is resolved or withdrawn and the card goes.
+ */
+export function QuestionRequestCard({
+  request,
+  onRespond,
+  expiresAt,
+  onExtend,
+}: {
+  request: QuestionRequest
+  onRespond: RequestResponder
+  expiresAt?: string | null
+  onExtend?: (questionId: string) => Promise<string>
+}) {
+  const question = useMemo(
+    () => ({ ...questionStateOf(request), expires_at: expiresAt }),
+    [request, expiresAt]
+  )
+  const onAnswer = useCallback(
+    async (_questionId: string, answer: QuestionAnswer) => {
+      await onRespond(questionRequestAnswer(answer))
+    },
+    [onRespond]
+  )
+  return (
+    <AskQuestionCard
+      question={question}
+      onAnswer={onAnswer}
+      onExtend={onExtend}
+    />
+  )
+}
 
 interface AskQuestionCardProps {
   /** The awaiting-answer question set. The shell renders this card only when a
@@ -294,9 +336,9 @@ export function AskQuestionCard({
   }
 
   // Run an answer/skip round-trip, holding the card in an in-flight state until
-  // it resolves. On success the backend's `question_resolved` clears
-  // `pendingAskQuestion`, which unmounts this card — so we intentionally stay
-  // disabled rather than flash the controls back on. On failure we re-enable and
+  // it resolves. On success the request resolves and leaves the open
+  // requests, which unmounts this card — so we intentionally stay disabled
+  // rather than flash the controls back on. On failure we re-enable and
   // surface a retryable error instead of swallowing it.
   const handleExtend = async () => {
     const { questionId, generation } = questionIdentity.current
@@ -577,6 +619,7 @@ export function AskQuestionCard({
     <div
       role="group"
       aria-label={title ?? t("title")}
+      data-decor-part="notice"
       className={cn(
         "mb-2 flex max-h-[88svh] flex-col overflow-hidden rounded-xl border border-primary/30 bg-card ws-msg-card",
         readOnly ? "shadow-sm" : "shadow-lg"

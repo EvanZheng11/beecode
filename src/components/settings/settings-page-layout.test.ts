@@ -12,7 +12,6 @@ const read = (rel: string) => readFileSync(resolve(root, rel), "utf8")
 
 // 设置子页入口组件（app/settings/*/page.tsx 渲染的页面级布局）
 const PAGE_FILES = [
-  "acp-agent-settings",
   "appearance-settings",
   "browser-settings",
   "chat-channel-settings",

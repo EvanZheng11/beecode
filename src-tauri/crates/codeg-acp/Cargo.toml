@@ -11,7 +11,7 @@ default = []
 # package's `tauri-runtime` turns this on.
 # `dep:gtk` exists only on Linux targets (`computer::marker` realizes its
 # hidden window through it); naming it here is a no-op everywhere else.
-tauri-runtime = ["dep:tauri", "dep:tauri-plugin-global-shortcut", "dep:tauri-plugin-opener", "dep:gtk", "codeg-core/tauri-runtime"]
+tauri-runtime = ["dep:tauri", "dep:tauri-plugin-global-shortcut", "dep:tauri-plugin-opener", "dep:gtk", "dep:keyring", "codeg-core/tauri-runtime"]
 # Test scaffolding the crates above use in their tests.
 test-utils = ["codeg-base/test-utils", "codeg-protocol/test-utils", "codeg-db-schema/test-utils", "codeg-history/test-utils", "codeg-extension/test-utils", "codeg-core/test-utils"]
 
@@ -40,6 +40,9 @@ portable-pty = { workspace = true }
 prost = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
+# The signature of Claude's releases (`runtime_store::openpgp`). Already in the
+# lock tree through rustls.
+ring = { version = "0.17" }
 rusqlite = { workspace = true }
 sea-orm = { workspace = true }
 semver = { workspace = true }
@@ -64,9 +67,18 @@ urlencoding = { workspace = true }
 uuid = { workspace = true }
 which = { workspace = true }
 zip = { workspace = true }
+# Reads and writes Codex `.jsonl.zst` rollouts when moving a conversation (B5).
+zstd = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = { workspace = true, optional = true }
+
+# macOS 独立服务器也读取系统钥匙串。其他平台仍只在桌面构建中启用 keyring。
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+keyring = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.18", optional = true }

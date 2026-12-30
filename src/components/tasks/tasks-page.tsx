@@ -60,6 +60,7 @@ import {
 import { cn } from "@/lib/utils"
 import {
   BOARD_COLUMN_IDS,
+  COLUMN_LABEL_KEYS,
   filterTasksForList,
   groupTasksByColumn,
   type BoardColumnId,
@@ -80,13 +81,6 @@ import { TasksSkeleton } from "./tasks-skeleton"
 import { useOpenConversation } from "./use-open-conversation"
 import { useTaskDialogs } from "./use-task-dialogs"
 import type { WorkTask } from "@/lib/types"
-
-const COLUMN_LABEL_KEYS = {
-  todo: "colTodo",
-  inProgress: "colInProgress",
-  attention: "colAttention",
-  done: "colDone",
-} as const satisfies Record<BoardColumnId, string>
 
 const EMPTY_LABEL_KEYS = {
   todo: "emptyColTodo",
@@ -136,9 +130,9 @@ export function TasksPage({
   /** "New task" is the header's (`OPEN_NEW_TASK_EVENT`), not the toolbar's:
    *  the phone's tasks tab. The empty state keeps its own. */
   newTaskInChrome?: boolean
-  /** The list's rows stacked, with no columns: a phone's width
-   *  (`TaskList`'s `stacked`). The page then runs on under the phone's
-   *  floating tab bar, and keeps its last row clear of it. */
+  /** The list's rows stacked, with no columns, under a heading per status: a
+   *  phone's width (`TaskList`'s `stacked`). The page then runs on under the
+   *  phone's floating tab bar, and keeps its last row clear of it. */
   stackedRows?: boolean
 } = {}) {
   const t = useTranslations("Tasks")
@@ -389,9 +383,10 @@ export function TasksPage({
       folderNames,
     ]
   )
-  // The list view's rows: one flat, freshest-first sequence, narrowed to a
-  // single board column. The visibility toggles apply here exactly as they do
-  // on the board — one pair of controls for both views.
+  // The list view's rows: one flat, freshest-first sequence (which a phone
+  // sets under headings), narrowed to a single board column. The visibility
+  // toggles apply here exactly as they do on the board — one pair of controls
+  // for both views.
   const listTasks = useMemo(
     () =>
       filterTasksForList(

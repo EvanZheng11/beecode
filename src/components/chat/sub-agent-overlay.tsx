@@ -171,6 +171,7 @@ export const SubAgentRow = memo(function SubAgentRow({
     taskId,
     status,
     errorCode,
+    pausedUntil,
     childConversationId,
     childConnectionId,
   } = useDelegationCardModel(source)
@@ -200,7 +201,11 @@ export const SubAgentRow = memo(function SubAgentRow({
             #{taskId.slice(0, 8)}
           </span>
         )}
-        <StatusBadge status={status} errorCode={errorCode} />
+        <StatusBadge
+          status={status}
+          errorCode={errorCode}
+          pausedUntil={pausedUntil}
+        />
       </div>
       {task && (
         <div className="truncate text-2xs text-muted-foreground">{task}</div>
@@ -242,7 +247,6 @@ export const SubAgentRow = memo(function SubAgentRow({
           childConversationId={childConversationId}
           childConnectionId={childConnectionId}
           identity={identity}
-          kickoffTask={task}
         />
       )}
     </>

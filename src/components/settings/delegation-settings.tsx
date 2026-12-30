@@ -1,13 +1,17 @@
 "use client"
 
 /**
- * Multi-agent delegation settings panel:
+ * Multi-agent delegation settings panel. Three top-level concerns split into
+ * tabs:
  *
  *   * "General" — feature kill switch + chain depth limit. Persisted as
  *     `delegation.enabled` / `delegation.depth_limit` on the Rust side.
- *   * "Agent defaults" — per-agent overrides (mode + config_values) that
- *     codeg-mcp uses when spawning a subagent for a `delegate_to_agent`
- *     call. Persisted as `delegation.agent_defaults` (one JSON blob).
+ *   * "Agent defaults" — per-agent overrides (connection, mode and
+ *     config_values) that codeg-mcp uses when spawning a subagent for a
+ *     `delegate_to_agent` call. Persisted as `delegation.agent_defaults`
+ *     (one JSON blob).
+ *   * "Assistants" — the user's assistants. Each change is written at once,
+ *     so the section's save bar does not apply to (and is hidden on) it.
  *
  * Cancellation is handled out-of-band via MCP `notifications/cancelled`
  * forwarded from the parent agent CLI; there is no broker-side timeout to
@@ -15,8 +19,7 @@
  *
  * Mounted under `/settings/collaboration` above the in-conversation tools,
  * because delegation is a global feature — not per-agent — and doesn't belong
- * inside the 7,800-line `acp-agent-settings.tsx` that powers
- * `/settings/agents`.
+ * on `/settings/agents`.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -51,27 +54,31 @@ import {
 import { toErrorMessage } from "@/lib/app-error"
 import { openPersonalAgentPage } from "@/lib/personal-agent-open"
 import { subscribe } from "@/lib/platform"
-import { DELEGATION_SETTINGS_CHANGED_EVENT } from "@/lib/types"
-import type { AgentDelegationDefaults, AgentType } from "@/lib/types"
+import {
+  DELEGATION_SETTINGS_CHANGED_EVENT,
+  type AgentType,
+  type DelegationAgentDefaults,
+} from "@/lib/types"
 import { DelegationAgentDefaultsPanel } from "./delegation-agent-defaults"
 
 type DelegationTab = "general" | "agentDefaults"
 
+/** Whether two sets of defaults say the same: an entry with neither options
+ *  nor a source fixed is no entry. */
 function sameDefaults(
-  a: Partial<Record<AgentType, AgentDelegationDefaults>>,
-  b: Partial<Record<AgentType, AgentDelegationDefaults>>
+  a: Partial<Record<AgentType, DelegationAgentDefaults>>,
+  b: Partial<Record<AgentType, DelegationAgentDefaults>>
 ): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<AgentType>
   for (const key of keys) {
     const x = a[key]
     const y = b[key]
-    if (!x || !y) {
-      if (x || y) return false
-      continue
+    if ((x?.agent_instance ?? null) !== (y?.agent_instance ?? null)) {
+      return false
     }
-    if ((x.mode_id ?? null) !== (y.mode_id ?? null)) return false
-    const xv = x.config_values ?? {}
-    const yv = y.config_values ?? {}
+    if ((x?.mode_id ?? null) !== (y?.mode_id ?? null)) return false
+    const xv = x?.config_values ?? {}
+    const yv = y?.config_values ?? {}
     const ids = new Set([...Object.keys(xv), ...Object.keys(yv)])
     for (const id of ids) if (xv[id] !== yv[id]) return false
   }
@@ -104,7 +111,7 @@ export function DelegationSettingsSection() {
   const [cacheMb, setCacheMb] = useState<number>(DEFAULT_CACHE_MB)
   const [notifyOnCompletion, setNotifyOnCompletion] = useState(true)
   const [agentDefaults, setAgentDefaults] = useState<
-    Partial<Record<AgentType, AgentDelegationDefaults>>
+    Partial<Record<AgentType, DelegationAgentDefaults>>
   >({})
   const [loadError, setLoadError] = useState<string | null>(null)
   // Enabled agents whose per-agent sandbox switch withholds the delegation
@@ -121,8 +128,8 @@ export function DelegationSettingsSection() {
   const remoteGenRef = useRef(0)
   /** What the backend has saved, whole — from the load, a save, or a
    * broadcast — as opposed to the form's draft. Drives the unsaved-changes
-   * dots on both tabs. A reply only replaces it while no broadcast has
-   * arrived since its request went out.
+   * dots and the assistants tab's "multi-agent is off" notice. A reply only
+   * replaces it while no broadcast has arrived since its request went out.
    * Broadcasts arrive in commit order, so once one has, the last one received
    * is the saved state, or is about to be followed by it — whereas a reply can
    * land after a newer broadcast (the load read "off", another window switched

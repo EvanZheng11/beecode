@@ -112,8 +112,10 @@ function PopoverContent({
           onPointerDownOutside?.(event)
           guardOutsidePress(event)
         }}
+        // `transition-none`：duration 只用于进出场，避免浏览器默认的
+        // `transition-property: all` 把尺寸变化也拉成动画。
         className={cn(
-          "surface-glass-strong text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 flex flex-col gap-4 rounded-xl p-4 text-ui duration-200 z-50 w-72 origin-(--radix-popover-content-transform-origin) outline-hidden",
+          "surface-glass-strong text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 flex flex-col gap-4 rounded-xl p-4 text-ui transition-none duration-200 z-50 w-72 origin-(--radix-popover-content-transform-origin) outline-hidden",
           className
         )}
         {...props}

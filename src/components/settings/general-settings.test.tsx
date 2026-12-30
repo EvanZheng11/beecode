@@ -70,8 +70,20 @@ vi.mock("@/lib/api", () => ({
     behavior,
     tray_available: true,
   })),
+  getContinueAfterRestart: vi.fn(async () => false),
+  setContinueAfterRestart: vi.fn(async () => {}),
 }))
 
+vi.mock("@/lib/api/conversation-search", () => ({
+  CONVERSATION_SEARCH_STATUS_EVENT: "conversation-search://status",
+  getConversationSearchStatus: vi.fn(async () => ({
+    enabled: true,
+    building: false,
+    done: 0,
+    total: 0,
+  })),
+  setConversationSearchEnabled: vi.fn(),
+}))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 // 事件订阅：把提问记录的广播处理器按事件名存下来，用例才能演"另一个窗口（agent-tools
@@ -84,8 +96,7 @@ const broadcasts = vi.hoisted(() => ({
 }))
 vi.mock("@/lib/platform", () => ({
   isDesktop: () => true,
-  // Read by the extensions switch (the Experimental section).
-  onTransportReconnect: vi.fn(() => null),
+  // Read by the conversation-search section.
   subscribe: vi.fn((event: string, handler: (payload: unknown) => void) => {
     if (broadcasts.registration) {
       return broadcasts.registration.then((unsubscribe) => {
@@ -96,6 +107,8 @@ vi.mock("@/lib/platform", () => ({
     broadcasts.handlers.set(event, handler)
     return Promise.resolve(broadcasts.unsubscribe)
   }),
+  // Read by the extensions switch (the Experimental section).
+  onTransportReconnect: vi.fn(() => null),
 }))
 
 /** 本页订阅的提问记录广播，由用例手动触发。 */
@@ -207,6 +220,12 @@ describe("GeneralSettings", () => {
     ]) {
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
     }
+    // This one waits for the backend to say it has the search.
+    expect(
+      await screen.findByRole("heading", {
+        name: "Search conversation content",
+      })
+    ).toBeInTheDocument()
 
     // Moved out to their own pages (`collaboration-settings.test.tsx`,
     // `browser-settings.test.tsx`), which is the whole point of the split:

@@ -166,7 +166,7 @@ fn replace_package_with_rename(
         if exists {
             if let Err(rollback) = rename(&backup, dst) {
                 let recovery = staging.keep();
-                tracing::error!(?recovery, %rollback, "技能覆盖回滚失败，保留恢复目录");
+                tracing::error!(target: "codeg_lib::commands::custom_skills_import", ?recovery, %rollback, "技能覆盖回滚失败，保留恢复目录");
                 return Err(invalid("技能覆盖及回滚失败，旧内容已保留在恢复目录"));
             }
         }
@@ -236,7 +236,7 @@ fn scan_import_confirmed(
     source: ScanSource,
 ) -> Result<Vec<CustomImportResult>, CustomSkillsError> {
     let results = scan_packages(root, store, overwrite_ids, source)?;
-    tracing::info!(
+    tracing::info!(target: "codeg_lib::commands::custom_skills_import",
         "技能批量导入完成：成功 {}，跳过 {}，失败 {}",
         results.iter().filter(|r| r.ok).count(),
         results.iter().filter(|r| r.skipped).count(),

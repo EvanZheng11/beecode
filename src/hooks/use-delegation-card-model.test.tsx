@@ -1,100 +1,134 @@
-import { renderHook } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { act, renderHook } from "@testing-library/react"
+import type { ReactNode } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import {
+  StaticDelegationProvider,
+  type DelegationBinding,
+} from "@/contexts/delegation-context"
+import type { AgentEvent, BackgroundTaskKind, Item } from "@/lib/agent-contract"
+import {
+  resetConversationRuntimeStore,
+  useConversationRuntimeStore,
+} from "@/stores/conversation-runtime/store"
+import { transcriptFromSnapshot } from "@/stores/conversation-runtime/transcript"
 
 import { useDelegationCardModel } from "./use-delegation-card-model"
 
-vi.mock("@/hooks/use-delegated-sub-session", () => ({
-  useDelegatedSubSession: () => ({ binding: undefined, detail: null }),
+const h = vi.hoisted(() => ({ pausedUntil: null as string | null }))
+vi.mock("@/hooks/use-paused-until", () => ({
+  usePausedUntil: () => h.pausedUntil,
 }))
 
-vi.mock("@/contexts/acp-connections-context", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/contexts/acp-connections-context")
-  >("@/contexts/acp-connections-context")
+const CHILD = 42
+const CONNECTION = "child-conn"
+
+const BINDING: DelegationBinding = {
+  parentConnectionId: "parent-conn",
+  parentToolUseId: "call-1",
+  childConnectionId: CONNECTION,
+  childConversationId: CHILD,
+  agentType: "codex",
+  status: "running",
+  task: "start the server",
+  taskId: "task-1",
+  assistantId: null,
+  assistantName: null,
+  botUid: null,
+}
+
+/** The card's status, with the child's binding as `binding` says. */
+function statusOf(binding: Partial<DelegationBinding> = {}) {
+  const bound = { ...BINDING, ...binding }
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <StaticDelegationProvider
+      value={{
+        findByParentToolUseId: () => bound,
+        findByChildConversationId: () => bound,
+        findByTaskId: () => bound,
+        bindingsForParent: () => [bound],
+      }}
+    >
+      {children}
+    </StaticDelegationProvider>
+  )
+  const { result } = renderHook(
+    () => useDelegationCardModel({ parentToolUseId: "call-1" }),
+    { wrapper }
+  )
+  return () => result.current.status
+}
+
+function command(
+  status: Item["status"],
+  kind: BackgroundTaskKind = "shell"
+): Item {
   return {
-    ...actual,
-    useConnectionStore: () => ({
-      subscribeKey: () => () => {},
-      getConnection: () => undefined,
-    }),
+    id: "command-1",
+    turn_id: "t1",
+    type: "background_task",
+    status,
+    task_id: "b1",
+    kind,
+    name: "npm run dev",
   }
+}
+
+/** The child has ended its turn and left `item`. */
+function childReplied(item: Item, connectionId: string | null = CONNECTION) {
+  const transcript = transcriptFromSnapshot(
+    {
+      seq: 10,
+      turns: [{ turn_id: "t1", attempt: 1, stop_reason: "end_turn" }],
+      items: [item],
+      session: {},
+    },
+    connectionId
+  )
+  const { actions } = useConversationRuntimeStore.getState()
+  act(() => actions.setTranscript(CHILD, transcript))
+}
+
+function apply(seq: number, event: AgentEvent) {
+  const { actions } = useConversationRuntimeStore.getState()
+  act(() => actions.applyAgentEvents(CHILD, CONNECTION, [{ seq, event }]))
+}
+
+afterEach(() => {
+  resetConversationRuntimeStore()
+  h.pausedUntil = null
 })
 
-const REMOTE = {
-  connection_name: "办公室 Mac mini",
-  run_id: "run-abcdef123456",
-  conversation_id: 512,
-}
-
-function model(source: Parameters<typeof useDelegationCardModel>[0]) {
-  return renderHook(() => useDelegationCardModel(source)).result.current
-}
-
-describe("useDelegationCardModel: 远程卡片的冷加载", () => {
-  it("meta 只有机器名（连接已删除）：保留远程身份，连接 id 为 null", () => {
-    const m = model({
-      parentToolUseId: "pt-1",
-      input: "{}",
-      state: "output-available",
-      meta: {
-        "codeg.delegation": {
-          status: "canceled",
-          error_code: "remote_cancel_unconfirmed",
-          remote: REMOTE,
-        },
-      },
+describe("useDelegationCardModel", () => {
+  it("tells a child whose command outlives its reply from one at work", () => {
+    childReplied(command("in_progress"))
+    const status = statusOf()
+    expect(status()).toBe("replied")
+    // The agent begins a turn by itself.
+    apply(11, { type: "turn.started", turn_id: "t2", attempt: 1 })
+    expect(status()).toBe("running")
+    apply(12, {
+      type: "turn.completed",
+      turn_id: "t2",
+      attempt: 1,
+      stop_reason: "end_turn",
     })
-    expect(m.remote).toMatchObject({
-      connectionId: null,
-      connectionName: "办公室 Mac mini",
-      status: "canceled",
-      errorCode: "remote_cancel_unconfirmed",
-    })
-    // 远程任务没有本机子会话，任何按 child 查本机的路径都落空。
-    expect(m.childConnectionId).toBeNull()
-    expect(m.childConversationId).toBeNull()
+    expect(status()).toBe("replied")
+    apply(13, { type: "item.upsert", item: command("completed") })
+    expect(status()).toBe("running")
   })
 
-  it("实时/报告来源把已删除的连接写成 0：归 null，不伪造连接 id", () => {
-    const m = model({
-      parentToolUseId: "pt-1",
-      input: "{}",
-      state: "output-available",
-      output: JSON.stringify({
-        status: "canceled",
-        task_id: "task-1",
-        remote: { connection_id: 0, ...REMOTE },
-      }),
-    })
-    expect(m.remote?.connectionId).toBeNull()
-    expect(m.remote?.connectionName).toBe("办公室 Mac mini")
+  it("says so only while the task runs", () => {
+    childReplied(command("in_progress"))
+    expect(statusOf({ status: "ok" })()).toBe("ok")
+    h.pausedUntil = "2099-12-28T09:00:00Z"
+    expect(statusOf()()).toBe("running")
   })
 
-  it("冷加载的 text_preview 成为结果预览，实时预览优先", () => {
-    const meta = {
-      "codeg.delegation": {
-        status: "completed",
-        text_preview: "历史结果预览",
-        remote: { connection_id: 7, ...REMOTE },
-      },
-    }
-    expect(
-      model({ parentToolUseId: "pt-1", input: "{}", meta }).remote
-        ?.resultPreview
-    ).toBe("历史结果预览")
-  })
-
-  it("meta 没有 text_preview 时结果预览为空", () => {
-    const m = model({
-      parentToolUseId: "pt-1",
-      input: "{}",
-      meta: {
-        "codeg.delegation": {
-          status: "running",
-          remote: { connection_id: 7, ...REMOTE },
-        },
-      },
-    })
-    expect(m.remote?.resultPreview).toBeNull()
+  it("takes nothing but a live child's commands for it", () => {
+    childReplied(command("in_progress", "agent"))
+    expect(statusOf()()).toBe("running")
+    childReplied(command("in_progress"), null)
+    expect(statusOf()()).toBe("running")
   })
 })

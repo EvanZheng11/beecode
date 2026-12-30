@@ -90,7 +90,9 @@ function DialogContent({
   return (
     <DialogPortal>
       <DialogOverlay />
-      <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
+      {/* Clear of a phone's status bar and home indicator (none elsewhere:
+          the usual 1rem), or a tall dialog's title and ✕ end up under them. */}
+      <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center px-4 pt-[max(1rem,var(--safe-top,0px))] pb-[max(1rem,var(--safe-bottom,0px))]">
         <DialogPrimitive.Content
           data-slot="dialog-content"
           ref={contentRef}
@@ -102,7 +104,8 @@ function DialogContent({
             // overflow-x-hidden：底栏用 -mx-6 通栏出血（见 DialogFooter），负外边距会被
             // WebKit（桌面端 WKWebView / WebKitGTK）计入可滚动溢出区，对话框底部就会多出
             // 一条横向滚动条；横向本来不该滚动，直接裁掉。
-            "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-97 surface-glass-strong group/dialog-content pointer-events-auto relative grid max-h-[min(86dvh,calc(100dvh-2rem))] w-full max-w-[35rem] overflow-x-hidden overflow-y-auto rounded-3xl duration-200 [animation-timing-function:var(--ease-apple)] outline-none",
+            // max-h 与外层的安全区（--safe-top / --safe-bottom）对齐，避免高对话框顶到状态栏或 Home 指示条。
+            "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-97 surface-glass-strong group/dialog-content pointer-events-auto relative grid max-h-[min(86dvh,calc(100dvh_-_max(1rem,var(--safe-top,0px))_-_max(1rem,var(--safe-bottom,0px))))] w-full max-w-[35rem] overflow-x-hidden overflow-y-auto rounded-3xl duration-200 [animation-timing-function:var(--ease-apple)] outline-none",
             padded
               ? "dialog-default-padding gap-4 px-6 pt-5 pb-4 has-[[data-slot=dialog-footer]:last-child]:pb-0 has-[[data-slot=dialog-footer]+[data-slot=dialog-close]:last-child]:pb-0"
               : "gap-6 p-6",

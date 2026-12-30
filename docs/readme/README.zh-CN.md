@@ -1,5 +1,7 @@
 # BeeCode
 
+BeeCode 通过 Claude Code、Codex、Pi、OpenCode 和 ZCode 自己的程序运行它们，通过 [Agent Client Protocol](https://agentclientprotocol.com) 与其他智能体对话，所以它们拿到的都是同一套结构化界面。内置二十一个，其中大部分 BeeCode 都能替你安装、锁定版本并更新.
+
 BeeCode 是一个多智能体编码工作台，把 Claude Code、Codex CLI、OpenCode、Gemini CLI、Pi 等工具放进同一个工作区。你可以在这里继续已有会话、查看代码改动，也可以把任务交给不同智能体协作完成。
 
 ## 能做什么
@@ -10,6 +12,7 @@ BeeCode 是一个多智能体编码工作台，把 Claude Code、Codex CLI、Ope
 - 在同一工作区使用文件浏览器、编辑器、终端和浏览器，也可以在画布上并排摆放会话与文件。
 - 管理智能体、模型、MCP 服务和技能，支持技能批量导入，以及 [ZCode](../agents/zcode.md) 技能包的创建、编辑与安装。
 - 接入 [MiniMax Code](../agents/minimax-code.md) 等 ACP 智能体，按任务选择工具。
+- GitHub Copilot 等内置智能体共二十一个，其余智能体可通过 ACP 接入。
 - 连接远程工作区，通过 Web 服务从浏览器访问，或接入聊天渠道跟进任务。
 - 导出会话、查看用量统计，备份与恢复工作台数据。
 - [个人助手](https://docs.codeg.app/guide/assistants)：有自己人设与记忆的助手。可单独聊天，也能在任意会话里 `@` 它；它会分派工作，一路跟到 PR。

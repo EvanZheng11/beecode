@@ -64,14 +64,14 @@ export function AgentCallSessionDialog({ open, onOpenChange, part }: Props) {
         piSubagentParts: m.piSubagentParts,
         hasTimeline: m.hasTimeline,
         transcript: m.transcript,
-        adaptedToolCalls: m.adaptedToolCalls,
+        childCallParts: m.childCallParts,
         isRunning: m.isRunning,
       }),
     [
       m.piSubagentParts,
       m.hasTimeline,
       m.transcript,
-      m.adaptedToolCalls,
+      m.childCallParts,
       m.isRunning,
     ]
   )

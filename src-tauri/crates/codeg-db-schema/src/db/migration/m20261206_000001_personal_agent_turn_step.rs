@@ -105,7 +105,7 @@ mod tests {
         )
         .await
         .expect("partial upgrade");
-        Migrator::up(&conn, None).await.expect("upgrade");
+        Migrator::up(&conn, Some(1)).await.expect("upgrade");
         let row = conn
             .query_one_raw(Statement::from_string(
                 DbBackend::Sqlite,
@@ -127,7 +127,7 @@ mod tests {
             .await
             .expect("column check"));
         let row = conn
-            .query_one(Statement::from_string(
+            .query_one_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 "SELECT body FROM personal_agent_timeline WHERE id = 7",
             ))

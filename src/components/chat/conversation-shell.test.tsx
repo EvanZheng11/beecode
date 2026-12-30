@@ -6,7 +6,7 @@ import { NextIntlClientProvider } from "next-intl"
 import { describe, expect, it, vi } from "vitest"
 import enMessages from "@/i18n/messages/en.json"
 
-// 保留真实 Shell → ChatInput → MessageQueueDisplay，仅替换编辑器及无关子组件。
+// 保留真实 Shell → ChatInput → MessageQueueDisplay，仅替换编辑器和无关子组件。
 vi.mock("@/components/chat/message-input", () => ({
   MessageInput: () => <div data-testid="composer" />,
 }))
@@ -34,9 +34,16 @@ vi.mock("@/components/chat/permission-dialog", async () => {
   const { useTranscriptRoot } =
     await import("@/components/ai-elements/markdown-local-image")
   return {
-    PermissionDialog: function PermissionDialog() {
+    PermissionDialog: function PermissionDialog(props: { request?: { request_id: string }; queued?: number }) {
       const root = useTranscriptRoot()
-      return <div data-testid="permission" data-root={String(root)} />
+      return (
+        <div
+          data-testid="permission"
+          data-request={props.request?.request_id}
+          data-queued={String(props.queued ?? 0)}
+          data-root={String(root)}
+        />
+      )
     },
   }
 })
@@ -45,17 +52,24 @@ vi.mock("@/components/chat/question-dialog", () => ({
 }))
 vi.mock("@/components/chat/ask-question-card", () => ({
   AskQuestionCard: () => null,
+  QuestionRequestCard: () => <div data-testid="question" />,
 }))
 vi.mock("@/components/chat/plan-approval-card", async () => {
   const { useTranscriptRoot } =
     await import("@/components/ai-elements/markdown-local-image")
-  return {
-    PlanApprovalCard: function PlanApprovalCard() {
-      const root = useTranscriptRoot()
-      return <div data-testid="plan-approval" data-root={String(root)} />
-    },
+  function card() {
+    const root = useTranscriptRoot()
+    return <div data-testid="plan-approval" data-root={String(root)} />
   }
+  return { PlanApprovalCard: card, PlanRequestCard: card }
 })
+vi.mock("@/components/chat/request-form-card", () => ({
+  RequestFormCard: () => <div data-testid="form" />,
+}))
+vi.mock("@/components/chat/trust-card", () => ({
+  TrustCard: () => <div data-testid="trust" />,
+  isTrustRequest: () => false,
+}))
 
 import { ConversationShell } from "./conversation-shell"
 
@@ -81,17 +95,10 @@ function renderShell(extra: Partial<ShellProps> = {}) {
     status: null,
     promptCapabilities: {},
     claudeApiRetry: null,
-    pendingPermission: null,
-    pendingQuestion: null,
-    pendingAskQuestion: null,
-    pendingPlanApproval: null,
+    requests: [],
     onFocus: noop,
     onSend: noop,
     onCancel: noop,
-    onRespondPermission: noop,
-    onAnswerQuestion: noop,
-    onAnswerAskQuestion: noop,
-    onAnswerPlanApproval: noop,
     ...extra,
   } as unknown as ShellProps
   return render(
@@ -224,13 +231,39 @@ describe("ConversationShell Remote Control strip", () => {
   })
 })
 
+const approval = (id: string, subject = "tool") =>
+  ({
+    request_id: id,
+    response_route: "live",
+    type: "approval",
+    subject,
+    title: "Run command?",
+    options: [],
+  }) as const
+
+const question = (id: string, options: { label: string }[]) =>
+  ({
+    request_id: id,
+    response_route: "live",
+    type: "question",
+    questions: [
+      {
+        id: "q1",
+        question: "Which?",
+        header: "Q",
+        multi_select: false,
+        options,
+      },
+    ],
+  }) as const
+
 describe("ConversationShell cards below the transcript", () => {
   it("resolve local images against the conversation's folder", () => {
     // Outside the transcript's own image scope, but the same agent wrote
     // them: a plan or a permission request names images as a reply does.
     renderShell({
       defaultPath: "/repo",
-      pendingPlanApproval: { approval_id: "a1" } as never,
+      requests: [approval("r1"), approval("p1", "plan")] as never,
     })
     expect(screen.getByTestId("permission")).toHaveAttribute(
       "data-root",
@@ -240,5 +273,36 @@ describe("ConversationShell cards below the transcript", () => {
       "data-root",
       "/repo"
     )
+  })
+
+  it("renders nothing without open requests", () => {
+    renderShell({ requests: [] })
+    expect(screen.queryByTestId("permission")).toBeNull()
+    expect(screen.queryByTestId("plan-approval")).toBeNull()
+    expect(screen.queryByTestId("form")).toBeNull()
+  })
+
+  it("shows the oldest approval with the rest counted on it", () => {
+    renderShell({
+      requests: [approval("r1"), approval("r2"), approval("r3")] as never,
+    })
+    const cards = screen.getAllByTestId("permission")
+    expect(cards).toHaveLength(1)
+    expect(cards[0]).toHaveAttribute("data-request", "r1")
+    expect(cards[0]).toHaveAttribute("data-queued", "2")
+  })
+
+  it("keeps a request that outlives its turn listed beside the rest", () => {
+    renderShell({
+      requests: [
+        { ...approval("bg"), outlives_turn: true },
+        question("q", [{ label: "A" }]),
+      ] as never,
+    })
+    expect(screen.getByTestId("permission")).toHaveAttribute(
+      "data-request",
+      "bg"
+    )
+    expect(screen.getByTestId("question")).toBeInTheDocument()
   })
 })
