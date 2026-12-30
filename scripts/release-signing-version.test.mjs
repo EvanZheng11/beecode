@@ -148,41 +148,48 @@ test("macOS 服务器和桌面的 Helper 分别使用独立签名身份", () => 
   assert.ok(signing.run.includes('codesign --verify --strict -R="$CODEG_COMPUTER_HELPER_REQUIREMENT" "$dir/codeg-computer-helper"'))
 })
 
-test("macOS arm64 证书测试并行编译并验证同次运行的签名 helper", () => {
+test("macOS arm64 在打包后、清理证书前验证最终应用的 Helper", () => {
   const jobs = parse(workflow).jobs
-  const buildTest = jobs["build-macos-signature-test"]
-  const desktop = jobs["build-tauri"]
-  const verification = jobs["verify-macos-signature"]
-  assert.equal(buildTest.needs, "create-draft-release")
-  assert.ok(!desktop.needs.includes("build-macos-signature-test"))
-  assert.deepEqual(verification.needs, [
-    "build-tauri",
-    "build-macos-signature-test",
-  ])
-
-  const archive = desktop.steps.find(
-    (step) => step.name === "封存安装包内的 macOS arm64 helper"
+  assert.doesNotMatch(workflow, /build-macos-signature-test|verify-macos-signature/)
+  assert.doesNotMatch(workflow, /beecode-macos-arm64-signed-helper|codeg-signed-helper\.tar/)
+  const { steps } = jobs["build-tauri"]
+  const build = steps.findIndex((s) => s.id === "tauri_macos")
+  const verify = steps.findIndex((s) =>
+    s.run?.includes("test-macos-release-signature.sh verify")
   )
-  assert.match(archive.run, /BeeCode\.app\/Contents\/Helpers/)
-  assert.equal(archive.if, "matrix.target == 'aarch64-apple-darwin'")
-  const upload = desktop.steps.find(
-    (step) => step.name === "上传安装包内的 macOS arm64 helper"
+  const cleanup = steps.findIndex((s) =>
+    s.run?.includes("import-macos-self-signed-certificate.sh cleanup")
   )
-  const download = verification.steps.find(
-    (step) => step.name === "下载安装包内的 macOS arm64 helper"
-  )
-  assert.equal(download.with.name, upload.with.name)
-  assert.equal(download.with["run-id"], undefined)
-  assert.equal(upload.with.overwrite, true)
+  assert.ok(build >= 0 && build < verify && verify < cleanup)
+  assert.match(steps[cleanup].if, /always\(\)/)
+  const gate = steps[verify]
+  assert.equal(gate.if, "matrix.target == 'aarch64-apple-darwin'")
+  assert.equal(gate["continue-on-error"], undefined)
+  assert.match(gate.run, /set -euo pipefail/)
   assert.match(
-    verification.steps.find((step) => step.run?.includes(" verify ")).run,
-    /test-macos-release-signature\.sh verify/
+    gate.run,
+    /BeeCode\.app\/Contents\/Helpers\/codeg-computer-helper\.app/
+  )
+  assert.match(
+    gate.run,
+    /test-macos-release-signature\.sh build "\$harness"\s+bash .*test-macos-release-signature\.sh verify "\$harness" "\$helper"/
+  )
+  const checkout = steps.find((s) => s.with?.path === ".release-tools")
+  assert.match(checkout.with["sparse-checkout"], /scripts\/test-macos-release-signature\.sh/)
+  const script = readFileSync(
+    new URL("./test-macos-release-signature.sh", import.meta.url),
+    "utf8"
+  )
+  assert.match(
+    script,
+    /-p codeg-acp --features test-utils,tauri-runtime\b/,
+    "握手程序必须使用桌面 Helper 签名标识"
   )
 })
 
 test("按 ID 下载发布产物前拒绝空值和多个 ID", () => {
   const { jobs } = parse(workflow)
-  for (const id of ["build-tauri", "build-server", "verify-macos-signature"]) {
+  for (const id of ["build-tauri", "build-server"]) {
     const { steps } = jobs[id]
     const downloadIndex = steps.findIndex((step) => step.with?.["artifact-ids"])
     const download = steps[downloadIndex]
@@ -572,7 +579,7 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   const config = JSON.parse(read("src-tauri/tauri.conf.json"))
   const cargo = read("src-tauri/Cargo.toml")
   assert.equal(pkg.name, "beecode")
-  assert.equal(pkg.version, "0.61.1")
+  assert.equal(pkg.version, "0.61.2")
   assert.equal(config.version, pkg.version)
   assert.equal(config.productName, "BeeCode")
   assert.equal(config.mainBinaryName, "codeg")
@@ -585,14 +592,14 @@ test("BeeCode 版本、更新源及兼容契约一致", () => {
   assert.deepEqual(config.plugins.updater.endpoints, [
     "https://github.com/EvanZheng11/beecode/releases/latest/download/latest.json",
   ])
-  assert.match(cargo, /\[workspace\.package\]\n(?:#.*\n)*version = "0\.61\.1"/)
-  assert.match(cargo, /\[package\]\nname = "codeg"\nversion\.workspace = true/)
-  assert.match(
-    read("src-tauri/Cargo.lock"),
-    /name = "codeg"\nversion = "0\.61\.1"/
+  assert.equal(
+    cargo.match(/\[workspace\.package\]\n(?:#.*\n)*version = "([^"]+)"/)?.[1],
+    pkg.version
   )
+  assert.match(cargo, /\[package\]\nname = "codeg"\nversion\.workspace = true/)
   assert.match(cargo, /default-run = "codeg"/)
   const lock = read("src-tauri/Cargo.lock")
+  assert.equal(lock.match(/^name = "codeg"\nversion = "([^"]+)"/m)?.[1], pkg.version)
   assert.equal([...lock.matchAll(/^name = "codeg"$/gm)].length, 1)
   assert.doesNotMatch(lock, /^name = "beecode"$/m)
   assert.match(cargo, /\[lib\][\s\S]*?name = "codeg_lib"/)
@@ -668,7 +675,6 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
     "check-desktop",
     "build-server",
     "build-docker",
-    "verify-macos-signature",
     "generate-updater-manifest",
   ]) {
     assert.ok(jobs["publish-release"].needs.includes(need))
@@ -677,11 +683,7 @@ test("BeeCode 发布保留六桌面、五服务器和完整发布依赖", () => 
     )
   }
   const manifest = jobs["generate-updater-manifest"]
-  for (const need of [
-    "build-tauri",
-    "build-server",
-    "verify-macos-signature",
-  ]) {
+  for (const need of ["build-tauri", "build-server"]) {
     assert.ok(manifest.needs.includes(need))
     assert.ok(manifest.if.includes(`needs.${need}.result == 'success'`))
   }

@@ -107,12 +107,15 @@ macOS 的两个 job（桌面 build-tauri、服务器 build-server）在编译前
      在打包前用同一证书严格签名（同样带 hardened runtime）并逐个验证；
    - 不加任何 entitlements（`get-task-allow`、`disable-library-validation`
      等一概不加）：helper 的屏幕录制 / 辅助功能权限走正常 TCC 授权；
-4. 门禁（打包后、上传前，任一项失败即中断）：
+4. 门禁（打包后、正式发布前，任一项失败即中断）：
    - 主程序 / `codeg-mcp` / helper.app：`codesign --verify --strict` 通过、
      签名 flags 含 **runtime**、且不携带 entitlements；
    - `codesign --verify --strict -R="$requirement"` 对 main / mcp / helper
      必须直接**通过**（不再验证“永不匹配”，而是验证“必须匹配同一证书”）；
    - 服务器三个二进制同样逐个验 identifier 与 runtime flag；
+   - macOS arm64 在打包任务中直接验证 `BeeCode.app` 内的 Helper。握手测试程序
+     启用 `tauri-runtime`，按桌面标识验签；测试失败时，该平台构建失败，
+     后续更新清单和正式发布均被阻止。无需再分配独立的验签运行器。
 5. job 结束（`if: always()`）：执行导入脚本 `cleanup`，还原 keychain 搜索
    列表并删除临时 keychain。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS 自签名发布验签门禁脚本（支持并行拆分的 build / verify 两阶段）
+# macOS 自签名发布验签：在 arm64 打包任务中依次编译和验证。
 #
 # 用法：
 #   bash scripts/test-macos-release-signature.sh build <harness绝对输出文件>
@@ -128,10 +128,9 @@ cmd_build() {
   # lib 测试带 tauri-runtime，tauri-build 检查前端 out/ 目录，先建好。
   mkdir -p out
 
-  # 两个测试分别随被测代码住在不同 crate：握手测试在 codeg-acp（computer::local），
-  # 内核约束测试在 codeg-computer-helper（spawn）。各编一个 harness。
+  # 桌面 Helper 与服务器的签名标识不同。握手测试必须按桌面配置编译。
   compile_harness "codeg-acp" "$harness_out" \
-    -p codeg-acp --features test-utils
+    -p codeg-acp --features test-utils,tauri-runtime
   compile_harness "codeg-computer-helper" "${harness_out}-helper" \
     -p codeg-computer-helper
 
