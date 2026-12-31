@@ -1209,18 +1209,6 @@
       "sandboxHint": "Startet `agy acp --sandbox`: Die Terminalbefehle des Agenten laufen mit den Sandbox-Einschränkungen der CLI. Gilt für neue Sitzungen.",
       "telemetryTitle": "Telemetrie deaktivieren",
       "telemetryHint": "Startet `agy acp --disable-telemetry`, sodass die CLI keine Nutzungstelemetrie sendet. Gilt für neue Sitzungen.",
-      "account": {
-        "loading": "Konto wird geladen…",
-        "quota": "Verbleibendes Kontingent",
-        "quotaUnknown": "Kontingent nicht verfügbar",
-        "refresh": "Kontingent aktualisieren",
-        "refreshing": "Kontingent wird aktualisiert…",
-        "reset": "Wird am {time} zurückgesetzt",
-        "signedIn": "Angemeldet",
-        "signedOut": "Kein Konto angemeldet",
-        "title": "Aktuelles Konto",
-        "unavailable": "Kontodaten nicht verfügbar"
-      },
       "configDescription": "Die Antigravity-CLI verwaltet die Anmeldung selbst. BeeCode startet `agy acp` direkt; diese Auswahl bestimmt nur die Authentifizierungsmethode: Die Google-Methoden nutzen die zwischengespeicherte Anmeldung der CLI wieder (nutze die browserfreie Anmeldung unten, wenn auf diesem Rechner kein Browser vorhanden ist), und die API-Key-Methoden lesen die hier eingetragenen Zugangsdaten. Modell und Sitzungsmodus sind nicht hier: Antigravity meldet sie über ACP, sodass die eigenen Auswahlfelder des Editors sie pro Sitzung verwalten.",
       "geminiFormatHint": "Im Gemini-Format sendet Antigravity ein \"labels\"-Objekt im Vertex-Stil und den Schlüssel als Bearer-Token; die meisten Gemini-kompatiblen Gateways lehnen das ab. Nutze OpenAI Chat Completions, sofern das Gateway nicht für Antigravity gebaut ist.",
       "headless": {

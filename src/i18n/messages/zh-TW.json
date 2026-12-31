@@ -1209,18 +1209,6 @@
       "sandboxHint": "以 `agy acp --sandbox` 啟動：智慧體執行的終端機指令受 CLI 沙箱限制。對新工作階段生效。",
       "telemetryTitle": "停用遙測",
       "telemetryHint": "以 `agy acp --disable-telemetry` 啟動，CLI 不再回報使用遙測。對新工作階段生效。",
-      "account": {
-        "loading": "正在讀取帳號…",
-        "quota": "剩餘額度",
-        "quotaUnknown": "暫時無法取得額度",
-        "refresh": "重新整理額度",
-        "refreshing": "正在查詢額度…",
-        "reset": "重設時間：{time}",
-        "signedIn": "已登入",
-        "signedOut": "尚未登入",
-        "title": "目前帳號",
-        "unavailable": "暫時無法讀取帳號資訊"
-      },
       "configDescription": "Antigravity 的登入由 Antigravity CLI 自行管理。BeeCode 會直接啟動 `agy acp`，這裡只決定它使用哪種方式認證：Google 帳號沿用 CLI 已快取的登入（本機沒有瀏覽器時請使用下方的免瀏覽器登入），API Key 方式則讀取下方填寫的憑證。模型與工作階段模式不在這裡：Antigravity 會透過 ACP 回報它們，由輸入框的選擇器按工作階段管理。",
       "geminiFormatHint": "Gemini 格式下 Antigravity 會在請求裡帶 Vertex 風格的 labels 欄位、key 以 Bearer 權杖傳送，多數 Gemini 相容閘道會拒絕。除非閘道是為 Antigravity 做的，否則請用 OpenAI Chat Completions。",
       "headless": {

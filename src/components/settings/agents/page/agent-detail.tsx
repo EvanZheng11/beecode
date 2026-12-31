@@ -10,7 +10,6 @@ import {
 import { useTranslations } from "next-intl"
 
 import { AgentIcon } from "@/components/agent-icon"
-import { AntigravityAccountDetails } from "@/components/settings/antigravity-account-details"
 import { AgentSources } from "@/components/settings/agents/sources"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -175,15 +174,7 @@ function SourcesTab({
 
 function DefaultsPart() {
   const { agent } = useAgentPage()
-  return (
-    <>
-      {/* BeeCode 自有：Antigravity 当前账号、额度和刷新额度入口。 */}
-      {agent.agent_type === "antigravity" ? (
-        <AntigravityAccountDetails />
-      ) : null}
-      <AgentDefaults agentType={agent.agent_type} />
-    </>
-  )
+  return <AgentDefaults agentType={agent.agent_type} />
 }
 
 function TrustPart() {

@@ -1568,27 +1568,6 @@ export async function acpAntigravityLoginCancel(handle: string): Promise<void> {
   return getTransport().call("acp_antigravity_login_cancel", { handle })
 }
 
-export type AntigravityAccountInfo = {
-  status: "signedIn" | "signedOut" | "unavailable"
-  name?: string | null
-  email?: string | null
-  plan?: string | null
-  quotas?: Array<{
-    label: string
-    remainingFraction?: number | null
-    remainingAmount?: number | null
-    resetAt?: string | null
-  }> | null
-}
-
-export async function acpAntigravityAccountInfo(): Promise<AntigravityAccountInfo> {
-  return getTransport().call("acp_antigravity_account_info")
-}
-
-export async function acpAntigravityRefreshQuota(): Promise<AntigravityAccountInfo> {
-  return getTransport().call("acp_antigravity_refresh_quota")
-}
-
 /**
  * Clear the credential Antigravity is holding (through the CLI's ACP
  * `logout`), so the next sign-in can reach a different Google account.

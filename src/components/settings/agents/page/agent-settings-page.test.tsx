@@ -20,8 +20,6 @@ import {
 import enMessages from "@/i18n/messages/en.json"
 import type { ReadinessSnapshot } from "@/lib/agent-contract"
 import {
-  acpAntigravityAccountInfo,
-  acpAntigravityRefreshQuota,
   acpDeleteCustomAgent,
   acpDetectAgentLocalVersion,
   acpDownloadAgentBinary,
@@ -775,40 +773,15 @@ describe("an agent's menu", () => {
 })
 
 describe("an agent's settings", () => {
-  it("在 Antigravity 设置里跟随外部切号，仅在点击后刷新当前账号额度", async () => {
-    const account = vi.mocked(acpAntigravityAccountInfo)
-    const quota = vi.mocked(acpAntigravityRefreshQuota)
-    account.mockResolvedValue({
-      status: "signedIn",
-      email: "first@example.test",
-      quotas: [{ label: "Gemini Pro", remainingFraction: 0 }],
-    })
+  it("打开 Antigravity 默认设置时不触发旧账号轮询", async () => {
+    const interval = vi.spyOn(window, "setInterval")
     await show([ANTIGRAVITY])
     await press(ANTIGRAVITY)
     await openTab("Defaults")
-    expect(await screen.findByText("first@example.test")).toBeInTheDocument()
-    expect(screen.getByRole("progressbar", { name: "Gemini Pro" })).toHaveAttribute(
-      "aria-valuetext",
-      "0%"
-    )
-    const second = { status: "signedIn" as const, email: "second@example.test" }
-    account.mockResolvedValue(second)
-    fireEvent.focus(window)
-    expect(await screen.findByText(second.email)).toBeInTheDocument()
-    expect(screen.queryByText("first@example.test")).not.toBeInTheDocument()
-    expect(screen.queryByText("Gemini Pro")).not.toBeInTheDocument()
-    expect(quota).not.toHaveBeenCalled()
-    quota.mockResolvedValue({
-      ...second,
-      quotas: [{ label: "Gemini Weekly", remainingFraction: 0.5 }],
-    })
-    await userEvent.click(await button("Refresh quota"))
-    expect(await screen.findByText("50%")).toBeInTheDocument()
-    expect(quota).toHaveBeenCalledTimes(1)
-    account.mockResolvedValue({ status: "signedOut" })
-    fireEvent.focus(window)
-    await waitFor(() => expect(screen.queryByText(second.email)).toBeNull())
-    expect(screen.queryByText("Gemini Weekly")).not.toBeInTheDocument()
+    expect(await screen.findByText("Disable telemetry")).toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: "Current account" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Refresh quota" })).toBeNull()
+    expect(interval.mock.calls.some(([, ms]) => ms === 5000)).toBe(false)
   })
 
   it("open with a click on its row and close with another", async () => {

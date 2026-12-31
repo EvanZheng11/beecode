@@ -1,9 +1,5 @@
 // 除了这里列出的 REST 路由，命令仍走原有 POST 协议。
 const REST_ROUTES: Record<string, { path: string; method: string }> = {
-  acp_antigravity_account_info: {
-    path: "acp/antigravity/account-info",
-    method: "GET",
-  },
   get_resource_monitor_settings: {
     path: "resource-monitor/settings",
     method: "GET",

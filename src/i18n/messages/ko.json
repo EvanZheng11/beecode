@@ -1209,18 +1209,6 @@
       "sandboxHint": "`agy acp --sandbox`로 실행합니다. 에이전트가 실행하는 터미널 명령에 CLI 샌드박스 제한이 적용됩니다. 새 세션부터 적용됩니다.",
       "telemetryTitle": "원격 분석 끄기",
       "telemetryHint": "`agy acp --disable-telemetry`로 실행하여 CLI가 사용 원격 분석을 보내지 않습니다. 새 세션부터 적용됩니다.",
-      "account": {
-        "loading": "계정 정보를 불러오는 중…",
-        "quota": "남은 사용 한도",
-        "quotaUnknown": "사용 한도를 확인할 수 없습니다",
-        "refresh": "사용 한도 새로고침",
-        "refreshing": "사용 한도를 확인하는 중…",
-        "reset": "초기화 시간: {time}",
-        "signedIn": "로그인됨",
-        "signedOut": "로그인된 계정 없음",
-        "title": "현재 계정",
-        "unavailable": "계정 정보를 불러올 수 없습니다"
-      },
       "configDescription": "로그인은 Antigravity CLI가 직접 관리합니다. BeeCode는 `agy acp`를 바로 실행하며, 이 설정은 인증 방식만 결정합니다. Google 방식은 CLI에 캐시된 로그인을 재사용하고(이 컴퓨터에 브라우저가 없다면 아래의 브라우저 없는 로그인을 사용하세요), API 키 방식은 여기에 입력한 자격 증명을 읽습니다. 모델과 세션 모드는 Antigravity가 ACP로 보고하므로 입력창 선택기에서 세션별로 관리합니다.",
       "geminiFormatHint": "Gemini 형식에서 Antigravity는 요청에 Vertex 스타일 labels 객체를 넣고 키를 Bearer 토큰으로 보냅니다. 대부분의 Gemini 호환 게이트웨이는 이를 거부합니다. 게이트웨이가 Antigravity용이 아니라면 OpenAI Chat Completions를 사용하세요.",
       "headless": {

@@ -1209,18 +1209,6 @@
       "sandboxHint": "`agy acp --sandbox` で起動します。エージェントが実行するターミナルコマンドに CLI のサンドボックス制限がかかります。新しいセッションから有効です。",
       "telemetryTitle": "テレメトリを無効化",
       "telemetryHint": "`agy acp --disable-telemetry` で起動し、CLI は利用状況のテレメトリを送信しません。新しいセッションから有効です。",
-      "account": {
-        "loading": "アカウントを確認しています…",
-        "quota": "残りの利用枠",
-        "quotaUnknown": "利用枠を取得できません",
-        "refresh": "利用枠を更新",
-        "refreshing": "利用枠を取得しています…",
-        "reset": "リセット日時：{time}",
-        "signedIn": "ログイン済み",
-        "signedOut": "ログインしていません",
-        "title": "現在のアカウント",
-        "unavailable": "アカウント情報を取得できません"
-      },
       "configDescription": "サインインは Antigravity CLI 自身が管理します。BeeCode は `agy acp` を直接起動し、この設定は認証方式の選択のみを行います。Google アカウント方式は CLI にキャッシュされたログインを再利用し（このマシンにブラウザがない場合は下のブラウザなしサインインを使用してください）、API キー方式はここに入力した認証情報を読み込みます。モデルとセッションモードは ACP 経由で通知されるため、入力欄のセレクターでセッションごとに管理されます。",
       "geminiFormatHint": "Gemini 形式では Antigravity がリクエストに Vertex 形式の labels を含め、キーを Bearer トークンで送ります。多くの Gemini 互換ゲートウェイはこれを拒否します。ゲートウェイが Antigravity 向けでない限り OpenAI Chat Completions を使ってください。",
       "headless": {

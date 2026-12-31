@@ -1209,18 +1209,6 @@
       "sandboxHint": "Inicia `agy acp --sandbox`: los comandos de terminal del agente se ejecutan con las restricciones del sandbox de la CLI. Se aplica a las sesiones nuevas.",
       "telemetryTitle": "Desactivar telemetría",
       "telemetryHint": "Inicia `agy acp --disable-telemetry`, de modo que la CLI no envía telemetría de uso. Se aplica a las sesiones nuevas.",
-      "account": {
-        "loading": "Cargando cuenta…",
-        "quota": "Cuota restante",
-        "quotaUnknown": "Cuota no disponible",
-        "refresh": "Actualizar cuota",
-        "refreshing": "Actualizando cuota…",
-        "reset": "Se restablece el {time}",
-        "signedIn": "Sesión iniciada",
-        "signedOut": "No hay ninguna cuenta con sesión iniciada",
-        "title": "Cuenta actual",
-        "unavailable": "Datos de la cuenta no disponibles"
-      },
       "configDescription": "La CLI de Antigravity gestiona el inicio de sesión. BeeCode ejecuta `agy acp` directamente; esta opción solo decide cómo se autentica: los métodos de Google reutilizan el inicio de sesión en caché de la CLI (usa el acceso sin navegador de abajo si esta máquina no tiene navegador), y los métodos con clave de API leen la credencial ingresada aquí. El modelo y el modo de sesión no están aquí: Antigravity los reporta mediante ACP y los selectores del editor los gestionan por sesión.",
       "geminiFormatHint": "En formato Gemini, Antigravity envía un objeto \"labels\" al estilo de Vertex y su clave como token Bearer; la mayoría de las pasarelas compatibles con Gemini lo rechazan. Usa OpenAI Chat Completions salvo que la pasarela esté hecha para Antigravity.",
       "headless": {
