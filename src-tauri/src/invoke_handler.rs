@@ -670,8 +670,6 @@ mod group_15 {
         crate::commands::acp::acp_update_pi_config,
         crate::commands::acp::acp_load_pi_config,
         crate::commands::acp::acp_list_pi_model_capabilities,
-        crate::commands::acp::acp_antigravity_account_info,
-        crate::commands::acp::acp_antigravity_refresh_quota,
         crate::commands::acp::acp_antigravity_login_start,
         crate::commands::acp::acp_antigravity_login_finish,
         crate::commands::acp::acp_antigravity_login_cancel,

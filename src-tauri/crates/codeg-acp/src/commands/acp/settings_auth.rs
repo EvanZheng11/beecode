@@ -3,7 +3,6 @@
 use super::connect::probed_instance;
 use super::*;
 use crate::acp::connection::{acp_spawn_env, CURSOR_GROK_API_KEY_ENV};
-use crate::acp::dialect::antigravity::account::{self, AntigravityAccountInfo};
 use crate::agents::resolver::LaunchCommand;
 use crate::sources::mask::unmask;
 use crate::usage_limits::ownership::EffectiveEnv;
@@ -19,18 +18,6 @@ async fn antigravity_runtime_env(
         resolve_launch_for_instance(db, &instance, LaunchCommand::default(), None, data_dir, true)
             .await?;
     Ok(acp_spawn_env(&launch))
-}
-
-#[codeg_macros::boxed_async]
-pub async fn acp_antigravity_account_info_core(
-    db: &AppDatabase,
-    data_dir: &Path,
-    refresh_quota: bool,
-) -> AntigravityAccountInfo {
-    match (antigravity_runtime_env(db, data_dir).await, std::env::current_dir()) {
-        (Ok(env), Ok(cwd)) => account::details(env, cwd, refresh_quota).await,
-        _ => AntigravityAccountInfo::unavailable(),
-    }
 }
 
 /// Start a browser-free Antigravity sign-in and hand back the link to open.
@@ -627,24 +614,6 @@ fn antigravity_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, AcpError> {
         .app_data_dir()
         .map(|path| crate::paths::resolve_effective_data_dir(&path))
         .map_err(|error| AcpError::protocol(error.to_string()))
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[tauri::command]
-pub async fn acp_antigravity_account_info(
-    db: State<'_, AppDatabase>,
-    app: tauri::AppHandle,
-) -> Result<AntigravityAccountInfo, AcpError> {
-    Ok(acp_antigravity_account_info_core(&db, &antigravity_data_dir(&app)?, false).await)
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[tauri::command]
-pub async fn acp_antigravity_refresh_quota(
-    db: State<'_, AppDatabase>,
-    app: tauri::AppHandle,
-) -> Result<AntigravityAccountInfo, AcpError> {
-    Ok(acp_antigravity_account_info_core(&db, &antigravity_data_dir(&app)?, true).await)
 }
 
 /// Start a browser-free Antigravity sign-in for a machine with no desktop.

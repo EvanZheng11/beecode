@@ -1787,14 +1787,6 @@ pub fn build_app_router(config: AppRouterConfig) -> Router {
             post(handlers::acp::acp_update_deepseek_provider_routes),
         )
         .route(
-            "/acp/antigravity/account-info",
-            get(handlers::acp::acp_antigravity_account_info),
-        )
-        .route(
-            "/acp_antigravity_refresh_quota",
-            post(handlers::acp::acp_antigravity_refresh_quota),
-        )
-        .route(
             "/acp_antigravity_login_start",
             post(handlers::acp::acp_antigravity_login_start),
         )

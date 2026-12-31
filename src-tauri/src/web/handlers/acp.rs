@@ -1362,18 +1362,6 @@ pub async fn acp_update_deepseek_provider_routes(
     Ok(Json(()))
 }
 
-pub async fn acp_antigravity_account_info(
-    Extension(state): Extension<Arc<AppState>>,
-) -> Json<crate::acp::dialect::antigravity::account::AntigravityAccountInfo> {
-    Json(acp_commands::acp_antigravity_account_info_core(&state.db, &state.data_dir, false).await)
-}
-
-pub async fn acp_antigravity_refresh_quota(
-    Extension(state): Extension<Arc<AppState>>,
-) -> Json<crate::acp::dialect::antigravity::account::AntigravityAccountInfo> {
-    Json(acp_commands::acp_antigravity_account_info_core(&state.db, &state.data_dir, true).await)
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpAntigravityLoginStartParams {

@@ -1569,7 +1569,6 @@ dependencies = [
  "futures-util",
  "gtk",
  "jsonc-parser",
- "keyring",
  "kill_tree",
  "libc",
  "portable-pty",
